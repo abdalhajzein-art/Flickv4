@@ -248,6 +248,14 @@ export const PlayerCore = ({
   const waitingForGuestsRef = useRef(false);
   const lastSavedRef = useRef(0);
   const didResumeRef = useRef(false);
+  // Guest join-sync: while the player is still preparing the stream (no
+  // progress event yet), every room-clock poll would issue another seek on
+  // an unready player — ExoPlayer resets its buffer each time and the video
+  // visibly stutters until it settles. Instead: remember the target once
+  // and fire a single definitive seek when playback actually starts.
+  const guestSyncReadyRef = useRef(false);
+  const pendingGuestSeekRef = useRef<number | null>(null);
+
   // Set right before autoplay hands off to the next episode. Guards the
   // unmount cleanup below from clobbering the Continue Watching entry we
   // just re-pointed at the next episode (see `playNextEpisode`).
@@ -348,6 +356,15 @@ export const PlayerCore = ({
   const isHls =
     !!masterUri && (sourceObj?.type === 'm3u8' || masterUri.includes('.m3u8'));
   const [variants, setVariants] = useState<Variant[]>([]);
+  // Fallback quality list straight from the native player (ExoPlayer's
+  // parsed rendition tracks, reported by `onLoad`). Some CDNs serve the
+  // stream itself fine but reject the app's separate JS playlist fetch —
+  // and single-rendition masters report nothing at all — either way the
+  // Quality row used to silently disappear. Synthetic `native:` URIs; on
+  // Android selection pins by RESOLUTION anyway, so a height is all a
+  // fallback entry needs. Android only: iOS caps by BANDWIDTH, which the
+  // native list can't provide.
+  const [nativeVariants, setNativeVariants] = useState<Variant[]>([]);
   const [selectedVariantUri, setSelectedVariantUri] = useState<string | null>(
     null,
   );
@@ -743,6 +760,11 @@ export const PlayerCore = ({
     (masterUri.startsWith('file:') ||
       /^https?:\/\/127\.0\.0\.1(?::\d+)?\//i.test(masterUri) ||
       /^https?:\/\/localhost(?::\d+)?\//i.test(masterUri));
+  // A new stream means the guest's join-sync runs again: re-arm the gate.
+  useEffect(() => {
+    guestSyncReadyRef.current = false;
+    pendingGuestSeekRef.current = null;
+  }, [masterUri]);
   useEffect(() => {
     if (!isHls || !masterUri || isOfflineSource) {
       setVariants([]);
@@ -788,9 +810,18 @@ export const PlayerCore = ({
     buildSource(masterUri ?? '', undefined),
   );
 
+  // The quality list the UI shows/uses: the JS-parsed master when it has
+  // real choices, else the native tracks (see `nativeVariants`).
+  const effectiveVariants = useMemo(
+    () => (variants.length > 1 ? variants : nativeVariants),
+    [variants, nativeVariants],
+  );
+  const variantsRef = useRef<Variant[]>([]);
+  variantsRef.current = variants;
   const selectedVariant = useMemo(
-    () => variants.find((v) => v.uri === selectedVariantUri) ?? null,
-    [variants, selectedVariantUri],
+    () =>
+      effectiveVariants.find((v) => v.uri === selectedVariantUri) ?? null,
+    [effectiveVariants, selectedVariantUri],
   );
 
   const selectedVideoTrack = useMemo(() => {
@@ -813,12 +844,20 @@ export const PlayerCore = ({
   // returns null for `auto` so we leave ABR on the master URI.
   useEffect(() => {
     if (didApplyInitialQualityRef.current) return;
-    if (!variants.length) return;
+    if (!variants.length) {
+      // No JS-parsed master — still honor a persisted preferred quality by
+      // height against the native fallback list.
+      const preferred = pickInitialVariant(effectiveVariants);
+      if (!preferred || effectiveVariants.length <= 1) return;
+      didApplyInitialQualityRef.current = true;
+      setSelectedVariantUri(preferred.uri);
+      return;
+    }
     const initial = pickInitialVariant(variants);
     didApplyInitialQualityRef.current = true;
     if (!initial) return;
     setSelectedVariantUri(initial.uri);
-  }, [variants, pickInitialVariant]);
+  }, [variants, effectiveVariants, pickInitialVariant]);
 
   const onSelectQuality = useCallback((variant: Variant | null) => {
     setSelectedVariantUri(variant?.uri ?? null);
@@ -898,6 +937,32 @@ export const PlayerCore = ({
       setStatus('ready');
       setDuration(e.duration);
       if (
+        Platform.OS === 'android' &&
+        isHls &&
+        variantsRef.current.length <= 1 &&
+        Array.isArray(e.videoTracks)
+      ) {
+        const native = (e.videoTracks as { height?: number; width?: number }[])
+          .map((t) => t.height)
+          .filter((h): h is number => typeof h === 'number' && h > 0)
+          .sort((a, b) => b - a);
+        const unique = [...new Set(native)];
+        if (unique.length > 1) {
+          setNativeVariants(
+            unique.map((height) => {
+              const width = Math.round((height * 16) / 9);
+              return {
+                uri: `native:${height}`,
+                width,
+                height,
+                bandwidth: 0,
+                label: `${height}p`,
+              };
+            }),
+          );
+        }
+      }
+      if (
         sidecarReloadInFlightRef.current ||
         pendingSeekRef.current != null
       ) {
@@ -907,7 +972,7 @@ export const PlayerCore = ({
         videoRef.current?.seek(resumeFrom);
       }
     },
-    [resumeFrom, finishSidecarResume],
+    [resumeFrom, finishSidecarResume, isHls],
   );
 
   const onError = useCallback(
@@ -951,9 +1016,24 @@ export const PlayerCore = ({
         // Keep scrubber frozen at the resume target while reloading.
         return;
       }
+      if (
+        !guestSyncReadyRef.current &&
+        partyRole === 'guest' &&
+        e.currentTime > 0
+      ) {
+        guestSyncReadyRef.current = true;
+        const pending = pendingGuestSeekRef.current;
+        pendingGuestSeekRef.current = null;
+        if (pending != null && Math.abs(e.currentTime - pending) > 1.5) {
+          videoRef.current?.seek(pending);
+          setCurrentTime(pending);
+          currentTimeRef.current = pending;
+          return;
+        }
+      }
       setCurrentTime(e.currentTime);
     },
-    [finishSidecarResume],
+    [finishSidecarResume, partyRole],
   );
 
   const onPipStatusChanged = useCallback(
@@ -1080,6 +1160,11 @@ export const PlayerCore = ({
       if (msg.type === 'clock' && partyRole === 'guest') {
         setPaused(msg.clock.paused);
         const target = predictedHostTime(msg.clock);
+        // Not ready yet — keep the target fresh; onProgress applies it once.
+        if (!guestSyncReadyRef.current) {
+          pendingGuestSeekRef.current = target;
+          return;
+        }
         if (Math.abs(currentTimeRef.current - target) > 1.5) {
           videoRef.current?.seek(target);
         }
@@ -1464,7 +1549,7 @@ export const PlayerCore = ({
         }))}
         selectedAudioIndex={selectedAudioIndex}
         onSelectAudio={setSelectedAudioIndex}
-        variants={variants}
+        variants={effectiveVariants}
         selectedVariantUri={selectedVariantUri}
         onSelectQuality={onSelectQuality}
         aspect={aspect}

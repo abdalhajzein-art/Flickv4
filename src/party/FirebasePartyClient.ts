@@ -283,6 +283,12 @@ export class FirebasePartyClient {
   }
 
   private async patchRoom(update: Record<string, unknown>): Promise<void> {
+    // Never write without a room identity — a null code used to silently
+    // land member writes under a bogus `parties/null` node (members then
+    // existed in the real room presence-only, without names/roles).
+    if (!this.code) {
+      throw new Error('Not connected to a room.');
+    }
     await this.rtdb('PATCH', this.roomPath(), update);
   }
 
@@ -495,6 +501,12 @@ export class FirebasePartyClient {
       snap.meta?.hostKeyHash === hashSecret(normalized, hostKey);
     if (hostKeyOk) {
       const hostId = snap.hostId;
+      // Set the room identity BEFORE writing — patchRoom targets
+      // `this.code`, which is still null here (and the member entry would
+      // silently land under a bogus `parties/null` node, leaving this
+      // device presence-only in the real room — no name, no role).
+      this.code = normalized;
+      this.memberId = hostId;
       await this.patchRoom({
         [`members/${hostId}`]: {
           displayName,
@@ -506,8 +518,6 @@ export class FirebasePartyClient {
           lastSeen: { '.sv': 'timestamp' },
         },
       });
-      this.code = normalized;
-      this.memberId = hostId;
       this.displayName = displayName;
       this.isHost = true;
       this.lastClockWrite = snap.clock ?? null;
@@ -533,6 +543,9 @@ export class FirebasePartyClient {
     }
 
     const memberId = randomBytesHex(6);
+    // Set the room identity BEFORE writing — see the reclaim branch above.
+    this.code = normalized;
+    this.memberId = memberId;
     await this.patchRoom({
       [`members/${memberId}`]: {
         displayName,
@@ -545,8 +558,6 @@ export class FirebasePartyClient {
         lastSeen: { '.sv': 'timestamp' },
       },
     });
-    this.code = normalized;
-    this.memberId = memberId;
     this.displayName = displayName;
     this.isHost = false;
     this.lastSnapshot = null;

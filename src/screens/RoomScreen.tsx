@@ -63,7 +63,12 @@ import { mediaItemFromPartyContent } from '@/src/party/content';
 import { saveRoomToHistory } from '@/src/party/roomHistory';
 import { PARTY_DISPLAY_NAME_MAX } from '@/src/party/displayName';
 import { getReleaseDate, getTitle, type Episode, type MediaItem } from '@/src/types';
-import { forceLandscape, lockPortrait } from '@/src/utils/orientation';
+import * as ScreenOrientation from 'expo-screen-orientation';
+import {
+  forceLandscape,
+  lockPortrait,
+  restoreOrientation,
+} from '@/src/utils/orientation';
 import { TV_FOCUS_BORDER_CLASSNAME } from '@/src/utils/tv';
 import type { RootStackScreenProps } from '@/src/navigation/types';
 
@@ -398,6 +403,15 @@ export const RoomScreen = ({
 
   // -------------------------------------------------------- fullscreen mode
 
+  // The vertical room is deterministic: always portrait on entry (phones),
+  // free rotation restored when leaving the room.
+  useEffect(() => {
+    void lockPortrait();
+    return () => {
+      void restoreOrientation();
+    };
+  }, []);
+
   // Expanding rotates the video to landscape right away; collapsing locks
   // the vertical room back to portrait. Both transitions are deterministic —
   // no free-rotation drift in between. Cleanup also covers unmounting while
@@ -405,7 +419,23 @@ export const RoomScreen = ({
   useEffect(() => {
     if (!fullscreen) return undefined;
     void forceLandscape();
+    // SELF-HEAL: a few Android OEM layers re-apply a portrait orientation
+    // some moments after our lock (ROM rotation services, PiP transition
+    // bookkeeping, saved-state restore), which made the expanded player
+    // drop back to vertical on its own. While expanded, ANY portrait report
+    // re-asserts the landscape lock — whatever knocked it over, the player
+    // rights itself within a poll of the sensor.
+    const sub = ScreenOrientation.addOrientationChangeListener((event) => {
+      const o = event.orientationInfo.orientation;
+      if (
+        o === ScreenOrientation.Orientation.PORTRAIT_UP ||
+        o === ScreenOrientation.Orientation.PORTRAIT_DOWN
+      ) {
+        void forceLandscape();
+      }
+    });
     return () => {
+      sub.remove();
       void lockPortrait();
     };
   }, [fullscreen]);
