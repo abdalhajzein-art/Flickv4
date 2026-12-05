@@ -59,8 +59,9 @@ import {
 } from '@/src/party/protocol';
 import { mediaItemFromPartyContent } from '@/src/party/content';
 import { saveRoomToHistory } from '@/src/party/roomHistory';
+import { PARTY_DISPLAY_NAME_MAX } from '@/src/party/displayName';
 import { getReleaseDate, getTitle, type Episode, type MediaItem } from '@/src/types';
-import { forceLandscape, restoreOrientation } from '@/src/utils/orientation';
+import { freeOrientation, lockPortrait } from '@/src/utils/orientation';
 import { TV_FOCUS_BORDER_CLASSNAME } from '@/src/utils/tv';
 import type { RootStackScreenProps } from '@/src/navigation/types';
 
@@ -87,6 +88,8 @@ export const RoomScreen = ({
     room,
     role,
     chat,
+    displayName,
+    setDisplayName,
     send: sendParty,
     joinRoom,
     leaveRoom,
@@ -94,52 +97,52 @@ export const RoomScreen = ({
   } = useWatchParty();
 
   const roomNameParam = route.params?.roomName?.trim();
-  const [autoJoining, setAutoJoining] = useState(!!roomNameParam && !room);
+  const [joining, setJoining] = useState(false);
   const [joinError, setJoinError] = useState<string | null>(null);
-  const [needsPassword, setNeedsPassword] = useState(false);
-  const [password, setPassword] = useState('');
+  // Guest entry (deep link / shared name): their name + the host's password
+  // — the whole join form, kept deliberately this simple.
+  const [entryName, setEntryName] = useState(displayName);
+  const [entryPassword, setEntryPassword] = useState('');
 
-  // Auto-join when pushed with a room name (deep link, history, join modal).
   useEffect(() => {
-    if (!roomNameParam || room) return;
-    let cancelled = false;
-    setAutoJoining(true);
-    joinRoom(roomNameParam, 'player', undefined)
-      .catch((e) => {
-        if (cancelled) return;
-        const message = e instanceof Error ? e.message : '';
-        if (/password/i.test(message) || /كلمة السر/.test(message)) {
-          setNeedsPassword(true);
-        } else {
-          setJoinError(message || 'تعذر الانضمام إلى الغرفة.');
-        }
-      })
-      .finally(() => {
-        if (!cancelled) setAutoJoining(false);
-      });
-    return () => {
-      cancelled = true;
-    };
-    // Join exactly once per mounted screen.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+    setEntryName(displayName);
+  }, [displayName]);
 
-  const submitPassword = useCallback(async () => {
-    if (!roomNameParam) return;
-    setAutoJoining(true);
+  /** Arrived via link with no room yet — show the entry sheet. */
+  const needsEntry = !!roomNameParam && !room;
+
+  const submitEntry = useCallback(async () => {
+    if (!roomNameParam || joining) return;
+    const name = entryName.trim();
+    if (!name) {
+      setJoinError('اكتب اسمك أولاً.');
+      return;
+    }
+    const password = entryPassword.trim();
+    if (!password) {
+      setJoinError('أدخل كلمة السر التي عيّنها المضيف.');
+      return;
+    }
+    setJoining(true);
     setJoinError(null);
     try {
-      await joinRoom(roomNameParam, 'player', password.trim() || undefined);
-      setNeedsPassword(false);
-      setPassword('');
+      await setDisplayName(name);
+      await joinRoom(roomNameParam, 'player', password);
     } catch (e) {
       setJoinError(
         e instanceof Error ? e.message : 'تعذر الانضمام إلى الغرفة.',
       );
     } finally {
-      setAutoJoining(false);
+      setJoining(false);
     }
-  }, [roomNameParam, joinRoom, password]);
+  }, [
+    roomNameParam,
+    joining,
+    entryName,
+    entryPassword,
+    setDisplayName,
+    joinRoom,
+  ]);
 
   const content = room?.content;
   const lobby = isLobbyContent(content);
@@ -380,13 +383,14 @@ export const RoomScreen = ({
 
   // -------------------------------------------------------- fullscreen mode
 
-  // Expanding the embedded player goes landscape; collapsing restores
-  // portrait. The cleanup also covers unmounting while expanded.
+  // Expanding frees rotation (the device's auto-rotate drives the player —
+  // no forced flip); collapsing locks the vertical room back to portrait.
+  // Cleanup also covers unmounting while expanded.
   useEffect(() => {
     if (!fullscreen) return undefined;
-    void forceLandscape();
+    void freeOrientation();
     return () => {
-      void restoreOrientation();
+      void lockPortrait();
     };
   }, [fullscreen]);
 
@@ -493,35 +497,54 @@ export const RoomScreen = ({
     );
   }
 
-  if (autoJoining) {
-    return (
-      <Box className="flex-1 items-center justify-center bg-background px-8">
-        <Spinner size="large" color="#E50914" />
-        <Text className="mt-4 text-muted-foreground">جاري الانضمام…</Text>
-      </Box>
-    );
-  }
-
-  if (needsPassword && !room) {
+  if (needsEntry) {
     return (
       <Box className="flex-1 justify-center bg-background px-6">
         <VStack space="md">
           <HStack space="sm" className="items-center">
             <Icon as={Lock} className="text-primary" />
-            <Text bold size="lg" className="text-foreground">
-              الغرفة محمية بكلمة مرور
-            </Text>
+            <VStack className="min-w-0 flex-1">
+              <Text bold size="lg" className="text-foreground" numberOfLines={1}>
+                الغرفة «{roomNameParam}»
+              </Text>
+              <Text size="xs" className="text-muted-foreground">
+                أدخل اسمك وكلمة السر التي عيّنها المضيف.
+              </Text>
+            </VStack>
           </HStack>
-          <Input>
-            <InputField
-              value={password}
-              onChangeText={setPassword}
-              placeholder="كلمة مرور الغرفة"
-              secureTextEntry
-              autoCorrect={false}
-              onSubmitEditing={() => void submitPassword()}
-            />
-          </Input>
+          <VStack space="xs">
+            <Text size="sm" className="text-muted-foreground">
+              اسمك
+            </Text>
+            <Input>
+              <InputField
+                value={entryName}
+                onChangeText={setEntryName}
+                placeholder="يظهر لبقية الأعضاء"
+                autoCorrect={false}
+                maxLength={PARTY_DISPLAY_NAME_MAX}
+                editable={!joining}
+                onSubmitEditing={() => void submitEntry()}
+              />
+            </Input>
+          </VStack>
+          <VStack space="xs">
+            <Text size="sm" className="text-muted-foreground">
+              كلمة السر
+            </Text>
+            <Input>
+              <InputField
+                value={entryPassword}
+                onChangeText={setEntryPassword}
+                placeholder="كلمة السر التي أنشأها المضيف"
+                secureTextEntry
+                autoCorrect={false}
+                maxLength={64}
+                editable={!joining}
+                onSubmitEditing={() => void submitEntry()}
+              />
+            </Input>
+          </VStack>
           {!!joinError && (
             <Text size="sm" className="text-destructive">
               {joinError}
@@ -536,12 +559,13 @@ export const RoomScreen = ({
               <Text className="text-foreground">إلغاء</Text>
             </Focusable>
             <Focusable
-              onPress={() => void submitPassword()}
-              className="rounded-md bg-primary px-4 py-2"
+              onPress={() => void submitEntry()}
+              className="flex-row items-center gap-2 rounded-md bg-primary px-4 py-2"
               focusedClassName={TV_FOCUS_BORDER_CLASSNAME}
             >
+              {joining ? <Spinner size="small" color="#ffffff" /> : null}
               <Text bold className="text-primary-foreground">
-                دخول
+                {joining ? 'جاري الدخول…' : 'دخول'}
               </Text>
             </Focusable>
           </HStack>

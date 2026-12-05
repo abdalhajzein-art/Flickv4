@@ -11,6 +11,7 @@ import { Image } from '@/components/ui/image';
 import { Text } from '@/components/ui/text';
 import { Spinner } from '@/components/ui/spinner';
 import { Focusable } from '@/src/components/Focusable';
+import { SheetFrame } from '@/src/components/player/SheetFrame';
 import { useSeasonEpisodes } from '@/src/hooks/useDetailData';
 import { TMDBService } from '@/src/services/TMDBService';
 import type { Episode, MediaItem, Season, TVShowDetails } from '@/src/types';
@@ -23,6 +24,12 @@ interface PlayerEpisodeDrawerProps {
   currentEpisode?: number;
   onSelect: (season: number, episode: Episode) => void;
   onClose: () => void;
+  /**
+   * Sheet mode (the room's compact vertical player): opens as a
+   * free-floating draggable bottom sheet over the room instead of the
+   * right-sidebar shell inside the small box — see `SheetFrame`.
+   */
+  sheet?: boolean;
 }
 
 /**
@@ -37,6 +44,7 @@ export const PlayerEpisodeDrawer = ({
   currentEpisode,
   onSelect,
   onClose,
+  sheet = false,
 }: PlayerEpisodeDrawerProps) => {
   const [seasons, setSeasons] = useState<Season[]>([]);
   const [seasonsLoading, setSeasonsLoading] = useState(false);
@@ -80,15 +88,11 @@ export const PlayerEpisodeDrawer = ({
 
   if (!visible) return null;
 
-  return (
-    <Box style={StyleSheet.absoluteFill} className="z-50">
-      {/* Scrim: closes the drawer on tap. */}
-      <Pressable style={StyleSheet.absoluteFill} onPress={onClose}>
-        <Box className="h-full w-full bg-background/70" />
-      </Pressable>
-
-      <Box className="absolute bottom-0 right-0 top-0 w-[45%] bg-card">
-        <HStack className="items-center justify-between px-4 py-3">
+  // The panel body — shared by the fullscreen right-sidebar shell and the
+  // compact room's bottom-sheet mode (`sheet`).
+  const content = (
+    <>
+      <HStack className="items-center justify-between px-4 py-3">
           <Heading size="md" className="text-foreground">
             Episodes
           </Heading>
@@ -212,6 +216,28 @@ export const PlayerEpisodeDrawer = ({
             </VStack>
           )}
         </ScrollView>
+    </>
+  );
+
+  // Compact (room) mode: a draggable bottom sheet floating over the room.
+  if (sheet) {
+    return (
+      <SheetFrame visible={visible} onClose={onClose}>
+        <Box className="w-full bg-card px-1">{content}</Box>
+      </SheetFrame>
+    );
+  }
+
+  // Standalone fullscreen player: right sidebar with a scrim backdrop.
+  return (
+    <Box style={StyleSheet.absoluteFill} className="z-50">
+      {/* Scrim: closes the drawer on tap. */}
+      <Pressable style={StyleSheet.absoluteFill} onPress={onClose}>
+        <Box className="h-full w-full bg-background/70" />
+      </Pressable>
+
+      <Box className="absolute bottom-0 right-0 top-0 w-[45%] bg-card">
+        {content}
       </Box>
     </Box>
   );

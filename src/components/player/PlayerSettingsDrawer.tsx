@@ -20,6 +20,7 @@ import { Icon } from '@/components/ui/icon';
 import { Text } from '@/components/ui/text';
 import { VStack } from '@/components/ui/vstack';
 import { Focusable } from '@/src/components/Focusable';
+import { SheetFrame } from '@/src/components/player/SheetFrame';
 import type { PlaybackServer } from '@/src/hooks/useServers';
 import {
   getAspectLabel,
@@ -99,6 +100,13 @@ export interface AudioTrackOption {
 interface PlayerSettingsDrawerProps {
   visible: boolean;
   onClose: () => void;
+  /**
+   * Sheet mode (the room's compact vertical player): instead of the
+   * right-sidebar shell crammed into the small 16:9 box, the settings
+   * open as a free-floating draggable bottom sheet over the whole room —
+   * see `SheetFrame`.
+   */
+  sheet?: boolean;
   servers: PlaybackServer[];
   activeServerId: string;
   /** Omit to hide the Server setting entirely (e.g. while playing a local
@@ -152,6 +160,7 @@ interface PlayerSettingsDrawerProps {
 export const PlayerSettingsDrawer = ({
   visible,
   onClose,
+  sheet = false,
   servers,
   activeServerId,
   onSelectServer,
@@ -214,15 +223,11 @@ export const PlayerSettingsDrawer = ({
       : audioTracks.find((t) => t.index === selectedAudioIndex)?.label ??
         'Default';
 
-  return (
-    <Box style={StyleSheet.absoluteFill} className="z-50">
-      {/* Scrim: closes the drawer (back to the main menu) on tap. */}
-      <Pressable style={StyleSheet.absoluteFill} onPress={handleClose}>
-        <Box className="h-full w-full bg-background/70" />
-      </Pressable>
-
-      <Box className="absolute bottom-0 right-0 top-0 w-[45%] bg-card">
-        <HStack className="items-center justify-between px-4 py-3">
+  // The panel body — shared by the fullscreen right-sidebar shell and the
+  // compact room's bottom-sheet mode (`sheet`).
+  const content = (
+    <>
+      <HStack className="items-center justify-between px-4 py-3">
           <HStack space="sm" className="items-center">
             {activeCategory != null && (
               <Focusable
@@ -526,6 +531,29 @@ export const PlayerSettingsDrawer = ({
             </VStack>
           )}
         </ScrollView>
+    </>
+  );
+
+  // Compact (room) mode: a draggable bottom sheet floating over the whole
+  // room — the small 16:9 player box can't fit this menu comfortably.
+  if (sheet) {
+    return (
+      <SheetFrame visible={visible} onClose={handleClose}>
+        <Box className="w-full bg-card px-1">{content}</Box>
+      </SheetFrame>
+    );
+  }
+
+  // Standalone fullscreen player: right sidebar with a scrim backdrop.
+  return (
+    <Box style={StyleSheet.absoluteFill} className="z-50">
+      {/* Scrim: closes the drawer (back to the main menu) on tap. */}
+      <Pressable style={StyleSheet.absoluteFill} onPress={handleClose}>
+        <Box className="h-full w-full bg-background/70" />
+      </Pressable>
+
+      <Box className="absolute bottom-0 right-0 top-0 w-[45%] bg-card">
+        {content}
       </Box>
     </Box>
   );

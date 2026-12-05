@@ -47,6 +47,8 @@ const PRESENCE_INTERVAL_MS = 8000;
 const PRESENCE_TIMEOUT_MS = 30000;
 const REQUEST_TIMEOUT_MS = 9000;
 const CHAT_KEEP = 60;
+/** The sweeper only touches rooms at least this old (grace for new ones). */
+const SWEEP_GRACE_MS = 5 * 60 * 1000;
 
 interface MemberEntry {
   displayName: string;
@@ -155,7 +157,9 @@ export class FirebasePartyClient {
     };
   }
 
-  /** Verifies the database is reachable (no persistent connection needed). */
+  /** Verifies the database is reachable (no persistent connection needed).
+   * Also runs the orphan sweeper — dead rooms left behind by crashed hosts
+   * get deleted so the database doesn't accumulate abandoned nodes. */
   async connect(): Promise<void> {
     await withTimeout(async (signal) => {
       const res = await fetch(`${this.dbUrl}/.json?shallow=true`, {
@@ -165,6 +169,44 @@ export class FirebasePartyClient {
         throw new Error('Could not reach the watch party database.');
       }
     });
+    void this.sweepDeadRooms();
+  }
+
+  /**
+   * Best-effort janitor: deletes room nodes whose every member went silent
+   * long ago (host crashed / app was killed without a graceful leave), so
+   * orphaned rooms don't accumulate in the database. Rooms younger than
+   * `SWEEP_GRACE_MS` are never touched (grace for brand-new rooms whose
+   * member timestamps may still be settling).
+   */
+  private async sweepDeadRooms(): Promise<void> {
+    try {
+      const tree = await this.rtdb<Record<string, RoomSnapshot> | null>(
+        'GET',
+        'parties',
+      );
+      if (!tree) return;
+      const now = Date.now();
+      await Promise.all(
+        Object.entries(tree).map(async ([key, snap]) => {
+          if (!snap) return;
+          const createdAt = FirebasePartyClient.asTime(
+            snap.meta?.createdAt,
+            0,
+          );
+          if (createdAt >= now - SWEEP_GRACE_MS) return;
+          const alive = Object.values(snap.members ?? {}).some(
+            (m) =>
+              FirebasePartyClient.asTime(m.lastSeen ?? 0, now) >=
+              now - PRESENCE_TIMEOUT_MS,
+          );
+          if (alive) return;
+          await this.rtdb('DELETE', `parties/${key}`).catch(() => {});
+        }),
+      );
+    } catch {
+      // Best effort — a busy database must never break connecting.
+    }
   }
 
   disconnect(): void {
@@ -302,6 +344,10 @@ export class FirebasePartyClient {
     this.disconnect();
     const invalid = roomNameError(name);
     if (invalid) throw new Error(invalid);
+    // Every room is protected — the password is how guests enter.
+    if (!password || !password.trim()) {
+      throw new Error('كلمة السر مطلوبة — سيدخل أصدقاؤك بها إلى الغرفة.');
+    }
     const key = normalizeRoomKey(name);
     if (!key) throw new Error('الاسم غير صالح — اختر اسماً آخر.');
     const memberId = randomBytesHex(6);
@@ -370,11 +416,24 @@ export class FirebasePartyClient {
       'GET',
       `parties/${normalized}`,
     );
+    const now = Date.now();
     if (snap == null || snap.hostId == null) {
       throw new Error('لا توجد غرفة بهذا الاسم — تأكد من الاسم وحاول مجدداً.');
     }
 
-    const now = Date.now();
+    // Dead host (crashed / app killed without leaving) — the room is an
+    // orphan node: delete it so the database stays clean, then report the
+    // room as gone.
+    const hostEntry = snap.members?.[snap.hostId];
+    const hostAlive =
+      !!hostEntry &&
+      FirebasePartyClient.asTime(hostEntry.lastSeen, now) >=
+        now - PRESENCE_TIMEOUT_MS;
+    if (!hostAlive) {
+      await this.rtdb('DELETE', `parties/${normalized}`).catch(() => {});
+      throw new Error('لا توجد غرفة بهذا الاسم — تأكد من الاسم وحاول مجدداً.');
+    }
+
     const live = Object.entries(snap.members ?? {}).filter(
       ([, m]) =>
         FirebasePartyClient.asTime(m.lastSeen, now) >=
@@ -725,7 +784,13 @@ export class FirebasePartyClient {
     if (!hostAlive) {
       this.stopTimers();
       this.stopped = true;
+      // The host went silent without leaving (crash / app killed) — delete
+      // the orphaned room node so nothing accumulates in the database.
+      const deadKey = this.code;
       this.code = null;
+      if (deadKey) {
+        void this.rtdb('DELETE', `parties/${deadKey}`).catch(() => {});
+      }
       this.emit({ type: 'ended', reason: 'Host left the room.' });
       return;
     }

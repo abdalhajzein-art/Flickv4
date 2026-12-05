@@ -104,18 +104,23 @@ export const PartyLobbyModal = ({
       setLocalError(invalid);
       return;
     }
+    // Every room has a password — it's how guests enter.
+    const nextPassword = password.trim();
+    if (!nextPassword) {
+      setLocalError('A password is required — guests use it to enter.');
+      return;
+    }
     setBusy(true);
     setLocalError(null);
-    const nextPassword = password.trim();
     try {
       await setDisplayName(nameDraft);
       await createRoom({
         name: roomName.trim(),
-        password: nextPassword || undefined,
+        password: nextPassword,
         content,
         clock: clockRef.current,
       });
-      setUsedPassword(Boolean(nextPassword));
+      setUsedPassword(true);
     } catch (e) {
       setLocalError(e instanceof Error ? e.message : 'Could not create room');
     } finally {
@@ -215,13 +220,13 @@ export const PartyLobbyModal = ({
                   </VStack>
                   <VStack space="xs">
                     <Text size="sm" className="text-muted-foreground">
-                      Password (optional)
+                      Password (required)
                     </Text>
                     <Input>
                       <InputField
                         value={password}
                         onChangeText={setPassword}
-                        placeholder="Leave blank for an open room"
+                        placeholder="Guests use it to enter"
                         secureTextEntry
                         autoCorrect={false}
                         maxLength={64}

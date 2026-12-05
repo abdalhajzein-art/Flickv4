@@ -1404,6 +1404,7 @@ export const PlayerCore = ({
       <PlayerSettingsDrawer
         visible={settingsOpen}
         onClose={() => setSettingsOpen(false)}
+        sheet={compact}
         servers={servers}
         activeServerId={activeServer.id}
         onSelectServer={onSelectServer ? handleSelectServer : undefined}
@@ -1440,6 +1441,7 @@ export const PlayerCore = ({
       {isTVShow && onSelectEpisode && (
         <PlayerEpisodeDrawer
           visible={episodesOpen}
+          sheet={compact}
           item={item}
           currentSeason={season}
           currentEpisode={episode}
@@ -1455,7 +1457,10 @@ export const PlayerCore = ({
         <PlayerReactionOverlay items={reactions} onExpire={expireReaction} />
       )}
 
-      {partyRoom && partyRole && !pipActive && (
+      {/* Chat toasts belong to the standalone fullscreen player; in the
+          compact room box the live chat sits right below the player, so a
+          toast would just duplicate the latest line over the video. */}
+      {partyRoom && partyRole && !pipActive && !compact && (
         <PlayerChatToast
           line={
             joinNotice

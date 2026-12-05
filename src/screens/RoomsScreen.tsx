@@ -85,13 +85,18 @@ export const RoomsScreen = () => {
       setError(invalid);
       return;
     }
+    // Every room has a password — it's how guests enter.
+    if (!roomPassword.trim()) {
+      setError('كلمة السر مطلوبة — سيدخل أصدقاؤك بها إلى الغرفة.');
+      return;
+    }
     setBusy(true);
     setError(null);
     try {
       await setDisplayName(nameDraft);
       await createRoom({
         name: roomName.trim(),
-        password: roomPassword.trim() || undefined,
+        password: roomPassword.trim(),
       });
       setCreateOpen(false);
       setRoomName('');
@@ -119,11 +124,16 @@ export const RoomsScreen = () => {
         setJoinError(invalid);
         return;
       }
+      // Every room is protected — the password is how guests enter.
+      if (!password?.trim()) {
+        setJoinError('أدخل كلمة سر الغرفة.');
+        return;
+      }
       setBusy(true);
       setJoinError(null);
       try {
         await setDisplayName(nameDraft);
-        await joinRoom(trimmed, 'player', password?.trim() || undefined);
+        await joinRoom(trimmed, 'player', password.trim());
         setJoinOpen(false);
         setCode('');
         setJoinPassword('');
@@ -143,15 +153,11 @@ export const RoomsScreen = () => {
       if (busy) return;
       setCode(entry.name || entry.code);
       setJoinError(null);
-      // Locked rooms: open the join sheet with the name prefilled so the
-      // password can be entered; open rooms join straight away.
-      if (entry.locked) {
-        setJoinOpen(true);
-        return;
-      }
-      void onJoin(entry.name || entry.code, undefined);
+      // Every room has a password — always open the join sheet with the
+      // name prefilled.
+      setJoinOpen(true);
     },
-    [busy, onJoin],
+    [busy],
   );
 
   const goActive = useCallback(() => {
@@ -375,13 +381,13 @@ export const RoomsScreen = () => {
               </VStack>
               <VStack space="xs">
                 <Text size="sm" className="text-muted-foreground">
-                  كلمة مرور (اختياري)
+                  كلمة السر (إلزامية)
                 </Text>
                 <Input>
                   <InputField
                     value={roomPassword}
                     onChangeText={setRoomPassword}
-                    placeholder="اتركها فارغة لغرفة مفتوحة"
+                    placeholder="سيستخدمها أصدقاؤك للدخول"
                     secureTextEntry
                     autoCorrect={false}
                     maxLength={64}
@@ -390,7 +396,8 @@ export const RoomsScreen = () => {
                   />
                 </Input>
                 <Text size="xs" className="text-muted-foreground">
-                  الغرفة تبدأ بدون فيلم — اختر المحتوى من داخلها لاحقاً.
+                  كل غرفة محمية بكلمة سر — شاركها مع من تريد دخولهم. الغرفة
+                  تبدأ بدون فيلم، واختر المحتوى من داخلها لاحقاً.
                 </Text>
               </VStack>
               {error ? (
@@ -469,13 +476,13 @@ export const RoomsScreen = () => {
               </VStack>
               <VStack space="xs">
                 <Text size="sm" className="text-muted-foreground">
-                  كلمة مرور (إن طلبتها الغرفة)
+                  كلمة سر الغرفة
                 </Text>
                 <Input>
                   <InputField
                     value={joinPassword}
                     onChangeText={setJoinPassword}
-                    placeholder="اتركها فارغة إن لم تكن محمية"
+                    placeholder="الكلمة التي عيّنها المضيف"
                     secureTextEntry
                     autoCorrect={false}
                     maxLength={64}
