@@ -56,7 +56,7 @@ export const PartySessionBar = ({
           <Icon as={Users} size="sm" className="text-primary" />
           <Box className="min-w-0 flex-1">
             <Text size="xs" bold className="text-foreground">
-              Party {room.code}
+              Party {room.name || room.code}
             </Text>
             <Text size="xs" numberOfLines={1} className="text-muted-foreground">
               {joinNotice

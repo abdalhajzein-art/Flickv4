@@ -37,7 +37,7 @@ export const PlayerPartyDrawer = ({
       <Box className="absolute bottom-0 right-0 top-0 w-[45%] bg-card">
         <HStack className="items-center justify-between px-4 py-3">
           <Heading size="md" bold className="text-foreground">
-            Party {room.code}
+            Party {room.name || room.code}
           </Heading>
           <Focusable
             onPress={onClose}
