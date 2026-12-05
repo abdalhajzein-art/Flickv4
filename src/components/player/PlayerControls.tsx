@@ -3,6 +3,8 @@ import { LinearGradient } from 'expo-linear-gradient';
 import {
   ArrowLeft,
   ListVideo,
+  Maximize2,
+  Minimize2,
   Pause,
   PictureInPicture2,
   Play,
@@ -37,7 +39,11 @@ interface PlayerControlsProps {
   /** Buffered fraction 0..1 rendered behind the played fill. */
   buffered?: number;
   onOverlayPress: () => void;
-  onBack: () => void;
+  /**
+   * Back/exit. Optional — omitted for embedded (compact) players where
+   * the host screen owns navigation.
+   */
+  onBack?: () => void;
   onTogglePlay: () => void;
   onSeekBy: (seconds: number) => void;
   onScrub: (value: number) => void;
@@ -54,8 +60,18 @@ interface PlayerControlsProps {
   settingsActive?: boolean;
   /** When provided, shows a Picture-in-Picture button. */
   onEnterPip?: () => void;
-  /** Watch-party room code shown as a chip (not a fifth settings icon). */
-  partyCode?: string;
+  /**
+   * Compact mode: the same player tools rendered inside the watch-party
+   * room's small 16:9 box — smaller chrome, same buttons (settings, PiP,
+   * fullscreen toggle, play/seek).
+   */
+  compact?: boolean;
+  /** Current expand state (only meaningful when embedded). */
+  fullscreen?: boolean;
+  /** Expands / collapses an embedded player. */
+  onToggleFullscreen?: () => void;
+  /** Watch-party room NAME shown as a chip. */
+  partyName?: string;
   partyLocked?: boolean;
   onOpenParty?: () => void;
   onOpenChat?: () => void;
@@ -75,20 +91,26 @@ const ControlButton = ({
   icon,
   onPress,
   size = 'xl',
+  compact = false,
   hasTVPreferredFocus,
 }: {
   icon: typeof Play;
   onPress: () => void;
   size?: 'lg' | 'xl';
+  compact?: boolean;
   hasTVPreferredFocus?: boolean;
 }) => (
   <Focusable
     onPress={onPress}
     hasTVPreferredFocus={hasTVPreferredFocus}
-    className="rounded-full bg-background/40 p-4"
+    className={`rounded-full bg-background/40 ${compact ? 'p-2' : 'p-4'}`}
     focusedClassName={`bg-primary/20 ${TV_FOCUS_BORDER_CLASSNAME}`}
   >
-    <Icon as={icon} size={size} className="text-foreground" />
+    <Icon
+      as={icon}
+      size={compact ? 'sm' : size}
+      className="text-foreground"
+    />
   </Focusable>
 );
 
@@ -110,64 +132,87 @@ export const PlayerControls = ({
   onOpenSettings,
   settingsActive,
   onEnterPip,
-  volume,
-  onVolumeChange,
-  brightness,
-  onBrightnessChange,
-  partyCode,
+  compact = false,
+  fullscreen = true,
+  onToggleFullscreen,
+  partyName,
   partyLocked,
   onOpenParty,
   onOpenChat,
   onSelectReaction,
+  volume,
+  onVolumeChange,
+  brightness,
+  onBrightnessChange,
 }: PlayerControlsProps) => {
   const progress = duration > 0 ? currentTime / duration : 0;
   const showBrightness =
-    brightness != null && typeof onBrightnessChange === 'function';
+    !compact &&
+    brightness != null &&
+    typeof onBrightnessChange === 'function';
+  const iconSize = compact ? 'sm' : 'lg';
 
   return (
     <Box className="absolute inset-0">
       <Pressable style={StyleSheet.absoluteFill} onPress={onOverlayPress}>
         <LinearGradient
-          colors={['rgba(0,0,0,0.7)', 'transparent', 'rgba(0,0,0,0.8)']}
+          colors={[
+            compact ? 'rgba(0,0,0,0.6)' : 'rgba(0,0,0,0.7)',
+            'transparent',
+            compact ? 'rgba(0,0,0,0.75)' : 'rgba(0,0,0,0.8)',
+          ]}
           style={StyleSheet.absoluteFill}
         />
       </Pressable>
 
-      <HStack space="md" className="items-center px-8 pt-6">
-        <Focusable
-          onPress={onBack}
-          className="rounded-full bg-background/40 p-2"
-          focusedClassName={`bg-primary/20 ${TV_FOCUS_BORDER_CLASSNAME}`}
-        >
-          <Icon as={ArrowLeft} size="lg" className="text-foreground" />
-        </Focusable>
-        <VStack className="flex-1">
-          <Heading size="md" className="text-foreground" numberOfLines={1}>
+      <HStack
+        space="sm"
+        className={`items-center ${compact ? 'px-2 pt-1.5' : 'px-8 pt-6'}`}
+      >
+        {onBack && (
+          <Focusable
+            onPress={onBack}
+            className="rounded-full bg-background/40 p-2"
+            focusedClassName={`bg-primary/20 ${TV_FOCUS_BORDER_CLASSNAME}`}
+          >
+            <Icon
+              as={ArrowLeft}
+              size={iconSize}
+              className="text-foreground"
+            />
+          </Focusable>
+        )}
+        <VStack className="min-w-0 flex-1">
+          <Heading
+            size={compact ? 'xs' : 'md'}
+            className="text-foreground"
+            numberOfLines={compact ? 1 : 2}
+          >
             {title}
           </Heading>
-          {!!subtitle && (
+          {!compact && !!subtitle && (
             <Text size="xs" className="text-muted-foreground">
               {subtitle}
               {partyLocked ? ' · Following host' : ''}
             </Text>
           )}
-          {partyLocked && !subtitle && (
+          {!compact && partyLocked && !subtitle && (
             <Text size="xs" className="text-muted-foreground">
               Following host
             </Text>
           )}
         </VStack>
-        {onOpenParty && partyCode ? (
+        {!compact && onOpenParty && partyName ? (
           <Focusable
             onPress={onOpenParty}
             className="rounded-full bg-primary px-3 py-1"
             focusedClassName={TV_FOCUS_BORDER_CLASSNAME}
           >
             <Text size="xs" bold className="text-primary-foreground">
-              {partyCode}
+              {partyName}
             </Text>
           </Focusable>
-        ) : onOpenParty ? (
+        ) : !compact && onOpenParty ? (
           <Focusable
             onPress={onOpenParty}
             className="rounded-full bg-background/40 p-2"
@@ -176,7 +221,7 @@ export const PlayerControls = ({
             <Icon as={Users} size="lg" className="text-foreground" />
           </Focusable>
         ) : null}
-        {onOpenChat && (
+        {!compact && onOpenChat && (
           <Focusable
             onPress={onOpenChat}
             className="rounded-full bg-background/40 p-2"
@@ -188,30 +233,43 @@ export const PlayerControls = ({
         {onOpenEpisodes && (
           <Focusable
             onPress={onOpenEpisodes}
-            className="rounded-full bg-background/40 p-2"
+            className={`rounded-full bg-background/40 ${compact ? 'p-1.5' : 'p-2'}`}
             focusedClassName={`bg-primary/20 ${TV_FOCUS_BORDER_CLASSNAME}`}
           >
-            <Icon as={ListVideo} size="lg" className="text-foreground" />
+            <Icon as={ListVideo} size={iconSize} className="text-foreground" />
           </Focusable>
         )}
         {onOpenSettings && (
           <Focusable
             onPress={onOpenSettings}
-            className={`rounded-full p-2 bg-background/40`}
+            className={`rounded-full bg-background/40 ${compact ? 'p-1.5' : 'p-2'}`}
             focusedClassName={`bg-primary/20 ${TV_FOCUS_BORDER_CLASSNAME}`}
           >
-            <Icon as={Settings2} size="lg" className="text-foreground" />
+            <Icon as={Settings2} size={iconSize} className="text-foreground" />
           </Focusable>
         )}
         {onEnterPip && (
           <Focusable
             onPress={onEnterPip}
-            className="rounded-full bg-background/40 p-2"
+            className={`rounded-full bg-background/40 ${compact ? 'p-1.5' : 'p-2'}`}
             focusedClassName={`bg-primary/20 ${TV_FOCUS_BORDER_CLASSNAME}`}
           >
             <Icon
               as={PictureInPicture2}
-              size="lg"
+              size={iconSize}
+              className="text-foreground"
+            />
+          </Focusable>
+        )}
+        {onToggleFullscreen && (
+          <Focusable
+            onPress={onToggleFullscreen}
+            className={`rounded-full bg-background/40 ${compact ? 'p-1.5' : 'p-2'}`}
+            focusedClassName={`bg-primary/20 ${TV_FOCUS_BORDER_CLASSNAME}`}
+          >
+            <Icon
+              as={fullscreen ? Minimize2 : Maximize2}
+              size={iconSize}
               className="text-foreground"
             />
           </Focusable>
@@ -219,21 +277,27 @@ export const PlayerControls = ({
       </HStack>
 
       <Box className="flex-1" pointerEvents="none" />
-      <Center
-        className="absolute inset-0"
-        pointerEvents="box-none"
-      >
-        <HStack space="4xl" className="items-center">
+      <Center className="absolute inset-0" pointerEvents="box-none">
+        <HStack space={compact ? 'lg' : '4xl'} className="items-center">
           {isLive ? null : (
-            <ControlButton icon={RotateCcw} onPress={() => onSeekBy(-10)} />
+            <ControlButton
+              icon={RotateCcw}
+              onPress={() => onSeekBy(-10)}
+              compact={compact}
+            />
           )}
           <ControlButton
             icon={playing ? Pause : Play}
             onPress={onTogglePlay}
+            compact={compact}
             hasTVPreferredFocus
           />
           {isLive ? null : (
-            <ControlButton icon={RotateCw} onPress={() => onSeekBy(10)} />
+            <ControlButton
+              icon={RotateCw}
+              onPress={() => onSeekBy(10)}
+              compact={compact}
+            />
           )}
         </HStack>
       </Center>
@@ -248,36 +312,45 @@ export const PlayerControls = ({
         </Box>
       )}
 
-      <Box className="absolute bottom-30 right-12 z-10" pointerEvents="box-none">
-        <VerticalSlider
-          value={volume}
-          onChange={onVolumeChange}
-          icon={Volume2}
-        />
-      </Box>
+      {!compact && (
+        <Box
+          className="absolute bottom-30 right-12 z-10"
+          pointerEvents="box-none"
+        >
+          <VerticalSlider
+            value={volume}
+            onChange={onVolumeChange}
+            icon={Volume2}
+          />
+        </Box>
+      )}
 
       {isLive ? null : (
-      <VStack space="sm" className="px-10 pb-1">
-        {onSelectReaction ? (
-          <Box className="items-center">
-            <PlayerReactionPicker onSelect={onSelectReaction} />
-          </Box>
-        ) : null}
-        <ProgressBar
-          progress={progress}
-          buffered={buffered}
-          onScrub={onScrub}
-          onScrubEnd={onScrubEnd}
-        />
-        <HStack className="justify-between">
-          <Text size="xs" className="text-foreground">
-            {formatTime(currentTime)}
-          </Text>
-          <Text size="xs" className="text-muted-foreground">
-            {formatTime(duration)}
-          </Text>
-        </HStack>
-      </VStack>
+        <VStack space={compact ? 'xs' : 'sm'} className={compact ? 'px-3 pb-0.5' : 'px-10 pb-1'}>
+          {onSelectReaction && !compact ? (
+            <Box className="items-center">
+              <PlayerReactionPicker onSelect={onSelectReaction} />
+            </Box>
+          ) : null}
+          <ProgressBar
+            progress={progress}
+            buffered={buffered}
+            onScrub={onScrub}
+            onScrubEnd={onScrubEnd}
+            compact={compact}
+          />
+          <HStack className="justify-between">
+            <Text size={compact ? '2xs' : 'xs'} className="text-foreground">
+              {formatTime(currentTime)}
+            </Text>
+            <Text
+              size={compact ? '2xs' : 'xs'}
+              className="text-muted-foreground"
+            >
+              {formatTime(duration)}
+            </Text>
+          </HStack>
+        </VStack>
       )}
     </Box>
   );

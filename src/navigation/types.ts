@@ -18,10 +18,10 @@ export type RootStackParamList = {
   FinishedMovies: undefined;
   /**
    * The vertical watch-party room (player on top, chat below). Pushed with
-   * `{ code }` to join an existing room, or without params when a room was
-   * just created via `useWatchParty().createRoom`.
+   * `{ roomName }` to join an existing room, or without params when a room
+   * was just created via `useWatchParty().createRoom`.
    */
-  Room: { code?: string } | undefined;
+  Room: { roomName?: string } | undefined;
   Player: {
     item: MediaItem;
     title: string;

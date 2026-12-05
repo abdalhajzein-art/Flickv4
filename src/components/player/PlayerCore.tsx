@@ -93,7 +93,12 @@ interface PlayerCoreProps {
   episode?: number;
   imdbId?: string | null;
   resumeFrom?: number;
-  onBack: () => void;
+  /**
+   * Back/exit handler. Standalone fullscreen players always show the back
+   * arrow; embedded (compact) players hide it when omitted (the host screen
+   * has its own exit affordances).
+   */
+  onBack?: () => void;
   onLeaveParty?: () => void;
   /** TV only: called when the user picks a different episode from the drawer. */
   onSelectEpisode?: (season: number, episode: Episode) => void;
@@ -127,6 +132,20 @@ interface PlayerCoreProps {
   isLocalDownload?: boolean;
   /** Mobile: play a recommended title after the current video ends. */
   onPlayRecommendation?: (item: MediaItem) => void;
+  /**
+   * Embedded (small) mode — the same player rendered inside a compact box
+   * (the vertical watch-party room). All fullscreen tools stay available,
+   * just scaled down. When false/undefined the player is standalone
+   * fullscreen (PlayerScreen).
+   */
+  compact?: boolean;
+  /**
+   * When `onToggleFullscreen` is provided, a maximize/minimize button
+   * appears in the control bar. `fullscreen` reflects the current state
+   * (only meaningful for embedded players whose box can expand).
+   */
+  fullscreen?: boolean;
+  onToggleFullscreen?: () => void;
 }
 
 /** Android has no PiP concept below API 26; iOS/tvOS support it wherever the
@@ -185,9 +204,18 @@ export const PlayerCore = ({
   localSubtitles,
   isLocalDownload = false,
   onPlayRecommendation,
+  compact = false,
+  fullscreen = true,
+  onToggleFullscreen,
 }: PlayerCoreProps) => {
-  const { width: windowWidth, height: windowHeight } = useWindowDimensions();
   const isFocused = useIsFocused();
+  // The video surface is sized to the MEASURED parent box, not the window —
+  // the same player renders fullscreen (PlayerScreen) and inside the
+  // room's compact 16:9 box. Video mounts only once measured, so the
+  // black box never flashes wrong-size video. `windowDimensions` still
+  // drives fullscreen-only UI math (drawers, landscape checks).
+  const { width: windowWidth, height: windowHeight } = useWindowDimensions();
+  const [boxSize, setBoxSize] = useState({ width: 0, height: 0 });
   const { servers, activeServer } = useServers();
   const { upsert, advanceEpisode } = useContinueWatching();
   const {
@@ -688,7 +716,7 @@ export const PlayerCore = ({
 
   // Series finale: hold the "caught up" card briefly, then return to Detail.
   useEffect(() => {
-    if (!seriesEnded) return;
+    if (!seriesEnded || !onBack) return;
     const timer = setTimeout(onBack, 2500);
     return () => clearTimeout(timer);
   }, [seriesEnded, onBack]);
@@ -1153,13 +1181,23 @@ export const PlayerCore = ({
     scrubPreview != null ? scrubPreview * duration : currentTime;
 
   return (
-    <Box className="flex-1 bg-black overflow-hidden">
-      <StatusBar hidden />
-      {isFocused && (
+    <Box
+      className="flex-1 bg-black overflow-hidden"
+      onLayout={(e) => {
+        const { width, height } = e.nativeEvent.layout;
+        setBoxSize((prev) =>
+          prev.width === width && prev.height === height
+            ? prev
+            : { width, height },
+        );
+      }}
+    >
+      <StatusBar hidden={!compact} />
+      {isFocused && boxSize.width > 0 && (
         <Video
           ref={videoRef}
           source={initialSource}
-          style={{ width: windowWidth, height: windowHeight }}
+          style={{ width: boxSize.width, height: boxSize.height }}
           controls={false}
           resizeMode={toResizeMode(aspect)}
           pointerEvents="none"
@@ -1190,16 +1228,25 @@ export const PlayerCore = ({
                     Math.max(0.2, subtitleSettings.backgroundOpacity || 1),
                   ),
             // Lift cues above the control bar when it's visible; hug the
-            // bottom edge in PiP where there are no controls.
+            // bottom edge in PiP where there are no controls. Compact
+            // (room box) uses scaled-down paddings.
             paddingBottom: pipActive
               ? 8
               : Platform.OS === 'android'
                 ? visible
-                  ? 96
-                  : 40
+                  ? compact
+                    ? 44
+                    : 96
+                  : compact
+                    ? 14
+                    : 40
                 : visible
-                  ? 72
-                  : 24,
+                  ? compact
+                    ? 40
+                    : 72
+                  : compact
+                    ? 12
+                    : 24,
             // Cover/fill crop the video frame — keep captions on the player
             // bounds instead (requires the ExoPlayerView patch).
             subtitlesFollowVideo: aspect === 'contain',
@@ -1321,7 +1368,10 @@ export const PlayerCore = ({
               brightness != null ? handleBrightnessChange : undefined
             }
             onEnterPip={pipSupported ? enterPip : undefined}
-            partyCode={partyRoom?.code}
+            compact={compact}
+            fullscreen={fullscreen}
+            onToggleFullscreen={onToggleFullscreen}
+            partyName={partyRoom?.name}
             partyLocked={partyRole === 'guest'}
             onOpenParty={
               partyEnabled
@@ -1431,7 +1481,7 @@ export const PlayerCore = ({
                 return;
               }
               leaveRoom();
-              onBack();
+              onBack?.();
             }}
             onClose={() => setPartyOpen(false)}
           />

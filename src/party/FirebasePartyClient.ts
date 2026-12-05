@@ -1,9 +1,10 @@
 import { sha256 } from '@noble/hashes/sha2.js';
 import {
-  PARTY_CODE_LENGTH,
   PARTY_LOBBY_CONTENT,
   PARTY_MAX_MEMBERS,
   PARTY_URI_MAX,
+  normalizeRoomKey,
+  roomNameError,
   type ClientMessage,
   type PartyClientKind,
   type PartyClock,
@@ -20,15 +21,18 @@ import {
  * API (no Firebase SDK, no native module, no server to host).
  *
  * The database replaces the old WebSocket party server:
- *   /parties/<CODE>/meta         { createdAt, passwordHash?, hostKeyHash? }
- *   /parties/<CODE>/hostId       host member id
- *   /parties/<CODE>/content      PartyContent (title identity + season/episode)
- *   /parties/<CODE>/clock        { positionSeconds, paused, updatedAt }
- *   /parties/<CODE>/members/<id> { displayName, kind, role, buffering,
+ *   /parties/<KEY>/meta         { createdAt, name, passwordHash?, hostKeyHash? }
+ *   /parties/<KEY>/hostId       host member id
+ *   /parties/<KEY>/content      PartyContent (title identity + season/episode)
+ *   /parties/<KEY>/clock        { positionSeconds, paused, updatedAt }
+ *   /parties/<KEY>/members/<id> { displayName, kind, role, buffering,
  *                                 joinedAt, lastSeen }
- *   /parties/<CODE>/source | embedUrl | subtitles | browsing
- *   /parties/<CODE>/chat/<pushId>     { from, text? | emoji?, at }
- *   /parties/<CODE>/control           guest → host control request
+ *   /parties/<KEY>/source | embedUrl | subtitles | browsing
+ *   /parties/<KEY>/chat/<pushId>     { from, name, text? | emoji?, at }
+ *   /parties/<KEY>/control           guest → host control request
+ *
+ * <KEY> is the normalized room NAME the host picked — rooms are joined by
+ * name (+ optional password), not by a random code.
  *
  * Rooms are kept tiny (chat trimmed) so the 1s state poll stays a
  * few KB. The DB rules must allow public read/write — REST queries are
@@ -43,10 +47,6 @@ const PRESENCE_INTERVAL_MS = 8000;
 const PRESENCE_TIMEOUT_MS = 30000;
 const REQUEST_TIMEOUT_MS = 9000;
 const CHAT_KEEP = 60;
-const CREATE_ATTEMPTS = 6;
-
-// Unambiguous uppercase alphabet (no 0/O, 1/I/L).
-const CODE_ALPHABET = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789';
 
 interface MemberEntry {
   displayName: string;
@@ -73,7 +73,13 @@ interface ControlEntry {
 }
 
 interface RoomSnapshot {
-  meta?: { createdAt?: number; passwordHash?: string; hostKeyHash?: string };
+  meta?: {
+    createdAt?: number;
+    /** Host-chosen display name for the room. */
+    name?: string;
+    passwordHash?: string;
+    hostKeyHash?: string;
+  };
   hostId?: string;
   content?: PartyContent;
   clock?: PartyClock;
@@ -93,12 +99,6 @@ const randomBytesHex = (bytes = 8): string => {
   }
   return out;
 };
-
-const randomCode = (): string =>
-  Array.from(
-    { length: PARTY_CODE_LENGTH },
-    () => CODE_ALPHABET[Math.floor(Math.random() * CODE_ALPHABET.length)],
-  ).join('');
 
 const toHex = (bytes: Uint8Array): string =>
   Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('');
@@ -132,6 +132,8 @@ export class FirebasePartyClient {
   private dbUrl: string;
   private code: string | null = null;
   private memberId: string | null = null;
+  /** My display name, so chat lines can be attributed without a lookup. */
+  private displayName = '';
   private isHost = false;
   private lastSnapshot: RoomSnapshot | null = null;
   private lastChatAt = 0;
@@ -260,6 +262,7 @@ export class FirebasePartyClient {
       }));
     return {
       code: this.code ?? '',
+      name: snap.meta?.name ?? this.code ?? '',
       hostId,
       content: snap.content ?? PARTY_LOBBY_CONTENT,
       clock: snap.clock ?? {
@@ -283,7 +286,13 @@ export class FirebasePartyClient {
 
   // ------------------------------------------------------ create / join
 
+  /**
+   * Creates a room identified by `name` (normalized into the key). Fails
+   * with an Arabic message if the name is already taken by a LIVE room; a
+   * stale room (host timed out) is silently overwritten.
+   */
   async create(
+    name: string,
     displayName: string,
     content: PartyContent = PARTY_LOBBY_CONTENT,
     kind: PartyClientKind = 'player',
@@ -291,71 +300,78 @@ export class FirebasePartyClient {
     password?: string,
   ): Promise<Extract<ServerMessage, { type: 'created' }>> {
     this.disconnect();
+    const invalid = roomNameError(name);
+    if (invalid) throw new Error(invalid);
+    const key = normalizeRoomKey(name);
+    if (!key) throw new Error('الاسم غير صالح — اختر اسماً آخر.');
     const memberId = randomBytesHex(6);
     const hostKey = randomBytesHex(16);
     const now = Date.now();
 
-    for (let attempt = 0; attempt < CREATE_ATTEMPTS; attempt++) {
-      const code = randomCode();
-      const existing = await this.rtdb<RoomSnapshot | null>(
-        'GET',
-        `parties/${code}`,
-      );
-      if (existing != null) continue;
-
-      const room: RoomSnapshot = {
-        meta: {
-          createdAt: now,
-          ...(password
-            ? { passwordHash: hashSecret(code, password) }
-            : {}),
-          hostKeyHash: hashSecret(code, hostKey),
-        },
-        hostId: memberId,
-        content,
-        clock:
-          clock ??
-          { positionSeconds: 0, paused: true, updatedAt: now },
-        members: {
-          [memberId]: {
-            displayName,
-            kind,
-            role: 'host',
-            buffering: false,
-            joinedAt: { '.sv': 'timestamp' } as unknown as number,
-            lastSeen: { '.sv': 'timestamp' } as unknown as number,
-          },
-        },
-      };
-      await this.rtdb('PUT', `parties/${code}`, room);
-      this.code = code;
-      this.memberId = memberId;
-      this.isHost = true;
-      this.lastSnapshot = null;
-      this.lastClockWrite = room.clock ?? null;
-      this.stopped = false;
-      this.startTimers();
-      const built = this.buildRoom(room, now);
-      return { type: 'created', memberId, room: built, hostKey };
+    const existing = await this.rtdb<RoomSnapshot | null>('GET', `parties/${key}`);
+    if (existing != null) {
+      const host = existing.hostId ? existing.members?.[existing.hostId] : null;
+      const hostSeen = FirebasePartyClient.asTime(host?.lastSeen ?? 0, now);
+      if (host && hostSeen >= now - PRESENCE_TIMEOUT_MS) {
+        throw new Error('هذا الاسم مستخدم — اختر اسماً آخر.');
+      }
+      // Dead room with the same name — take the key over.
+      await this.rtdb('DELETE', `parties/${key}`);
     }
-    throw new Error('Could not pick a free room code. Try again.');
+
+    const room: RoomSnapshot = {
+      meta: {
+        createdAt: now,
+        name: name.trim(),
+        ...(password ? { passwordHash: hashSecret(key, password) } : {}),
+        hostKeyHash: hashSecret(key, hostKey),
+      },
+      hostId: memberId,
+      content,
+      clock:
+        clock ?? { positionSeconds: 0, paused: true, updatedAt: now },
+      members: {
+        [memberId]: {
+          displayName,
+          kind,
+          role: 'host',
+          buffering: false,
+          joinedAt: { '.sv': 'timestamp' } as unknown as number,
+          lastSeen: { '.sv': 'timestamp' } as unknown as number,
+        },
+      },
+    };
+    await this.rtdb('PUT', `parties/${key}`, room);
+    this.code = key;
+    this.memberId = memberId;
+    this.displayName = displayName;
+    this.isHost = true;
+    this.lastSnapshot = null;
+    this.lastClockWrite = room.clock ?? null;
+    this.stopped = false;
+    this.startTimers();
+    const built = this.buildRoom(room, now);
+    return { type: 'created', memberId, room: built, hostKey };
   }
 
+  /** Joins a room by NAME (normalized into the key). */
   async join(
-    code: string,
+    name: string,
     displayName: string,
     kind: PartyClientKind = 'player',
     hostKey?: string,
     password?: string,
   ): Promise<Extract<ServerMessage, { type: 'joined' }>> {
     this.disconnect();
-    const normalized = code.trim().toUpperCase();
+    const invalid = roomNameError(name);
+    if (invalid) throw new Error(invalid);
+    const normalized = normalizeRoomKey(name);
     const snap = await this.rtdb<RoomSnapshot | null>(
       'GET',
       `parties/${normalized}`,
     );
     if (snap == null || snap.hostId == null) {
-      throw new Error('Room not found. Check the code and try again.');
+      throw new Error('لا توجد غرفة بهذا الاسم — تأكد من الاسم وحاول مجدداً.');
     }
 
     const now = Date.now();
@@ -403,6 +419,7 @@ export class FirebasePartyClient {
       });
       this.code = normalized;
       this.memberId = hostId;
+      this.displayName = displayName;
       this.isHost = true;
       this.lastSnapshot = null;
       this.stopped = false;
@@ -418,10 +435,10 @@ export class FirebasePartyClient {
       const ok = password
         ? hashSecret(normalized, password) === snap.meta.passwordHash
         : false;
-      if (!ok) throw new Error('Wrong password.');
+      if (!ok) throw new Error('كلمة السر غير صحيحة.');
     }
     if (live.length >= PARTY_MAX_MEMBERS) {
-      throw new Error('Room is full.');
+      throw new Error('الغرفة ممتلئة.');
     }
 
     const memberId = randomBytesHex(6);
@@ -437,6 +454,7 @@ export class FirebasePartyClient {
     });
     this.code = normalized;
     this.memberId = memberId;
+    this.displayName = displayName;
     this.isHost = false;
     this.lastSnapshot = null;
     this.stopped = false;
@@ -582,6 +600,9 @@ export class FirebasePartyClient {
       case 'reaction': {
         await this.rtdb('POST', this.roomPath('chat'), {
           from: me,
+          // Snapshotted so the line stays attributed even after the
+          // sender leaves (members lookup would miss them).
+          name: this.displayName,
           ...(msg.type === 'chat' ? { text: msg.text } : { emoji: msg.emoji }),
           at: { '.sv': 'timestamp' },
         });
@@ -807,25 +828,30 @@ export class FirebasePartyClient {
       // Chat node reset (trim) — nothing to do; old lines already shown.
       return;
     }
+    // NOTE: own messages are NOT filtered out. A line posted locally comes
+    // back through this poll — that's the only path that renders the
+    // sender's own messages (there is no optimistic local append).
     const entries = Object.entries(chat)
-      .filter(
-        ([, entry]) =>
-          (entry.at ?? 0) > this.lastChatAt &&
-          entry.from !== this.memberId,
-      )
+      .filter(([, entry]) => (entry.at ?? 0) > this.lastChatAt)
       .sort((a, b) => (a[1].at ?? 0) - (b[1].at ?? 0));
     for (const [, entry] of entries) {
+      // Prefer the name snapshotted at send time; fall back to the live
+      // member list, then the raw member id (very old entries).
+      const who =
+        entry.name ??
+        snap.members?.[entry.from]?.displayName ??
+        entry.from;
       if (entry.text != null) {
         this.emit({
           type: 'chat',
-          from: entry.from,
+          from: who,
           text: entry.text,
           at: entry.at ?? 0,
         });
       } else if (entry.emoji != null) {
         this.emit({
           type: 'reaction',
-          from: entry.from,
+          from: who,
           emoji: entry.emoji,
           at: entry.at ?? 0,
         });

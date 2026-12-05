@@ -13,6 +13,8 @@ interface ProgressBarProps {
   buffered?: number;
   onScrub: (value: number) => void;
   onScrubEnd: (value: number) => void;
+  /** Slimmer bar for embedded (room) players. */
+  compact?: boolean;
 }
 
 /**
@@ -24,6 +26,7 @@ export const ProgressBar = ({
   buffered = 0,
   onScrub,
   onScrubEnd,
+  compact = false,
 }: ProgressBarProps) => {
   const [width, setWidth] = useState(0);
   const [dragging, setDragging] = useState(false);
@@ -105,6 +108,8 @@ export const ProgressBar = ({
 
   const value = dragging ? dragValue : clamp(progress);
   const bufferedValue = clamp(buffered);
+  const barClass = compact ? 'h-0.5' : 'h-1';
+  const knobSize = compact ? 2.5 : 3.5;
 
   return (
     <View
@@ -112,24 +117,29 @@ export const ProgressBar = ({
       {...panResponder.panHandlers}
       onLayout={onLayout}
       hitSlop={{ top: 16, bottom: 16 }}
-      style={{ paddingVertical: 16 }}
+      style={{ paddingVertical: compact ? 10 : 16 }}
       collapsable={false}
     >
-      <Box className="h-1 w-full rounded-full bg-muted-foreground/40">
+      <Box className={`${barClass} w-full rounded-full bg-muted-foreground/40`}>
         {/* Netflix-style layering: base track (above) -> buffered -> played -> knob. */}
         <Box
-          className="absolute h-1 rounded-full bg-muted-foreground/60"
+          className={`absolute ${barClass} rounded-full bg-muted-foreground/60`}
           style={{ width: bufferedValue * width }}
           pointerEvents="none"
         />
         <Box
-          className="h-1 rounded-full bg-primary"
+          className={`${barClass} rounded-full bg-primary`}
           style={{ width: value * width }}
           pointerEvents="none"
         />
         <Box
-          className="absolute h-3.5 w-3.5 rounded-full bg-primary"
-          style={{ left: Math.max(0, value * width - 7), top: -5 }}
+          className="absolute rounded-full bg-primary"
+          style={{
+            height: knobSize * 2,
+            width: knobSize * 2,
+            left: Math.max(0, value * width - knobSize),
+            top: compact ? -3 : -5,
+          }}
           pointerEvents="none"
         />
       </Box>

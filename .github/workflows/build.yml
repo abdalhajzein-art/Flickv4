@@ -187,5 +187,5 @@ jobs:
           gh release create "v${VERSION}" \
             dist/Flick-"${VERSION}".apk \
             --title "Flick ${VERSION}" \
-            --notes "Android phone edition (armv7 + arm64). **v2.3.0 changed the signing key**: if you still have an older Flick installed, uninstall it once (your downloads and watch history reset), then install **Flick-${VERSION}.apk**. From this version on, updates install normally over the previous one." \
+            --notes "Android phone edition (armv7 + arm64). **v2.4.0 — غرف المشاهدة المحسّنة**: rooms are now identified by a NAME + optional password (no more codes); the room's small player IS the full player — quality/speed/subtitles/PiP/episodes all work inside it, and expanding to fullscreen never reloads the movie; chat fixed (own messages now appear, sender names shown, input lifted above the Android gesture bar); the oversized member badge in the chat area is gone. **v2.3.0 changed the signing key**: if you still have an older Flick installed, uninstall it once (your downloads and watch history reset), then install **Flick-${VERSION}.apk**. From 2.3.0 on, updates install normally over the previous one." \
             --target "${{ github.sha }}"

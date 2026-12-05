@@ -15,6 +15,7 @@ import { Focusable } from '@/src/components/Focusable';
 import { useWatchParty } from '@/src/hooks/useWatchParty';
 import { PARTY_DISPLAY_NAME_MAX } from '@/src/party/displayName';
 import type { PartyClock, PartyContent } from '@/src/party/protocol';
+import { roomNameError, ROOM_NAME_MAX } from '@/src/party/protocol';
 import { TV_FOCUS_BORDER_CLASSNAME } from '@/src/utils/tv';
 
 interface PartyLobbyModalProps {
@@ -77,6 +78,7 @@ export const PartyLobbyModal = ({
   const [busy, setBusy] = useState(false);
   const [localError, setLocalError] = useState<string | null>(null);
   const [nameDraft, setNameDraft] = useState(displayName);
+  const [roomName, setRoomName] = useState('');
   const [password, setPassword] = useState('');
   const [usedPassword, setUsedPassword] = useState(false);
   const clockRef = useRef(clock);
@@ -88,6 +90,7 @@ export const PartyLobbyModal = ({
 
   useEffect(() => {
     if (visible) return;
+    setRoomName('');
     setPassword('');
     setUsedPassword(false);
     setLocalError(null);
@@ -96,16 +99,22 @@ export const PartyLobbyModal = ({
 
   const onCreate = async () => {
     if (!content || !enabled || busy) return;
+    const invalid = roomNameError(roomName);
+    if (invalid) {
+      setLocalError(invalid);
+      return;
+    }
     setBusy(true);
     setLocalError(null);
     const nextPassword = password.trim();
     try {
       await setDisplayName(nameDraft);
-      await createRoom(
+      await createRoom({
+        name: roomName.trim(),
+        password: nextPassword || undefined,
         content,
-        clockRef.current,
-        nextPassword || undefined,
-      );
+        clock: clockRef.current,
+      });
       setUsedPassword(Boolean(nextPassword));
     } catch (e) {
       setLocalError(e instanceof Error ? e.message : 'Could not create room');
@@ -116,10 +125,10 @@ export const PartyLobbyModal = ({
 
   const onShare = async () => {
     if (!room) return;
-    const link = `flick://party/${room.code}`;
+    const link = `flick://party/${encodeURIComponent(room.name || room.code)}`;
     try {
       await Share.share({
-        message: `Join my Flick watch party ${room.code}\n${link}`,
+        message: `Join my Flick watch party «${room.name || room.code}»\n${link}`,
       });
     } catch {
       // ignored
@@ -187,6 +196,25 @@ export const PartyLobbyModal = ({
                   </VStack>
                   <VStack space="xs">
                     <Text size="sm" className="text-muted-foreground">
+                      Room name
+                    </Text>
+                    <Input>
+                      <InputField
+                        value={roomName}
+                        onChangeText={setRoomName}
+                        placeholder="e.g. Friday Movie Night"
+                        autoCorrect={false}
+                        maxLength={ROOM_NAME_MAX}
+                        editable={!busy}
+                        onSubmitEditing={() => void onCreate()}
+                      />
+                    </Input>
+                    <Text size="xs" className="text-muted-foreground">
+                      Friends join with this name (plus the password, if any).
+                    </Text>
+                  </VStack>
+                  <VStack space="xs">
+                    <Text size="sm" className="text-muted-foreground">
                       Password (optional)
                     </Text>
                     <Input>
@@ -228,7 +256,7 @@ export const PartyLobbyModal = ({
                 <HStack space="lg" className="items-center">
                   <VStack space="sm" className="min-w-0 flex-1">
                     <Text size="sm" className="text-muted-foreground">
-                      Share this code. Each device plays on its own — you only
+                      Share this name. Each device plays on its own — you only
                       sync play, pause, and seek.
                       {usedPassword
                         ? ' Guests need the password you set.'
@@ -239,7 +267,7 @@ export const PartyLobbyModal = ({
                       bold
                       className="tracking-widest text-foreground"
                     >
-                      {room?.code ?? '—'}
+                      {room?.name || room?.code || '—'}
                     </Text>
                     {(localError || error) && (
                       <Text size="sm" className="text-destructive">
@@ -263,7 +291,7 @@ export const PartyLobbyModal = ({
               ) : (
                 <VStack space="md">
                   <Text size="sm" className="text-muted-foreground">
-                    Share this code. Each device plays on its own — you only
+                    Share this name. Each device plays on its own — you only
                     sync play, pause, and seek.
                     {usedPassword
                       ? ' Guests need the password you set.'
@@ -274,7 +302,7 @@ export const PartyLobbyModal = ({
                     bold
                     className="text-center tracking-widest text-foreground"
                   >
-                    {room?.code ?? '—'}
+                    {room?.name || room?.code || '—'}
                   </Text>
                   {(localError || error) && (
                     <Text size="sm" className="text-destructive">

@@ -1,9 +1,13 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
-import type { PartyContent } from '@/src/party/protocol';
+import { normalizeRoomKey, type PartyContent } from '@/src/party/protocol';
 
-/** One remembered room, shown on the Rooms tab's "previous rooms" list. */
+/**
+ * One remembered room, shown on the Rooms tab's "previous rooms" list.
+ * `code` is the room's normalized NAME key; `name` is the display name.
+ */
 export interface RoomHistoryEntry {
   code: string;
+  name: string;
   title: string;
   posterPath: string | null;
   mediaType: 'movie' | 'tv';
@@ -42,17 +46,20 @@ export const getRoomHistory = async (): Promise<RoomHistoryEntry[]> => {
   return entries.sort((a, b) => b.at - a.at).slice(0, MAX_ENTRIES);
 };
 
-/** Upserts a room by code (newest first, capped) and returns the new list. */
+/** Upserts a room by its name key (newest first, capped). */
 export const saveRoomToHistory = async (
-  code: string,
+  roomName: string,
   content: PartyContent | null | undefined,
   wasHost: boolean,
   locked?: boolean,
 ): Promise<RoomHistoryEntry[]> => {
+  const code = normalizeRoomKey(roomName);
+  if (!code) return getRoomHistory();
   const entries = await readAll();
-  const prev = entries.find((e) => e.code === code.toUpperCase());
+  const prev = entries.find((e) => e.code === code);
   const next: RoomHistoryEntry = {
-    code: code.toUpperCase(),
+    code,
+    name: roomName.trim() || prev?.name || code,
     title: content?.title || prev?.title || '',
     posterPath: content?.posterPath ?? prev?.posterPath ?? null,
     mediaType: content?.mediaType ?? prev?.mediaType ?? 'movie',
@@ -68,9 +75,12 @@ export const saveRoomToHistory = async (
   return sorted;
 };
 
-export const removeRoomFromHistory = async (code: string): Promise<void> => {
+export const removeRoomFromHistory = async (
+  roomName: string,
+): Promise<void> => {
+  const code = normalizeRoomKey(roomName);
   const entries = await readAll();
-  await writeAll(entries.filter((e) => e.code !== code.toUpperCase()));
+  await writeAll(entries.filter((e) => e.code !== code));
 };
 
 export const clearRoomHistory = async (): Promise<void> => {

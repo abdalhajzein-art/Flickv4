@@ -16,9 +16,36 @@ export const isPartyStreamUri = (uri: string): boolean =>
 export const partySourceKind = (uri: string): 'hls' | 'file' =>
   /\.m3u8(\?|#|$)/i.test(uri) ? 'hls' : 'file';
 
-export const PARTY_CODE_LENGTH = 5;
 export const PARTY_MAX_MEMBERS = 8;
 export const PARTY_SCHEME = 'flick';
+
+/**
+ * Rooms are identified by a user-chosen NAME (plus optional password) —
+ * no more random codes. The name is normalized into the room key so that
+ * "Movie Night" and "movie  night" land in the same room.
+ */
+export const ROOM_NAME_MAX = 32;
+export const ROOM_NAME_MIN = 2;
+
+const ROOM_KEY_FORBIDDEN = /[.$#[\]/\\\u0000-\u001f\u007f]/g;
+
+/** Normalizes a user-typed room name to the Firebase room key. */
+export const normalizeRoomKey = (raw: string): string =>
+  raw
+    .normalize('NFKC')
+    .replace(ROOM_KEY_FORBIDDEN, '')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .toLowerCase()
+    .slice(0, ROOM_NAME_MAX);
+
+/** Validates a display room name; returns an Arabic error or null. */
+export const roomNameError = (raw: string): string | null => {
+  const name = raw.trim();
+  if (name.length < ROOM_NAME_MIN) return 'الاسم قصير جداً — حرفان على الأقل.';
+  if (name.length > ROOM_NAME_MAX) return `الاسم طويل — الحد ${ROOM_NAME_MAX} حرفاً.`;
+  return null;
+};
 
 export const PARTY_REACTIONS = [
   '👍',
@@ -105,7 +132,10 @@ export interface PartySubtitles {
 }
 
 export interface PartyRoom {
+  /** Normalized room key (lower-cased name) — the Firebase path. */
   code: string;
+  /** The host's display name for the room, e.g. "سينما الجمعة". */
+  name: string;
   hostId: string;
   content: PartyContent;
   clock: PartyClock;
@@ -123,6 +153,8 @@ export type ClientMessage =
       type: 'create';
       displayName: string;
       kind: PartyClientKind;
+      /** User-chosen room name (the room's identity). */
+      name: string;
       content: PartyContent;
       clock?: PartyClock;
       password?: string;
@@ -131,7 +163,7 @@ export type ClientMessage =
       type: 'join';
       displayName: string;
       kind: PartyClientKind;
-      code: string;
+      name: string;
       hostKey?: string;
       password?: string;
     }
@@ -180,13 +212,25 @@ export const predictedHostTime = (clock: PartyClock, now = Date.now()): number =
   return clock.positionSeconds + elapsed;
 };
 
-export const parsePartyCodeFromUrl = (url: string): string | null => {
-  const quick = url.match(/(?:party|p)\/([A-Za-z0-9]{4,8})/i);
-  if (quick?.[1]) return quick[1].toUpperCase();
+/** Extracts the (URL-encoded) room NAME from a `flick://party/<name>` link. */
+export const parsePartyRoomNameFromUrl = (url: string): string | null => {
+  const decode = (part: string): string | null => {
+    let decoded = part;
+    try {
+      decoded = decodeURIComponent(part);
+    } catch {
+      // Not percent-encoded (or broken) — use as-is.
+    }
+    const trimmed = decoded.trim();
+    return trimmed ? trimmed : null;
+  };
+  const quick = url.match(/(?:party|p)\/([^?#]+)/i);
+  if (quick?.[1]) return decode(quick[1]);
   try {
     const parsed = new URL(url);
-    if (parsed.hostname.toLowerCase() === 'party' && parsed.pathname.length > 1) {
-      return parsed.pathname.replace(/^\//, '').split('/')[0]?.toUpperCase() ?? null;
+    if (parsed.hostname.toLowerCase() === 'party') {
+      const first = parsed.pathname.replace(/^\//, '').split('/')[0];
+      return first ? decode(first) : null;
     }
   } catch {
     // ignore

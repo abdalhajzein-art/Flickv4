@@ -42,15 +42,17 @@ interface WatchPartyContextValue {
   chat: PartyChatLine[];
   joinNotice: string | null;
   /**
-   * Creates a room. `content` is optional — rooms created from the Rooms
-   * tab start empty (lobby, chat-ready) and the host picks a title from
-   * inside the room.
+   * Creates a room identified by its user-chosen NAME (rooms are joined
+   * by name + optional password — no more random codes). `content` is
+   * optional — rooms created from the Rooms tab start empty (lobby,
+   * chat-ready) and the host picks a title from inside the room.
    */
-  createRoom: (
-    content?: PartyContent,
-    clock?: PartyClock,
-    password?: string,
-  ) => Promise<PartyRoom>;
+  createRoom: (opts: {
+    name: string;
+    password?: string;
+    content?: PartyContent;
+    clock?: PartyClock;
+  }) => Promise<PartyRoom>;
   joinRoom: (
     code: string,
     kind?: PartyClientKind,
@@ -200,11 +202,22 @@ export const WatchPartyProvider = ({ children }: { children: ReactNode }) => {
   }, []);
 
   const createRoom = useCallback(
-    async (content?: PartyContent, clock?: PartyClock, password?: string) => {
+    async ({
+      name,
+      password,
+      content,
+      clock,
+    }: {
+      name: string;
+      password?: string;
+      content?: PartyContent;
+      clock?: PartyClock;
+    }) => {
       setError(null);
       const client = await ensureClient();
       setChat([]);
       const res = await client.create(
+        name,
         displayNameRef.current,
         content ?? PARTY_LOBBY_CONTENT,
         'player',

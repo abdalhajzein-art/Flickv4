@@ -28,6 +28,7 @@ import {
   clearRoomHistory,
   type RoomHistoryEntry,
 } from '@/src/party/roomHistory';
+import { roomNameError, ROOM_NAME_MAX } from '@/src/party/protocol';
 import { TV_FOCUS_BORDER_CLASSNAME } from '@/src/utils/tv';
 import type { RootStackParamList } from '@/src/navigation/types';
 import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
@@ -68,6 +69,7 @@ export const RoomsScreen = () => {
   // ---------------------------------------------------------------- create
 
   const [nameDraft, setNameDraft] = useState(displayName);
+  const [roomName, setRoomName] = useState('');
   const [roomPassword, setRoomPassword] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -78,12 +80,21 @@ export const RoomsScreen = () => {
 
   const onCreate = useCallback(async () => {
     if (!enabled || busy) return;
+    const invalid = roomNameError(roomName);
+    if (invalid) {
+      setError(invalid);
+      return;
+    }
     setBusy(true);
     setError(null);
     try {
       await setDisplayName(nameDraft);
-      await createRoom(undefined, undefined, roomPassword.trim() || undefined);
+      await createRoom({
+        name: roomName.trim(),
+        password: roomPassword.trim() || undefined,
+      });
       setCreateOpen(false);
+      setRoomName('');
       setRoomPassword('');
       navigation.navigate('Room', {});
     } catch (e) {
@@ -91,7 +102,7 @@ export const RoomsScreen = () => {
     } finally {
       setBusy(false);
     }
-  }, [enabled, busy, nameDraft, setDisplayName, createRoom, roomPassword, navigation]);
+  }, [enabled, busy, nameDraft, setDisplayName, createRoom, roomName, roomPassword, navigation]);
 
   // ------------------------------------------------------------------ join
 
@@ -100,11 +111,12 @@ export const RoomsScreen = () => {
   const [joinError, setJoinError] = useState<string | null>(null);
 
   const onJoin = useCallback(
-    async (rawCode: string, password?: string) => {
+    async (rawName: string, password?: string) => {
       if (!enabled || busy) return;
-      const trimmed = rawCode.trim().toUpperCase();
-      if (trimmed.length < 4) {
-        setJoinError('أدخل رمز الغرفة.');
+      const trimmed = rawName.trim();
+      const invalid = roomNameError(trimmed);
+      if (invalid) {
+        setJoinError(invalid);
         return;
       }
       setBusy(true);
@@ -115,7 +127,7 @@ export const RoomsScreen = () => {
         setJoinOpen(false);
         setCode('');
         setJoinPassword('');
-        navigation.navigate('Room', { code: trimmed });
+        navigation.navigate('Room', { roomName: trimmed });
       } catch (e) {
         const message = e instanceof Error ? e.message : 'تعذر الانضمام.';
         setJoinError(message);
@@ -129,15 +141,15 @@ export const RoomsScreen = () => {
   const rejoin = useCallback(
     (entry: RoomHistoryEntry) => {
       if (busy) return;
-      setCode(entry.code);
+      setCode(entry.name || entry.code);
       setJoinError(null);
-      // Locked rooms: open the join sheet with the code prefilled so the
+      // Locked rooms: open the join sheet with the name prefilled so the
       // password can be entered; open rooms join straight away.
       if (entry.locked) {
         setJoinOpen(true);
         return;
       }
-      void onJoin(entry.code, undefined);
+      void onJoin(entry.name || entry.code, undefined);
     },
     [busy, onJoin],
   );
@@ -178,7 +190,7 @@ export const RoomsScreen = () => {
                 <Icon as={Video} size="lg" className="text-primary" />
                 <VStack className="min-w-0 flex-1 px-3">
                   <Text bold className="text-foreground">
-                    الغرفة {activeRoom.code} نشطة
+                    الغرفة «{activeRoom.name || activeRoom.code}» نشطة
                   </Text>
                   <Text size="xs" numberOfLines={1} className="text-muted-foreground">
                     {activeRoom.content.title || 'غرفة دردشة — لم يُختر فيلم بعد'}
@@ -247,7 +259,7 @@ export const RoomsScreen = () => {
             {history.length === 0 ? (
               <Box className="rounded-xl border border-border bg-card px-4 py-6">
                 <Text size="sm" className="text-center text-muted-foreground">
-                  لا توجد غرف سابقة بعد — أنشئ غرفة أو انضم برمز.
+                  لا توجد غرف سابقة بعد — أنشئ غرفة أو انضم بالاسم.
                 </Text>
               </Box>
             ) : (
@@ -281,12 +293,9 @@ export const RoomsScreen = () => {
                       </Box>
                       <VStack className="min-w-0 flex-1 px-3">
                         <Text bold numberOfLines={1} className="text-foreground">
-                          {entry.title || 'غرفة دردشة'}
+                          {entry.name || entry.title || 'غرفة دردشة'}
                         </Text>
                         <HStack space="xs" className="flex-wrap items-center">
-                          <Text size="xs" bold className="text-primary">
-                            {entry.code}
-                          </Text>
                           {entry.wasHost ? (
                             <HStack space="xs" className="items-center">
                               <Icon as={Crown} size="xs" className="text-primary" />
@@ -344,6 +353,25 @@ export const RoomsScreen = () => {
                     editable={!busy}
                   />
                 </Input>
+              </VStack>
+              <VStack space="xs">
+                <Text size="sm" className="text-muted-foreground">
+                  اسم الغرفة
+                </Text>
+                <Input>
+                  <InputField
+                    value={roomName}
+                    onChangeText={setRoomName}
+                    placeholder="مثال: سينما الجمعة"
+                    autoCorrect={false}
+                    maxLength={ROOM_NAME_MAX}
+                    editable={!busy}
+                    onSubmitEditing={() => void onCreate()}
+                  />
+                </Input>
+                <Text size="xs" className="text-muted-foreground">
+                  أصدقاؤك ينضمون بهذا الاسم — اختر شيئاً سهل التذكر.
+                </Text>
               </VStack>
               <VStack space="xs">
                 <Text size="sm" className="text-muted-foreground">
@@ -426,16 +454,15 @@ export const RoomsScreen = () => {
               </VStack>
               <VStack space="xs">
                 <Text size="sm" className="text-muted-foreground">
-                  رمز الغرفة
+                  اسم الغرفة
                 </Text>
                 <Input>
                   <InputField
                     value={code}
-                    onChangeText={(t) => setCode(t.toUpperCase())}
-                    placeholder="AB12C"
-                    autoCapitalize="characters"
+                    onChangeText={setCode}
+                    placeholder="اكتب اسم الغرفة كما أنشأها المضيف"
                     autoCorrect={false}
-                    maxLength={6}
+                    maxLength={ROOM_NAME_MAX}
                     editable={!busy}
                   />
                 </Input>
