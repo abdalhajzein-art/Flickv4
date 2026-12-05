@@ -92,9 +92,6 @@ export const PlayerScreen = ({
     stopLocalPlayback,
   } = useDownloads();
   const { role, send, subscribe, leaveRoom, room } = useWatchParty();
-  const roleRef = useRef(role);
-  roleRef.current = role;
-  const stayInRoomOnExitRef = useRef(true);
   // Settings > "Debug video player" — when on, render the stream-resolving
   // WebViewScraper full-screen and interactive instead of invisible, so you
   // can watch exactly what the embed page is doing.
@@ -709,7 +706,6 @@ export const PlayerScreen = ({
         void applyPartyContent(msg.content);
       }
       if (msg.type === 'ended' && role) {
-        stayInRoomOnExitRef.current = false;
         navigation.goBack();
       }
     });
@@ -722,25 +718,14 @@ export const PlayerScreen = ({
     navigation,
   ]);
 
-  useEffect(() => {
-    return () => {
-      if (!stayInRoomOnExitRef.current) return;
-      if (roleRef.current === 'host') {
-        send({ type: 'browse' });
-        return;
-      }
-      if (roleRef.current === 'guest') leaveRoom();
-    };
-    // Host stays in the room; guests leave. Role is read from a ref so this
-    // only runs on unmount.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+  // Leaving this screen (e.g. backing out of fullscreen back into the
+  // portrait Room screen) does NOT leave the room or flip it to browsing —
+  // the room lives on the Room screen; leaving happens only from there.
 
   const handleLeaveParty = useCallback(() => {
-    stayInRoomOnExitRef.current = false;
     leaveRoom();
     navigation.goBack();
-  }, [leaveRoom, navigation]);
+  }, [navigation, leaveRoom]);
 
   const handleBack = useCallback(() => {
     navigation.goBack();

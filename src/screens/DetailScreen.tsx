@@ -1138,16 +1138,10 @@ export const DetailScreen = ({
             : null
         }
         onPlayTogether={() => {
+          // The room was created with this title already attached — the
+          // vertical Room screen resolves and plays it, chat below.
           setPartyOpen(false);
-          play(
-            !movie && selectedSeason != null && firstEpisode
-              ? {
-                  season: selectedSeason,
-                  episode: firstEpisode.episode_number,
-                  label: `${getTitle(item)} — ${firstEpisode.name}`,
-                }
-              : undefined,
-          );
+          navigation.navigate('Room', {});
         }}
         onClose={() => setPartyOpen(false)}
       />

@@ -10,15 +10,16 @@ import {
 } from 'react';
 import { WATCH_PARTY_CONFIG } from '@/src/config/env';
 import { FirebasePartyClient } from '@/src/party/FirebasePartyClient';
-import type {
-  ClientMessage,
-  PartyChatLine,
-  PartyClientKind,
-  PartyClock,
-  PartyContent,
-  PartyRole,
-  PartyRoom,
-  ServerMessage,
+import {
+  PARTY_LOBBY_CONTENT,
+  type ClientMessage,
+  type PartyChatLine,
+  type PartyClientKind,
+  type PartyClock,
+  type PartyContent,
+  type PartyRole,
+  type PartyRoom,
+  type ServerMessage,
 } from '@/src/party/protocol';
 import { getPartyHostKey, savePartyHostKey } from '@/src/party/hostKeys';
 import {
@@ -26,23 +27,8 @@ import {
   getPartyDisplayName,
   savePartyDisplayName,
 } from '@/src/party/displayName';
-import { usePartyRtc, type PartyRtcApi } from '@/src/hooks/usePartyRtc';
 
 type Listener = (msg: ServerMessage) => void;
-
-const idleRtc: PartyRtcApi = {
-  available: false,
-  joined: false,
-  muted: false,
-  camOff: false,
-  localStreamURL: null,
-  remotes: [],
-  error: null,
-  joinCall: async () => {},
-  leaveCall: () => {},
-  toggleMute: () => {},
-  toggleCam: () => {},
-};
 
 interface WatchPartyContextValue {
   enabled: boolean;
@@ -54,10 +40,14 @@ interface WatchPartyContextValue {
   displayName: string;
   setDisplayName: (next: string) => Promise<string>;
   chat: PartyChatLine[];
-  rtc: PartyRtcApi;
   joinNotice: string | null;
+  /**
+   * Creates a room. `content` is optional — rooms created from the Rooms
+   * tab start empty (lobby, chat-ready) and the host picks a title from
+   * inside the room.
+   */
   createRoom: (
-    content: PartyContent,
+    content?: PartyContent,
     clock?: PartyClock,
     password?: string,
   ) => Promise<PartyRoom>;
@@ -81,7 +71,6 @@ const WatchPartyContext = createContext<WatchPartyContextValue>({
   displayName: 'Flick user',
   setDisplayName: async () => 'Flick user',
   chat: [],
-  rtc: idleRtc,
   joinNotice: null,
   createRoom: async () => {
     throw new Error('Watch party is not configured');
@@ -106,7 +95,6 @@ export const WatchPartyProvider = ({ children }: { children: ReactNode }) => {
   const [chat, setChat] = useState<PartyChatLine[]>([]);
   const [joinNotice, setJoinNotice] = useState<string | null>(null);
   const seenMembersRef = useRef<Set<string> | null>(null);
-  const rtcRef = useRef<PartyRtcApi>(idleRtc);
   roomRef.current = room;
 
   const [displayName, setDisplayNameState] = useState(deviceDisplayName);
@@ -194,11 +182,7 @@ export const WatchPartyProvider = ({ children }: { children: ReactNode }) => {
         if (msg.type === 'chat') {
           setChat((prev) => [...prev, { from: msg.from, text: msg.text, at: msg.at }]);
         }
-        if (msg.type === 'rtc-peers' && roomRef.current) {
-          setRoom({ ...roomRef.current, rtcMemberIds: msg.ids });
-        }
         if (msg.type === 'ended') {
-          rtcRef.current.leaveCall();
           setRoom(null);
           setMemberId(null);
           setConnected(false);
@@ -216,13 +200,13 @@ export const WatchPartyProvider = ({ children }: { children: ReactNode }) => {
   }, []);
 
   const createRoom = useCallback(
-    async (content: PartyContent, clock?: PartyClock, password?: string) => {
+    async (content?: PartyContent, clock?: PartyClock, password?: string) => {
       setError(null);
       const client = await ensureClient();
       setChat([]);
       const res = await client.create(
         displayNameRef.current,
-        content,
+        content ?? PARTY_LOBBY_CONTENT,
         'player',
         clock,
         password,
@@ -295,17 +279,7 @@ export const WatchPartyProvider = ({ children }: { children: ReactNode }) => {
     return () => clearTimeout(timer);
   }, [joinNotice]);
 
-  const rtc = usePartyRtc({
-    enabled: enabled && connected && !!room,
-    memberId,
-    room,
-    send,
-    subscribe,
-  });
-  rtcRef.current = rtc;
-
   const leaveRoom = useCallback(() => {
-    rtcRef.current.leaveCall();
     clientRef.current?.send({ type: 'leave' });
     clientRef.current?.disconnect();
     clientRef.current = null;
@@ -326,7 +300,6 @@ export const WatchPartyProvider = ({ children }: { children: ReactNode }) => {
       displayName,
       setDisplayName,
       chat,
-      rtc,
       joinNotice,
       createRoom,
       joinRoom,
@@ -344,7 +317,6 @@ export const WatchPartyProvider = ({ children }: { children: ReactNode }) => {
       displayName,
       setDisplayName,
       chat,
-      rtc,
       joinNotice,
       createRoom,
       joinRoom,

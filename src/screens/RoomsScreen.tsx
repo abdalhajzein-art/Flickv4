@@ -1,0 +1,492 @@
+import { useCallback, useEffect, useState } from 'react';
+import { useIsFocused } from '@react-navigation/native';
+import {
+  Lock,
+  Plus,
+  Users,
+  Video,
+  Crown,
+  Trash2,
+} from 'lucide-react-native';
+import { Box } from '@/components/ui/box';
+import { HStack } from '@/components/ui/hstack';
+import { VStack } from '@/components/ui/vstack';
+import { Heading } from '@/components/ui/heading';
+import { Text } from '@/components/ui/text';
+import { Icon } from '@/components/ui/icon';
+import { Image } from '@/components/ui/image';
+import { Input, InputField } from '@/components/ui/input';
+import { Modal, Pressable, ScrollView } from 'react-native';
+import { Spinner } from '@/components/ui/spinner';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { Focusable } from '@/src/components/Focusable';
+import { useWatchParty } from '@/src/hooks/useWatchParty';
+import { WATCH_PARTY_CONFIG } from '@/src/config/env';
+import { PARTY_DISPLAY_NAME_MAX } from '@/src/party/displayName';
+import {
+  getRoomHistory,
+  clearRoomHistory,
+  type RoomHistoryEntry,
+} from '@/src/party/roomHistory';
+import { TV_FOCUS_BORDER_CLASSNAME } from '@/src/utils/tv';
+import type { RootStackParamList } from '@/src/navigation/types';
+import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
+import { useNavigation } from '@react-navigation/native';
+
+type Nav = NativeStackNavigationProp<RootStackParamList>;
+
+const posterUrl = (entry: RoomHistoryEntry): string | null => {
+  if (!entry.posterPath) return null;
+  if (/^https?:\/\//i.test(entry.posterPath)) return entry.posterPath;
+  return `https://image.tmdb.org/t/p/w185${entry.posterPath}`;
+};
+
+/**
+ * The "الغرف" tab: previous rooms, a Create button (room without a title,
+ * ready to chat) and a Join button (room code only). Entering a room pushes
+ * the vertical Room screen.
+ */
+export const RoomsScreen = () => {
+  const insets = useSafeAreaInsets();
+  const navigation = useNavigation<Nav>();
+  const isFocused = useIsFocused();
+  const { enabled, room: activeRoom, createRoom, joinRoom, displayName, setDisplayName } =
+    useWatchParty();
+
+  const [history, setHistory] = useState<RoomHistoryEntry[]>([]);
+  const [createOpen, setCreateOpen] = useState(false);
+  const [joinOpen, setJoinOpen] = useState(false);
+
+  const loadHistory = useCallback(() => {
+    void getRoomHistory().then(setHistory);
+  }, []);
+
+  useEffect(() => {
+    if (isFocused) loadHistory();
+  }, [isFocused, loadHistory, activeRoom?.content.title]);
+
+  // ---------------------------------------------------------------- create
+
+  const [nameDraft, setNameDraft] = useState(displayName);
+  const [roomPassword, setRoomPassword] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    setNameDraft(displayName);
+  }, [displayName]);
+
+  const onCreate = useCallback(async () => {
+    if (!enabled || busy) return;
+    setBusy(true);
+    setError(null);
+    try {
+      await setDisplayName(nameDraft);
+      await createRoom(undefined, undefined, roomPassword.trim() || undefined);
+      setCreateOpen(false);
+      setRoomPassword('');
+      navigation.navigate('Room', {});
+    } catch (e) {
+      setError(e instanceof Error ? e.message : 'تعذر إنشاء الغرفة.');
+    } finally {
+      setBusy(false);
+    }
+  }, [enabled, busy, nameDraft, setDisplayName, createRoom, roomPassword, navigation]);
+
+  // ------------------------------------------------------------------ join
+
+  const [code, setCode] = useState('');
+  const [joinPassword, setJoinPassword] = useState('');
+  const [joinError, setJoinError] = useState<string | null>(null);
+
+  const onJoin = useCallback(
+    async (rawCode: string, password?: string) => {
+      if (!enabled || busy) return;
+      const trimmed = rawCode.trim().toUpperCase();
+      if (trimmed.length < 4) {
+        setJoinError('أدخل رمز الغرفة.');
+        return;
+      }
+      setBusy(true);
+      setJoinError(null);
+      try {
+        await setDisplayName(nameDraft);
+        await joinRoom(trimmed, 'player', password?.trim() || undefined);
+        setJoinOpen(false);
+        setCode('');
+        setJoinPassword('');
+        navigation.navigate('Room', { code: trimmed });
+      } catch (e) {
+        const message = e instanceof Error ? e.message : 'تعذر الانضمام.';
+        setJoinError(message);
+      } finally {
+        setBusy(false);
+      }
+    },
+    [enabled, busy, nameDraft, setDisplayName, joinRoom, navigation],
+  );
+
+  const rejoin = useCallback(
+    (entry: RoomHistoryEntry) => {
+      if (busy) return;
+      setCode(entry.code);
+      setJoinError(null);
+      // Locked rooms: open the join sheet with the code prefilled so the
+      // password can be entered; open rooms join straight away.
+      if (entry.locked) {
+        setJoinOpen(true);
+        return;
+      }
+      void onJoin(entry.code, undefined);
+    },
+    [busy, onJoin],
+  );
+
+  const goActive = useCallback(() => {
+    navigation.navigate('Room', {});
+  }, [navigation]);
+
+  // ---------------------------------------------------------------- render
+
+  return (
+    <Box className="flex-1 bg-background" style={{ paddingTop: insets.top }}>
+      <HStack space="sm" className="items-center px-4 pb-2 pt-3">
+        <Icon as={Users} size="lg" className="text-primary" />
+        <Heading size="2xl" bold className="text-foreground">
+          الغرف
+        </Heading>
+      </HStack>
+
+      <ScrollView
+        className="flex-1"
+        contentContainerStyle={{ paddingHorizontal: 16, paddingBottom: insets.bottom + 24 }}
+      >
+        {!enabled ? (
+          <Box className="mt-6 rounded-xl border border-border bg-card px-4 py-6">
+            <Text className="text-center text-muted-foreground">
+              الغرف غير مفعّلة — أضف EXPO_PUBLIC_WATCH_PARTY_URL في ملف .env.
+            </Text>
+          </Box>
+        ) : (
+          <>
+            {activeRoom && (
+              <Focusable
+                onPress={goActive}
+                className="mb-4 flex-row items-center rounded-xl border border-primary/50 bg-primary/10 p-3"
+                focusedClassName={TV_FOCUS_BORDER_CLASSNAME}
+              >
+                <Icon as={Video} size="lg" className="text-primary" />
+                <VStack className="min-w-0 flex-1 px-3">
+                  <Text bold className="text-foreground">
+                    الغرفة {activeRoom.code} نشطة
+                  </Text>
+                  <Text size="xs" numberOfLines={1} className="text-muted-foreground">
+                    {activeRoom.content.title || 'غرفة دردشة — لم يُختر فيلم بعد'}
+                  </Text>
+                </VStack>
+                <Text size="sm" bold className="text-primary">
+                  عودة
+                </Text>
+              </Focusable>
+            )}
+
+            <HStack space="md" className="mb-6">
+              <Focusable
+                onPress={() => {
+                  setError(null);
+                  setCreateOpen(true);
+                }}
+                className="flex-1 items-center rounded-xl bg-primary px-4 py-4"
+                focusedClassName={TV_FOCUS_BORDER_CLASSNAME}
+              >
+                <HStack space="sm" className="items-center">
+                  <Icon as={Plus} size="lg" className="text-primary-foreground" />
+                  <Text bold size="lg" className="text-primary-foreground">
+                    إنشاء غرفة
+                  </Text>
+                </HStack>
+              </Focusable>
+              <Focusable
+                onPress={() => {
+                  setJoinError(null);
+                  setJoinOpen(true);
+                }}
+                className="flex-1 items-center rounded-xl border border-border px-4 py-4"
+                focusedClassName={TV_FOCUS_BORDER_CLASSNAME}
+              >
+                <HStack space="sm" className="items-center">
+                  <Icon as={Users} size="lg" className="text-foreground" />
+                  <Text bold size="lg" className="text-foreground">
+                    انضمام
+                  </Text>
+                </HStack>
+              </Focusable>
+            </HStack>
+
+            <HStack space="sm" className="mb-3 items-center justify-between">
+              <Text size="sm" bold className="text-muted-foreground">
+                الغرف السابقة
+              </Text>
+              {history.length > 0 && (
+                <Pressable
+                  onPress={() => {
+                    void clearRoomHistory().then(() => setHistory([]));
+                  }}
+                  hitSlop={8}
+                >
+                  <HStack space="xs" className="items-center">
+                    <Icon as={Trash2} size="xs" className="text-muted-foreground" />
+                    <Text size="xs" className="text-muted-foreground">
+                      مسح
+                    </Text>
+                  </HStack>
+                </Pressable>
+              )}
+            </HStack>
+
+            {history.length === 0 ? (
+              <Box className="rounded-xl border border-border bg-card px-4 py-6">
+                <Text size="sm" className="text-center text-muted-foreground">
+                  لا توجد غرف سابقة بعد — أنشئ غرفة أو انضم برمز.
+                </Text>
+              </Box>
+            ) : (
+              <VStack space="sm">
+                {history.map((entry) => {
+                  const poster = posterUrl(entry);
+                  return (
+                    <Focusable
+                      key={entry.code}
+                      onPress={() => rejoin(entry)}
+                      className="flex-row items-center rounded-xl border border-border bg-card p-2"
+                      focusedClassName={TV_FOCUS_BORDER_CLASSNAME}
+                    >
+                      <Box className="h-16 w-11 overflow-hidden rounded-md bg-muted">
+                        {poster ? (
+                          <Image
+                            source={{ uri: poster }}
+                            alt={entry.title}
+                            resizeMode="cover"
+                            className="h-full w-full"
+                          />
+                        ) : (
+                          <Box className="h-full w-full items-center justify-center">
+                            <Icon
+                              as={Video}
+                              size="sm"
+                              className="text-muted-foreground"
+                            />
+                          </Box>
+                        )}
+                      </Box>
+                      <VStack className="min-w-0 flex-1 px-3">
+                        <Text bold numberOfLines={1} className="text-foreground">
+                          {entry.title || 'غرفة دردشة'}
+                        </Text>
+                        <HStack space="xs" className="flex-wrap items-center">
+                          <Text size="xs" bold className="text-primary">
+                            {entry.code}
+                          </Text>
+                          {entry.wasHost ? (
+                            <HStack space="xs" className="items-center">
+                              <Icon as={Crown} size="xs" className="text-primary" />
+                              <Text size="xs" className="text-muted-foreground">
+                                مضيف
+                              </Text>
+                            </HStack>
+                          ) : null}
+                          {entry.locked ? (
+                            <Icon as={Lock} size="xs" className="text-muted-foreground" />
+                          ) : null}
+                          {entry.season != null && entry.episode != null ? (
+                            <Text size="xs" className="text-muted-foreground">
+                              S{entry.season} E{entry.episode}
+                            </Text>
+                          ) : null}
+                        </HStack>
+                      </VStack>
+                      <Text size="sm" bold className="text-primary">
+                        دخول
+                      </Text>
+                    </Focusable>
+                  );
+                })}
+              </VStack>
+            )}
+          </>
+        )}
+      </ScrollView>
+
+      {/* ----------------------------- create modal ---------------------- */}
+      <Modal
+        visible={createOpen}
+        transparent
+        animationType="fade"
+        onRequestClose={() => setCreateOpen(false)}
+      >
+        <Box className="flex-1 items-center justify-center bg-black/70 px-6">
+          <Box className="w-full max-w-md rounded-2xl bg-card p-5">
+            <Heading size="lg" bold className="mb-4 text-foreground">
+              إنشاء غرفة
+            </Heading>
+            <VStack space="md">
+              <VStack space="xs">
+                <Text size="sm" className="text-muted-foreground">
+                  اسمك
+                </Text>
+                <Input>
+                  <InputField
+                    value={nameDraft}
+                    onChangeText={setNameDraft}
+                    placeholder="يظهر لبقية الأعضاء"
+                    autoCorrect={false}
+                    maxLength={PARTY_DISPLAY_NAME_MAX}
+                    editable={!busy}
+                  />
+                </Input>
+              </VStack>
+              <VStack space="xs">
+                <Text size="sm" className="text-muted-foreground">
+                  كلمة مرور (اختياري)
+                </Text>
+                <Input>
+                  <InputField
+                    value={roomPassword}
+                    onChangeText={setRoomPassword}
+                    placeholder="اتركها فارغة لغرفة مفتوحة"
+                    secureTextEntry
+                    autoCorrect={false}
+                    maxLength={64}
+                    editable={!busy}
+                    onSubmitEditing={() => void onCreate()}
+                  />
+                </Input>
+                <Text size="xs" className="text-muted-foreground">
+                  الغرفة تبدأ بدون فيلم — اختر المحتوى من داخلها لاحقاً.
+                </Text>
+              </VStack>
+              {error ? (
+                <Text size="sm" className="text-destructive">
+                  {error}
+                </Text>
+              ) : null}
+              <HStack space="sm" className="justify-end">
+                <Focusable
+                  onPress={() => setCreateOpen(false)}
+                  className="rounded-md border border-border px-4 py-2"
+                  focusedClassName={TV_FOCUS_BORDER_CLASSNAME}
+                >
+                  <Text className="text-foreground">إلغاء</Text>
+                </Focusable>
+                <Focusable
+                  onPress={() => void onCreate()}
+                  className="rounded-md bg-primary px-4 py-2"
+                  focusedClassName={TV_FOCUS_BORDER_CLASSNAME}
+                >
+                  <HStack space="xs" className="items-center">
+                    {busy ? <Spinner size="small" color="#ffffff" /> : null}
+                    <Text bold className="text-primary-foreground">
+                      {busy ? 'جاري الإنشاء…' : 'إنشاء'}
+                    </Text>
+                  </HStack>
+                </Focusable>
+              </HStack>
+            </VStack>
+          </Box>
+        </Box>
+      </Modal>
+
+      {/* ------------------------------ join modal ----------------------- */}
+      <Modal
+        visible={joinOpen}
+        transparent
+        animationType="fade"
+        onRequestClose={() => setJoinOpen(false)}
+      >
+        <Box className="flex-1 items-center justify-center bg-black/70 px-6">
+          <Box className="w-full max-w-md rounded-2xl bg-card p-5">
+            <Heading size="lg" bold className="mb-4 text-foreground">
+              الانضمام إلى غرفة
+            </Heading>
+            <VStack space="md">
+              <VStack space="xs">
+                <Text size="sm" className="text-muted-foreground">
+                  اسمك
+                </Text>
+                <Input>
+                  <InputField
+                    value={nameDraft}
+                    onChangeText={setNameDraft}
+                    placeholder="يظهر لبقية الأعضاء"
+                    autoCorrect={false}
+                    maxLength={PARTY_DISPLAY_NAME_MAX}
+                    editable={!busy}
+                  />
+                </Input>
+              </VStack>
+              <VStack space="xs">
+                <Text size="sm" className="text-muted-foreground">
+                  رمز الغرفة
+                </Text>
+                <Input>
+                  <InputField
+                    value={code}
+                    onChangeText={(t) => setCode(t.toUpperCase())}
+                    placeholder="AB12C"
+                    autoCapitalize="characters"
+                    autoCorrect={false}
+                    maxLength={6}
+                    editable={!busy}
+                  />
+                </Input>
+              </VStack>
+              <VStack space="xs">
+                <Text size="sm" className="text-muted-foreground">
+                  كلمة مرور (إن طلبتها الغرفة)
+                </Text>
+                <Input>
+                  <InputField
+                    value={joinPassword}
+                    onChangeText={setJoinPassword}
+                    placeholder="اتركها فارغة إن لم تكن محمية"
+                    secureTextEntry
+                    autoCorrect={false}
+                    maxLength={64}
+                    editable={!busy}
+                    onSubmitEditing={() => void onJoin(code, joinPassword)}
+                  />
+                </Input>
+              </VStack>
+              {joinError ? (
+                <Text size="sm" className="text-destructive">
+                  {joinError}
+                </Text>
+              ) : null}
+              <HStack space="sm" className="justify-end">
+                <Focusable
+                  onPress={() => setJoinOpen(false)}
+                  className="rounded-md border border-border px-4 py-2"
+                  focusedClassName={TV_FOCUS_BORDER_CLASSNAME}
+                >
+                  <Text className="text-foreground">إلغاء</Text>
+                </Focusable>
+                <Focusable
+                  onPress={() => void onJoin(code, joinPassword)}
+                  className="rounded-md bg-primary px-4 py-2"
+                  focusedClassName={TV_FOCUS_BORDER_CLASSNAME}
+                >
+                  <HStack space="xs" className="items-center">
+                    {busy ? <Spinner size="small" color="#ffffff" /> : null}
+                    <Text bold className="text-primary-foreground">
+                      {busy ? 'جاري الدخول…' : 'دخول'}
+                    </Text>
+                  </HStack>
+                </Focusable>
+              </HStack>
+            </VStack>
+          </Box>
+        </Box>
+      </Modal>
+    </Box>
+  );
+};

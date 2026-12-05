@@ -28,7 +28,7 @@ Flickv4 2.0 was a ground-up revamp on **Expo SDK 57**, **React Native 0.86**, an
 | **Downloads** | Background downloads (direct + HLS), pause/resume, progress notifications via Notifee, and a redesigned Downloads screen |
 | **Builds on your phone** | One-command Termux setup (JDK 17 + aarch64 NDK + qemu hermesc) builds the APK on the device itself |
 | **Architecture** | Cleaner `src/` layout—hooks, services, navigators, and providers instead of a monolithic App |
-| **Extras** | In-app update checks, Coming Soon handling, server settings, smarter continue-watching, and **watch party** (synced playback, chat, optional camera) |
+| **Extras** | In-app update checks, Coming Soon handling, server settings, smarter continue-watching, and **rooms** (watch together, chat, synced playback) |
 
 ### Still the same idea
 
@@ -39,7 +39,7 @@ No ads. No subscriptions. Movies and TV via TMDB metadata, offline watching when
 ## Features
 
 - **Continue Watching** — Resume movies and episodes where you left off
-- **Watch party** — Watch the same title together; sync play/pause/seek, chat, reactions, and an optional in-room camera
+- **Rooms (watch together)** — Create a room or join with a code; vertical room with player + chat, synced play/pause/seek, reactions, host password lock
 - **Offline downloads** — Queue, pause, resume; grouped TV episodes; live progress
 - **Subtitles** — Multi-language tracks with size, color, and position controls
 - **Search & browse** — TMDB-backed home rows, detail pages, cast, trailers, recommendations
@@ -49,35 +49,33 @@ No ads. No subscriptions. Movies and TV via TMDB metadata, offline watching when
 
 ---
 
-## Watch party
+## Rooms (watch together)
 
-Watch party is **beta**. Everyone plays the **same title on their own device**. The room only shares **play, pause, and seek** — the host’s controls lead, guests follow. Up to **8** people can be in a room.
+Rooms are **beta**. Everyone plays the **same title on their own device**. The room only shares **play, pause, and seek** — the host’s controls lead, guests follow (and can request play/pause/seek). Up to **8** people can be in a room.
 
 Rooms are powered by a **Firebase Realtime Database** — no server to host. Point `EXPO_PUBLIC_WATCH_PARTY_URL` in `.env` at a database whose rules allow public read/write.
 
-### Host a room
+### Create a room
 
-1. Open a movie or episode and tap **Watch party**.
+1. Open the **الغرف (Rooms)** tab and tap **إنشاء غرفة**.
 2. Pick the name others will see. Optionally set a password for a private room.
-3. Tap **Create room**, then share the **code** or the **Share** sheet.
-4. Tap **Play together** when you’re ready.
+3. The room opens **vertical** — chat at the bottom, an empty player on top. Tap the player (or **اختيار**) to search and pick a movie or series; for series, the first aired episode starts things off and the host can switch episodes from the room.
+4. Share the **code** (or the **Share** sheet) so guests can join.
 
 ### Join a room
 
-- **In Flick:** Settings → **Join watch party**. Pick a live public room or enter the host’s code (and password if they set one).
-- **Deep link:** Opening `flick://party/CODE` jumps straight to join.
+- **In Flick:** الغرف tab → **انضمام** → enter the room code (plus the password if the host set one). Previous rooms are listed on the same tab for one-tap re-entry.
+- **Deep link:** Opening `flick://party/CODE` jumps straight into the room.
 
 Set **Watch party name** in Settings — that’s what shows in chat, reactions, and the member list.
 
-### In the player
+### In a room
 
-Once you’re in a room you can:
+- The vertical room shows the player on top and chat below; tap the player for controls, and the fullscreen button for the full landscape player (back returns to the room).
+- Everyone can send **chat** and on-screen **reactions**; guests can request play/pause/seek, which the host’s device applies.
+- The host can switch movies or episodes from inside the room; guests see what’s playing and follow along.
 
-- Follow the host’s playhead (guests can’t independently scrub the group)
-- Send **chat** and on-screen **reactions**
-- **Join camera** for an optional video-call grid (mute / cam off / hide tiles)
-
-Playback waits when someone is buffering. If the host leaves the player to pick another title, guests stay in the room until they leave or the host comes back.
+Playback waits when someone is buffering. If the host leaves, the room ends for everyone.
 
 ---
 
@@ -92,7 +90,7 @@ Playback waits when someone is buffering. If the host leaves the player to pick 
 | Downloads | `@kesha-antonov/react-native-background-downloader` · Notifee |
 | Navigation | React Navigation 7 |
 | Data | TMDB · Wyzie (subtitles) |
-| Watch party | Firebase Realtime Database (REST) · WebRTC camera |
+| Rooms (watch together) | Firebase Realtime Database (REST) |
 
 ---
 

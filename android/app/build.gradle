@@ -147,15 +147,30 @@ android {
             keyAlias 'androiddebugkey'
             keyPassword 'android'
         }
+        release {
+            // Release signing. The keystore is committed (same approach as
+            // the debug keys above) so CI-built APKs install over locally
+            // built ones; override passwords via gradle properties
+            // (FLICK_RELEASE_STORE_PASSWORD / FLICK_RELEASE_KEY_ALIAS /
+            // FLICK_RELEASE_KEY_PASSWORD) to sign with your own copy.
+            if (file('flick-release.keystore').exists()) {
+                storeFile file('flick-release.keystore')
+                storePassword (findProperty('FLICK_RELEASE_STORE_PASSWORD') ?: 'flickv4-release-2026')
+                keyAlias (findProperty('FLICK_RELEASE_KEY_ALIAS') ?: 'flick')
+                keyPassword (findProperty('FLICK_RELEASE_KEY_PASSWORD') ?: 'flickv4-release-2026')
+            }
+        }
     }
     buildTypes {
         debug {
             signingConfig signingConfigs.debug
         }
         release {
-            // Caution! In production, you need to generate your own keystore file.
-            // see https://reactnative.dev/docs/signed-apk-android.
-            signingConfig signingConfigs.debug
+            // Release keys when present; the committed debug keys otherwise,
+            // so builds never ship unsigned.
+            signingConfig file('flick-release.keystore').exists()
+                ? signingConfigs.release
+                : signingConfigs.debug
             def enableShrinkResources = findProperty('android.enableShrinkResourcesInReleaseBuilds') ?: 'false'
             shrinkResources enableShrinkResources.toBoolean()
             minifyEnabled enableMinifyInReleaseBuilds

@@ -1,6 +1,7 @@
 import { sha256 } from '@noble/hashes/sha2.js';
 import {
   PARTY_CODE_LENGTH,
+  PARTY_LOBBY_CONTENT,
   PARTY_MAX_MEMBERS,
   PARTY_URI_MAX,
   type ClientMessage,
@@ -9,10 +10,8 @@ import {
   type PartyContent,
   type PartyMember,
   type PartyRoom,
-  type PartyRtcSignalPayload,
   type PartySource,
   type PartySubtitles,
-  type PublicRoomSummary,
   type ServerMessage,
 } from '@/src/party/protocol';
 
@@ -28,12 +27,10 @@ import {
  *   /parties/<CODE>/members/<id> { displayName, kind, role, buffering,
  *                                 joinedAt, lastSeen }
  *   /parties/<CODE>/source | embedUrl | subtitles | browsing
- *   /parties/<CODE>/rtcMembers/<id>  camera-grid membership
  *   /parties/<CODE>/chat/<pushId>     { from, text? | emoji?, at }
- *   /parties/<CODE>/signals/<pushId> { from, to, payload, at }
  *   /parties/<CODE>/control           guest → host control request
  *
- * Rooms are kept tiny (chat/signals trimmed) so the 1s state poll stays a
+ * Rooms are kept tiny (chat trimmed) so the 1s state poll stays a
  * few KB. The DB rules must allow public read/write — REST queries are
  * avoided on purpose (they need `.indexOn` rules); everything is a plain
  * GET/PATCH/PUT/DELETE of the room node.
@@ -46,7 +43,6 @@ const PRESENCE_INTERVAL_MS = 8000;
 const PRESENCE_TIMEOUT_MS = 30000;
 const REQUEST_TIMEOUT_MS = 9000;
 const CHAT_KEEP = 60;
-const SIGNAL_MAX_AGE_MS = 20000;
 const CREATE_ATTEMPTS = 6;
 
 // Unambiguous uppercase alphabet (no 0/O, 1/I/L).
@@ -69,13 +65,6 @@ interface ChatEntry {
   at: number;
 }
 
-interface SignalEntry {
-  from: string;
-  to: string;
-  payload: PartyRtcSignalPayload;
-  at: number;
-}
-
 interface ControlEntry {
   from: string;
   action: 'play' | 'pause' | 'seek';
@@ -93,9 +82,7 @@ interface RoomSnapshot {
   embedUrl?: string | null;
   subtitles?: PartySubtitles | null;
   browsing?: boolean;
-  rtcMembers?: Record<string, boolean>;
   chat?: Record<string, ChatEntry>;
-  signals?: Record<string, SignalEntry>;
   control?: ControlEntry | null;
 }
 
@@ -149,7 +136,6 @@ export class FirebasePartyClient {
   private lastSnapshot: RoomSnapshot | null = null;
   private lastChatAt = 0;
   private lastControlAt = 0;
-  private consumedSignalIds = new Set<string>();
   private lastClockWrite: PartyClock | null = null;
 
   constructor(dbUrl: string) {
@@ -188,7 +174,6 @@ export class FirebasePartyClient {
     this.lastSnapshot = null;
     this.lastChatAt = 0;
     this.lastControlAt = 0;
-    this.consumedSignalIds.clear();
     this.lastClockWrite = null;
   }
 
@@ -276,12 +261,7 @@ export class FirebasePartyClient {
     return {
       code: this.code ?? '',
       hostId,
-      content: snap.content ?? {
-        tmdbId: 0,
-        mediaType: 'movie',
-        title: '',
-        posterPath: null,
-      },
+      content: snap.content ?? PARTY_LOBBY_CONTENT,
       clock: snap.clock ?? {
         positionSeconds: 0,
         paused: true,
@@ -293,7 +273,6 @@ export class FirebasePartyClient {
       subtitles: snap.subtitles ?? null,
       locked: !!snap.meta?.passwordHash,
       browsing: !!snap.browsing,
-      rtcMemberIds: Object.keys(snap.rtcMembers ?? {}),
     };
   }
 
@@ -306,7 +285,7 @@ export class FirebasePartyClient {
 
   async create(
     displayName: string,
-    content: PartyContent,
+    content: PartyContent = PARTY_LOBBY_CONTENT,
     kind: PartyClientKind = 'player',
     clock?: PartyClock,
     password?: string,
@@ -533,6 +512,9 @@ export class FirebasePartyClient {
           embedUrl: null,
           subtitles: null,
           browsing: null,
+          // New episode → stale clock; park it at 0 until the host starts
+          // playing and their first heartbeat writes real values.
+          clock: { positionSeconds: 0, paused: true, updatedAt: Date.now() },
         });
         return;
       }
@@ -554,6 +536,8 @@ export class FirebasePartyClient {
           embedUrl: null,
           subtitles: null,
           browsing: null,
+          // New title → same stale-clock reset as an episode switch.
+          clock: { positionSeconds: 0, paused: true, updatedAt: Date.now() },
         });
         return;
       }
@@ -604,27 +588,6 @@ export class FirebasePartyClient {
         await this.trimChat();
         return;
       }
-      case 'rtc-join': {
-        await this.patchRoom({ [`rtcMembers/${me}`]: true });
-        return;
-      }
-      case 'rtc-leave': {
-        await this.rtdb(
-          'PATCH',
-          this.roomPath(),
-          { [`rtcMembers/${me}`]: null },
-        );
-        return;
-      }
-      case 'rtc-signal': {
-        await this.rtdb('POST', this.roomPath('signals'), {
-          from: me,
-          to: msg.to,
-          payload: msg.payload,
-          at: { '.sv': 'timestamp' },
-        });
-        return;
-      }
       case 'leave': {
         await this.leaveRoom();
         return;
@@ -655,7 +618,6 @@ export class FirebasePartyClient {
       } else {
         await this.rtdb('PATCH', `parties/${code}`, {
           [`members/${me}`]: null,
-          [`rtcMembers/${me}`]: null,
         });
       }
     } catch {
@@ -797,25 +759,16 @@ export class FirebasePartyClient {
       this.emit({ type: 'subtitles', subtitles: snap.subtitles ?? null });
     }
 
-    // ---- members / camera grid ---------------------------------------
+    // ---- members -----------------------------------------------------
     if (
       !sameJson(prev.members, snap.members) ||
       !sameJson(prev.meta?.passwordHash, snap.meta?.passwordHash)
     ) {
       this.emit({ type: 'state', room: this.buildRoom(snap, now) });
     }
-    if (!sameJson(prev.rtcMembers, snap.rtcMembers)) {
-      this.emit({
-        type: 'rtc-peers',
-        ids: Object.keys(snap.rtcMembers ?? {}),
-      });
-    }
 
     // ---- chat / reactions ---------------------------------------------
     this.emitNewChat(snap);
-
-    // ---- WebRTC signaling --------------------------------------------
-    this.emitNewSignals(snap, now);
 
     // ---- guest control requests (host consumes) -----------------------
     const control = snap.control;
@@ -881,89 +834,4 @@ export class FirebasePartyClient {
     const newMax = this.maxChatAt(snap);
     if (newMax > this.lastChatAt) this.lastChatAt = newMax;
   }
-
-  private emitNewSignals(snap: RoomSnapshot, now: number): void {
-    const signals = snap.signals;
-    if (!signals || this.memberId == null) return;
-    const mine: { key: string; entry: SignalEntry }[] = [];
-    for (const [key, entry] of Object.entries(signals)) {
-      if (
-        entry.to === this.memberId &&
-        !this.consumedSignalIds.has(key) &&
-        now - (entry.at ?? 0) <= SIGNAL_MAX_AGE_MS
-      ) {
-        mine.push({ key, entry });
-      }
-    }
-    for (const { entry } of mine) {
-      this.emit({
-        type: 'rtc-signal',
-        from: entry.from,
-        payload: entry.payload,
-      });
-    }
-    if (mine.length > 0) {
-      const nulls: Record<string, null> = {};
-      for (const { key } of mine) {
-        nulls[key] = null;
-        this.consumedSignalIds.add(key);
-      }
-      void this.rtdb('PATCH', this.roomPath('signals'), nulls).catch(
-        () => {},
-      );
-    }
-  }
 }
-
-/** Lists live public rooms for the Join screen. */
-export const fetchPublicRooms = async (
-  dbUrl: string,
-): Promise<PublicRoomSummary[]> => {
-  try {
-    const base = dbUrl.replace(/\/+$/, '');
-    const rooms = await withTimeout(
-      async (signal) => {
-        const res = await fetch(`${base}/parties.json`, { signal });
-        if (!res.ok) return null;
-        const text = await res.text();
-        if (!text || text === 'null') return null;
-        return JSON.parse(text) as Record<string, RoomSnapshot>;
-      },
-    );
-    if (!rooms) return [];
-    const now = Date.now();
-    return Object.entries(rooms)
-      .map(([code, snap]) => {
-        const members = Object.entries(snap.members ?? {}).filter(
-          ([, m]) => (m.lastSeen ?? 0) >= now - PRESENCE_TIMEOUT_MS,
-        );
-        const hostAlive = snap.hostId
-          ? (snap.members?.[snap.hostId]?.lastSeen ?? 0) >=
-            now - PRESENCE_TIMEOUT_MS
-          : false;
-        return { code, snap, members, hostAlive };
-      })
-      .filter(
-        ({ snap, hostAlive }) =>
-          hostAlive && !snap.meta?.passwordHash,
-      )
-      .sort(
-        (a, b) =>
-          (b.snap.meta?.createdAt ?? 0) - (a.snap.meta?.createdAt ?? 0),
-      )
-      .slice(0, 30)
-      .map(({ code, snap, members }) => ({
-        code,
-        title: snap.content?.title ?? '',
-        posterPath: snap.content?.posterPath ?? null,
-        mediaType: snap.content?.mediaType ?? 'movie',
-        season: snap.content?.season ?? null,
-        episode: snap.content?.episode ?? null,
-        memberCount: members.length,
-        locked: false,
-        paused: snap.clock?.paused ?? true,
-      }));
-  } catch {
-    return [];
-  }
-};

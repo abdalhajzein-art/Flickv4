@@ -51,6 +51,21 @@ export interface PartyContent {
   year?: string;
 }
 
+/**
+ * Content of a freshly-created room: no title picked yet. Hosts replace it
+ * with a real title via the `content` message once they pick something from
+ * inside the room.
+ */
+export const PARTY_LOBBY_CONTENT: PartyContent = {
+  tmdbId: 0,
+  mediaType: 'movie',
+  title: '',
+  posterPath: null,
+};
+
+export const isLobbyContent = (content?: PartyContent | null): boolean =>
+  !content || content.tmdbId === 0;
+
 export interface PartyChatLine {
   from: string;
   text: string;
@@ -82,16 +97,6 @@ export interface PartySource {
   sourceId?: string;
 }
 
-export type PartyRtcSignalKind = 'offer' | 'answer' | 'ice';
-
-export interface PartyRtcSignalPayload {
-  type: PartyRtcSignalKind;
-  sdp?: string;
-  candidate?: string | null;
-  sdpMid?: string | null;
-  sdpMLineIndex?: number | null;
-}
-
 export interface PartySubtitles {
   url: string;
   language: string;
@@ -111,20 +116,6 @@ export interface PartyRoom {
   locked?: boolean;
   /** Host left the player and is picking another title. */
   browsing?: boolean;
-  /** Members who have opted into the in-party camera grid. */
-  rtcMemberIds?: string[];
-}
-
-export interface PublicRoomSummary {
-  code: string;
-  title: string;
-  posterPath: string | null;
-  mediaType: 'movie' | 'tv';
-  season: number | null;
-  episode: number | null;
-  memberCount: number;
-  locked: boolean;
-  paused: boolean;
 }
 
 export type ClientMessage =
@@ -165,9 +156,6 @@ export type ClientMessage =
   | { type: 'control'; action: 'play' | 'pause' | 'seek'; positionSeconds?: number }
   | { type: 'chat'; text: string }
   | { type: 'reaction'; emoji: string }
-  | { type: 'rtc-join' }
-  | { type: 'rtc-leave' }
-  | { type: 'rtc-signal'; to: string; payload: PartyRtcSignalPayload }
   | { type: 'leave' };
 
 export type ServerMessage =
@@ -183,8 +171,6 @@ export type ServerMessage =
   | { type: 'control'; action: 'play' | 'pause' | 'seek'; positionSeconds?: number }
   | { type: 'chat'; from: string; text: string; at: number }
   | { type: 'reaction'; from: string; emoji: string; at: number }
-  | { type: 'rtc-peers'; ids: string[] }
-  | { type: 'rtc-signal'; from: string; payload: PartyRtcSignalPayload }
   | { type: 'error'; message: string }
   | { type: 'ended'; reason: string };
 

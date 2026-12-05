@@ -62,6 +62,13 @@ jobs:
             echo "${major}.${minor}.$((patch + 1))"
           }
 
+          # True when $1 > $2 (both bare x.y.z, no leading v).
+          newer_than() {
+            local top
+            top="$(printf '%s\n' "${1#v}" "${2#v}" | sort -V | tail -n 1)"
+            [ "$top" = "${1#v}" ] && [ "${1#v}" != "${2#v}" ]
+          }
+
           version_code() {
             local raw="${1#v}"
             local major=0 minor=0 patch=0
@@ -74,7 +81,12 @@ jobs:
           LATEST_TAG=$(git tag -l 'v*' --sort=-v:refname | head -n 1 || true)
 
           if [ -z "$VERSION" ]; then
-            if [ -n "$LATEST_TAG" ]; then
+            # A bumped .env APP_VERSION (newer than every tag) wins — a
+            # release is then built at exactly the .env version. Otherwise
+            # patch-bump the latest tag as before.
+            if [ -n "$ENV_VERSION" ] && { [ -z "$LATEST_TAG" ] || newer_than "$ENV_VERSION" "$LATEST_TAG"; }; then
+              VERSION="$ENV_VERSION"
+            elif [ -n "$LATEST_TAG" ]; then
               VERSION="$(bump_patch "$LATEST_TAG")"
             else
               VERSION="$(bump_patch "${ENV_VERSION:-2.2.0}")"
@@ -125,7 +137,9 @@ jobs:
       - name: Assemble release APK
         working-directory: android
         env:
-          ORG_GRADLE_PROJECT_reactNativeArchitectures: armeabi-v7a,arm64-v8a
+          # arm64-only: every modern phone; keeps the APK about half the
+          # size of a 2-ABI (let alone 4-ABI) universal build.
+          ORG_GRADLE_PROJECT_reactNativeArchitectures: arm64-v8a
         run: |
           chmod +x gradlew
           ./gradlew assembleRelease --no-daemon
@@ -171,5 +185,5 @@ jobs:
           gh release create "v${VERSION}" \
             dist/Flick-"${VERSION}".apk \
             --title "Flick ${VERSION}" \
-            --notes "Android phone edition. Install **Flick-${VERSION}.apk** over your previous version — the signature is unchanged." \
+            --notes "Android phone edition (arm64). **v2.3.0 changed the signing key**: if you still have an older Flick installed, uninstall it once (your downloads and watch history reset), then install **Flick-${VERSION}.apk**. From this version on, updates install normally over the previous one." \
             --target "${{ github.sha }}"

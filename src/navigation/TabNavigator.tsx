@@ -6,21 +6,20 @@ import { PartySessionBar } from '@/src/components/party/PartySessionBar';
 import {
   Download as DownloadIcon,
   Home as HomeIcon,
-  Radio as LiveIcon,
   Search as SearchIcon,
   Settings as SettingsIcon,
+  Users as RoomsIcon,
 } from 'lucide-react-native';
 import { HomeScreen } from '@/src/screens/HomeScreen';
 import { SearchScreen } from '@/src/screens/SearchScreen';
 import { SettingsScreen } from '@/src/screens/SettingsScreen';
 import { DownloadsScreen } from '@/src/screens/DownloadsScreen';
-import { LiveTvScreen } from '@/src/screens/LiveTvScreen';
-import { LIVE_TV_CONFIG } from '@/src/config/env';
+import { RoomsScreen } from '@/src/screens/RoomsScreen';
 
 export type MainTabParamList = {
   Home: undefined;
   Search: undefined;
-  Live: undefined;
+  Rooms: undefined;
   Downloads: undefined;
   Settings: undefined;
 };
@@ -63,17 +62,15 @@ export const TabNavigator = () => {
           ),
         }}
       />
-      {LIVE_TV_CONFIG.enabled ? (
-        <Tab.Screen
-          name="Live"
-          component={LiveTvScreen}
-          options={{
-            tabBarIcon: ({ color, size }) => (
-              <LiveIcon color={color} size={size} />
-            ),
-          }}
-        />
-      ) : null}
+      <Tab.Screen
+        name="Rooms"
+        component={RoomsScreen}
+        options={{
+          tabBarIcon: ({ color, size }) => (
+            <RoomsIcon color={color} size={size} />
+          ),
+        }}
+      />
       <Tab.Screen
         name="Downloads"
         component={DownloadsScreen}

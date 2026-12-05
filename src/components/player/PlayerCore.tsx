@@ -27,7 +27,6 @@ import { PlayerEpisodeDrawer } from '@/src/components/player/PlayerEpisodeDrawer
 import { PartyLobbyModal } from '@/src/components/party/PartyLobbyModal';
 import { PlayerChatDrawer } from '@/src/components/party/PlayerChatDrawer';
 import { PlayerChatToast } from '@/src/components/party/PlayerChatToast';
-import { PartyCallOverlay } from '@/src/components/party/PartyCallOverlay';
 import { PlayerPartyDrawer } from '@/src/components/party/PlayerPartyDrawer';
 import { PlayerReactionOverlay } from '@/src/components/party/PlayerReactionOverlay';
 import {
@@ -201,7 +200,6 @@ export const PlayerCore = ({
     send: sendParty,
     subscribe: subscribeParty,
     leaveRoom,
-    rtc,
     joinNotice,
   } = useWatchParty();
   const [partyOpen, setPartyOpen] = useState(false);
@@ -211,7 +209,6 @@ export const PlayerCore = ({
   const prevChatLen = useRef(0);
   const [partyIntroOpen, setPartyIntroOpen] = useState(false);
   const [partyLobbyOpen, setPartyLobbyOpen] = useState(false);
-  const [callTilesHidden, setCallTilesHidden] = useState(false);
   const waitingForGuestsRef = useRef(false);
   const lastSavedRef = useRef(0);
   const didResumeRef = useRef(false);
@@ -957,7 +954,17 @@ export const PlayerCore = ({
   }, [saveProgress]);
 
   const togglePlay = useCallback(() => {
-    if (partyRole === 'guest') return;
+    if (partyRole === 'guest') {
+      // Guests don't own the room clock — they ask the host, whose next
+      // clock write comes back to every device in the room.
+      sendParty({
+        type: 'control',
+        action: pausedRef.current ? 'play' : 'pause',
+        positionSeconds: currentTimeRef.current,
+      });
+      show();
+      return;
+    }
     setPaused((p) => {
       const next = !p;
       if (partyRole === 'host') {
@@ -973,8 +980,13 @@ export const PlayerCore = ({
 
   const seekBy = useCallback(
     (seconds: number) => {
-      if (partyRole === 'guest') return;
       const next = Math.max(0, currentTimeRef.current + seconds);
+      if (partyRole === 'guest') {
+        sendParty({ type: 'control', action: 'seek', positionSeconds: next });
+        videoRef.current?.seek(next);
+        show();
+        return;
+      }
       videoRef.current?.seek(next);
       if (partyRole === 'host') {
         sendParty({ type: 'seek', positionSeconds: next });
@@ -986,9 +998,13 @@ export const PlayerCore = ({
 
   const seekToFraction = useCallback(
     (value: number) => {
-      if (partyRole === 'guest') return;
       if (duration > 0) {
         const next = value * duration;
+        if (partyRole === 'guest') {
+          sendParty({ type: 'control', action: 'seek', positionSeconds: next });
+          videoRef.current?.seek(next);
+          return;
+        }
         videoRef.current?.seek(next);
         if (partyRole === 'host') {
           sendParty({ type: 'seek', positionSeconds: next });
@@ -1100,10 +1116,6 @@ export const PlayerCore = ({
     },
     [enqueueReaction, partyDisplayName, sendParty, show],
   );
-
-  useEffect(() => {
-    if (!rtc.joined) setCallTilesHidden(false);
-  }, [rtc.joined]);
 
   useEffect(() => {
     if (!partyRoom) {
@@ -1389,16 +1401,6 @@ export const PlayerCore = ({
         />
       )}
 
-      {partyRoom && partyRole && !pipActive && rtc.joined && (
-        <PartyCallOverlay
-          localStreamURL={rtc.localStreamURL}
-          remotes={rtc.remotes}
-          camOff={rtc.camOff}
-          hidden={callTilesHidden}
-          onToggleHidden={() => setCallTilesHidden((prev) => !prev)}
-        />
-      )}
-
       {partyRoom && partyRole && !pipActive && (
         <PlayerReactionOverlay items={reactions} onExpire={expireReaction} />
       )}
@@ -1420,9 +1422,6 @@ export const PlayerCore = ({
             visible={partyOpen}
             room={partyRoom}
             role={partyRole}
-            rtc={rtc}
-            tilesHidden={callTilesHidden}
-            onToggleTilesHidden={() => setCallTilesHidden((prev) => !prev)}
             onLeave={() => {
               setPartyOpen(false);
               setChatOpen(false);

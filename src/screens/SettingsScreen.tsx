@@ -1,5 +1,7 @@
 import { useEffect, useState } from 'react';
 import { useNavigation } from '@react-navigation/native';
+import type { CompositeNavigationProp } from '@react-navigation/native';
+import type { BottomTabNavigationProp } from '@react-navigation/bottom-tabs';
 import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import {
@@ -49,8 +51,12 @@ import { PARTY_DISPLAY_NAME_MAX } from '@/src/party/displayName';
 import { formatMemoryGb } from '@/src/utils/deviceRecommendations';
 import { TV_FOCUS_BORDER_CLASSNAME } from '@/src/utils/tv';
 import type { RootStackParamList } from '@/src/navigation/types';
+import type { MainTabParamList } from '@/src/navigation/TabNavigator';
 
-type Nav = NativeStackNavigationProp<RootStackParamList>;
+type Nav = CompositeNavigationProp<
+  NativeStackNavigationProp<RootStackParamList>,
+  BottomTabNavigationProp<MainTabParamList>
+>;
 
 export const SettingsScreen = () => {
   const insets = useSafeAreaInsets();
@@ -90,9 +96,9 @@ export const SettingsScreen = () => {
         <VStack space="sm" className="px-4">
           <MenuRow
             icon={Users}
-            label="Join watch party"
-            value="Live rooms or a code"
-            onPress={() => navigation.navigate('JoinParty', {})}
+            label="Watch party rooms"
+            value="Create or join a room"
+            onPress={() => navigation.navigate('Rooms')}
           />
           <HStack className="items-center rounded-lg bg-card px-4 py-4">
             <Icon as={User} className="text-foreground" />

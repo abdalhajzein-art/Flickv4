@@ -8,7 +8,7 @@ import { createNativeStackNavigator } from '@react-navigation/native-stack';
 import { SplashScreen } from '@/src/screens/SplashScreen';
 import { DetailScreen } from '@/src/screens/DetailScreen';
 import { PlayerScreen } from '@/src/screens/PlayerScreen';
-import { LivePlayerScreen } from '@/src/screens/LivePlayerScreen';
+import { RoomScreen } from '@/src/screens/RoomScreen';
 import { ViewMoreScreen } from '@/src/screens/ViewMoreScreen';
 import { SubtitleSettingsScreen } from '@/src/screens/SubtitleSettingsScreen';
 import { ServerSettingsScreen } from '@/src/screens/ServerSettingsScreen';
@@ -20,7 +20,6 @@ import { DisclaimerScreen } from '@/src/screens/DisclaimerScreen';
 import { CreditsScreen } from '@/src/screens/CreditsScreen';
 import { FinishedMoviesScreen } from '@/src/screens/FinishedMoviesScreen';
 import { TabNavigator } from './TabNavigator';
-import { JoinPartyScreen } from '@/src/screens/JoinPartyScreen';
 import { PartyLinkHandler } from '@/src/components/party/PartyLinkHandler';
 import { PartySessionBar } from '@/src/components/party/PartySessionBar';
 import { isTablet } from '@/src/utils/responsive';
@@ -109,15 +108,14 @@ export const AppNavigator = () => {
         <Stack.Screen name="Disclaimer" component={DisclaimerScreen} />
         <Stack.Screen name="Credits" component={CreditsScreen} />
         <Stack.Screen name="FinishedMovies" component={FinishedMoviesScreen} />
-        <Stack.Screen name="JoinParty" component={JoinPartyScreen} />
+        <Stack.Screen
+          name="Room"
+          component={RoomScreen}
+          options={{ animation: 'fade' }}
+        />
         <Stack.Screen
           name="Player"
           component={PlayerScreen}
-          options={{ animation: 'fade', orientation: playerOrientation }}
-        />
-        <Stack.Screen
-          name="LivePlayer"
-          component={LivePlayerScreen}
           options={{ animation: 'fade', orientation: playerOrientation }}
         />
       </Stack.Navigator>

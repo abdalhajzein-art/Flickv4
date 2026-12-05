@@ -6,8 +6,9 @@ import { parsePartyCodeFromUrl } from '@/src/party/protocol';
 import type { RootStackParamList } from '@/src/navigation/types';
 
 /**
- * Opens JoinParty when the app is launched (or foregrounded) via
- * `flick://party/CODE` or `com.wfrdee.flick://party/CODE`.
+ * Opens the Room screen when the app is launched (or foregrounded) via
+ * `flick://party/CODE` or `com.wfrdee.flick://party/CODE` — the room screen
+ * joins by code on mount.
  */
 export const PartyLinkHandler = () => {
   const navigation =
@@ -25,12 +26,12 @@ export const PartyLinkHandler = () => {
           index: 1,
           routes: [
             { name: 'Main' },
-            { name: 'JoinParty', params: { code } },
+            { name: 'Room', params: { code } },
           ],
         });
         return;
       }
-      navigation.navigate('JoinParty', { code });
+      navigation.navigate('Room', { code });
     };
 
     void Linking.getInitialURL().then(open);
