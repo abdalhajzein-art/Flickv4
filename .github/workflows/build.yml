@@ -137,9 +137,11 @@ jobs:
       - name: Assemble release APK
         working-directory: android
         env:
-          # arm64-only: every modern phone; keeps the APK about half the
-          # size of a 2-ABI (let alone 4-ABI) universal build.
-          ORG_GRADLE_PROJECT_reactNativeArchitectures: arm64-v8a
+          # armv7 + arm64: every phone from ~2013 onward. 32-bit devices
+          # install the v7 libs, 64-bit devices pick arm64 at install time —
+          # shipping both never gets rejected anywhere. x86/x86_64 stay out
+          # (emulator-only, and they would roughly double the APK again).
+          ORG_GRADLE_PROJECT_reactNativeArchitectures: armeabi-v7a,arm64-v8a
         run: |
           chmod +x gradlew
           ./gradlew assembleRelease --no-daemon
@@ -185,5 +187,5 @@ jobs:
           gh release create "v${VERSION}" \
             dist/Flick-"${VERSION}".apk \
             --title "Flick ${VERSION}" \
-            --notes "Android phone edition (arm64). **v2.3.0 changed the signing key**: if you still have an older Flick installed, uninstall it once (your downloads and watch history reset), then install **Flick-${VERSION}.apk**. From this version on, updates install normally over the previous one." \
+            --notes "Android phone edition (armv7 + arm64). **v2.3.0 changed the signing key**: if you still have an older Flick installed, uninstall it once (your downloads and watch history reset), then install **Flick-${VERSION}.apk**. From this version on, updates install normally over the previous one." \
             --target "${{ github.sha }}"
