@@ -65,8 +65,8 @@ export const useWatchNextRecommendation = (
         if (cancelled) return;
         const stamped: MediaItem[] = (res.results ?? []).map((row) =>
           movie
-            ? { ...row, media_type: 'movie' as const }
-            : { ...row, media_type: 'tv' as const },
+            ? ({ ...row, media_type: 'movie' } as MediaItem)
+            : ({ ...row, media_type: 'tv' } as MediaItem),
         );
         const pick =
           stamped.find(

@@ -20,7 +20,7 @@ import { useWatchParty } from '@/src/hooks/useWatchParty';
 import { WATCH_PARTY_CONFIG } from '@/src/config/env';
 import { PARTY_DISPLAY_NAME_MAX } from '@/src/party/displayName';
 import { mediaItemFromPartyContent } from '@/src/party/content';
-import { fetchPublicRooms } from '@/src/party/WatchPartyClient';
+import { fetchPublicRooms } from '@/src/party/FirebasePartyClient';
 import type { PublicRoomSummary } from '@/src/party/protocol';
 import { TMDBService } from '@/src/services/TMDBService';
 import { getTitle } from '@/src/types';

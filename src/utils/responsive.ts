@@ -20,21 +20,17 @@ export const isTablet = (
   );
 };
 
-export type DeviceKind = 'phone' | 'tablet' | 'tv';
+export type DeviceKind = 'phone' | 'tablet';
 
 export const getDeviceKind = (
   size: Pick<ScaledSize, 'width' | 'height'>,
-  tv: boolean,
 ): DeviceKind => {
-  if (tv) return 'tv';
   return isTablet(size.width, size.height) ? 'tablet' : 'phone';
 };
 
 /** Number of poster columns to render in a grid for the given device. */
 export const getGridColumns = (kind: DeviceKind): number => {
   switch (kind) {
-    case 'tv':
-      return 6;
     case 'tablet':
       return 4;
     default:
@@ -45,8 +41,6 @@ export const getGridColumns = (kind: DeviceKind): number => {
 /** Poster card width (px) for horizontal rows. */
 export const getCardWidth = (kind: DeviceKind, screenWidth: number): number => {
   switch (kind) {
-    case 'tv':
-      return 200;
     case 'tablet':
       return screenWidth * 0.24;
     default:
@@ -64,8 +58,6 @@ export const getTopTenCardWidth = (
 
 export const getHorizontalPadding = (kind: DeviceKind): number => {
   switch (kind) {
-    case 'tv':
-      return 48;
     case 'tablet':
       return 16;
     default:

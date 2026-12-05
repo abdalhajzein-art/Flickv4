@@ -7,7 +7,6 @@ import { HStack } from '@/components/ui/hstack';
 import { Heading } from '@/components/ui/heading';
 import { Text } from '@/components/ui/text';
 import { Icon } from '@/components/ui/icon';
-import { Image } from '@/components/ui/image';
 import { Spinner } from '@/components/ui/spinner';
 import { Input, InputField } from '@/components/ui/input';
 import { Button, ButtonText, ButtonSpinner } from '@/components/ui/button';
@@ -55,9 +54,6 @@ const wrapPresentation = (
   );
 };
 
-const qrUri = (url: string) =>
-  `https://api.qrserver.com/v1/create-qr-code/?size=220x220&data=${encodeURIComponent(url)}&bgcolor=ffffff&color=000000&margin=8`;
-
 export const PartyLobbyModal = ({
   visible,
   content,
@@ -71,7 +67,6 @@ export const PartyLobbyModal = ({
     createRoom,
     leaveRoom,
     room,
-    companionUrl,
     error,
     enabled,
     displayName,
@@ -121,7 +116,7 @@ export const PartyLobbyModal = ({
 
   const onShare = async () => {
     if (!room) return;
-    const link = companionUrl ?? `flick://party/${room.code}`;
+    const link = `flick://party/${room.code}`;
     try {
       await Share.share({
         message: `Join my Flick watch party ${room.code}\n${link}`,
@@ -165,8 +160,8 @@ export const PartyLobbyModal = ({
             <ScrollView className="shrink" showsVerticalScrollIndicator={false}>
               {!enabled ? (
                 <Text size="sm" className="text-muted-foreground">
-                  Set EXPO_PUBLIC_WATCH_PARTY_URL to your watch-party server to
-                  enable watch party.
+                  Set EXPO_PUBLIC_WATCH_PARTY_URL to your Firebase Realtime
+                  Database URL to enable watch party.
                 </Text>
               ) : !room ? (
                 <VStack space="md">
@@ -264,19 +259,6 @@ export const PartyLobbyModal = ({
                       </Button>
                     </HStack>
                   </VStack>
-                  {!!companionUrl && (
-                    <Box className="items-center">
-                      <Image
-                        source={{ uri: qrUri(companionUrl) }}
-                        alt="Watch party QR code"
-                        size="xl"
-                        className="rounded-lg bg-background"
-                      />
-                      <Text size="xs" className="mt-1 text-center text-muted-foreground">
-                        Scan for web
-                      </Text>
-                    </Box>
-                  )}
                 </HStack>
               ) : (
                 <VStack space="md">
@@ -294,19 +276,6 @@ export const PartyLobbyModal = ({
                   >
                     {room?.code ?? '—'}
                   </Text>
-                  {!!companionUrl && (
-                    <Box className="items-center">
-                      <Image
-                        source={{ uri: qrUri(companionUrl) }}
-                        alt="Watch party QR code"
-                        size="2xl"
-                        className="rounded-lg bg-background"
-                      />
-                      <Text size="xs" className="mt-2 text-center text-muted-foreground">
-                        Scan to open the web lobby
-                      </Text>
-                    </Box>
-                  )}
                   {(localError || error) && (
                     <Text size="sm" className="text-destructive">
                       {localError || error}

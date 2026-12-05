@@ -82,12 +82,11 @@ export const WatchPartyIntroModal = ({
           <VStack space="md">
             <Text size="sm" className="text-muted-foreground">
               Watch the same title together. Each device plays its own stream;
-              the room only syncs play, pause, and seek. Friends can join from
-              Flick or the web companion.
+              the room only syncs play, pause, and seek. Friends can join with
+              your room code.
             </Text>
             <Text size="sm" className="text-muted-foreground">
-              This feature is in beta rooms, sync, and the web player may be
-              unreliable.
+              This feature is in beta — rooms and sync may be unreliable.
             </Text>
             <HStack className="justify-end">
               <Button onPress={onContinue}>

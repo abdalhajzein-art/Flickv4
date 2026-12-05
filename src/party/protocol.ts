@@ -1,8 +1,8 @@
 /**
- * Watch-party wire protocol. Keep in sync with `party-server/server.mjs`.
+ * Watch-party wire protocol. Keep in sync with the Firebase client in
+ * `src/party/FirebasePartyClient.ts`.
  * Rooms carry content identity, a host clock, and optional host-published
- * stream/subtitle URLs. The party server may fetch stream bytes for the
- * web player using the host’s Referer/Origin (browsers cannot set Referer).
+ * stream/subtitle URLs.
  */
 
 /** Stream URLs (signed m3u8s) are often far longer than a typical page link. */
@@ -144,8 +144,8 @@ export type ClientMessage =
       hostKey?: string;
       password?: string;
     }
-  | { type: 'play' }
-  | { type: 'pause' }
+  | { type: 'play'; positionSeconds?: number }
+  | { type: 'pause'; positionSeconds?: number }
   | { type: 'seek'; positionSeconds: number }
   | { type: 'episode'; season: number; episode: number }
   | { type: 'browse' }
@@ -207,5 +207,3 @@ export const parsePartyCodeFromUrl = (url: string): string | null => {
   }
   return null;
 };
-
-export const companionPathForCode = (code: string): string => `/p/${code.toUpperCase()}`;

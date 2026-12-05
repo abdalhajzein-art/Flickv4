@@ -9,10 +9,7 @@ import {
   type ReactNode,
 } from 'react';
 import { WATCH_PARTY_CONFIG } from '@/src/config/env';
-import {
-  WatchPartyClient,
-  wsUrlToHttpOrigin,
-} from '@/src/party/WatchPartyClient';
+import { FirebasePartyClient } from '@/src/party/FirebasePartyClient';
 import type {
   ClientMessage,
   PartyChatLine,
@@ -23,7 +20,6 @@ import type {
   PartyRoom,
   ServerMessage,
 } from '@/src/party/protocol';
-import { companionPathForCode } from '@/src/party/protocol';
 import { getPartyHostKey, savePartyHostKey } from '@/src/party/hostKeys';
 import {
   deviceDisplayName,
@@ -55,7 +51,6 @@ interface WatchPartyContextValue {
   memberId: string | null;
   role: PartyRole | null;
   error: string | null;
-  companionUrl: string | null;
   displayName: string;
   setDisplayName: (next: string) => Promise<string>;
   chat: PartyChatLine[];
@@ -83,7 +78,6 @@ const WatchPartyContext = createContext<WatchPartyContextValue>({
   memberId: null,
   role: null,
   error: null,
-  companionUrl: null,
   displayName: 'Flick user',
   setDisplayName: async () => 'Flick user',
   chat: [],
@@ -102,7 +96,7 @@ const WatchPartyContext = createContext<WatchPartyContextValue>({
 
 export const WatchPartyProvider = ({ children }: { children: ReactNode }) => {
   const enabled = WATCH_PARTY_CONFIG.enabled;
-  const clientRef = useRef<WatchPartyClient | null>(null);
+  const clientRef = useRef<FirebasePartyClient | null>(null);
   const listenersRef = useRef(new Set<Listener>());
   const roomRef = useRef<PartyRoom | null>(null);
   const [room, setRoom] = useState<PartyRoom | null>(null);
@@ -138,17 +132,12 @@ export const WatchPartyProvider = ({ children }: { children: ReactNode }) => {
     return room.hostId === memberId ? 'host' : 'guest';
   }, [room, memberId]);
 
-  const companionUrl = useMemo(() => {
-    if (!room || !WATCH_PARTY_CONFIG.url) return null;
-    return `${wsUrlToHttpOrigin(WATCH_PARTY_CONFIG.url)}${companionPathForCode(room.code)}`;
-  }, [room]);
-
   const ensureClient = useCallback(async () => {
     if (!WATCH_PARTY_CONFIG.url) {
       throw new Error('Set EXPO_PUBLIC_WATCH_PARTY_URL to enable watch party.');
     }
     if (!clientRef.current) {
-      const client = new WatchPartyClient(WATCH_PARTY_CONFIG.url);
+      const client = new FirebasePartyClient(WATCH_PARTY_CONFIG.url);
       client.subscribe((msg) => {
         if (msg.type === 'state') {
           setRoom(msg.room);
@@ -334,7 +323,6 @@ export const WatchPartyProvider = ({ children }: { children: ReactNode }) => {
       memberId,
       role,
       error,
-      companionUrl,
       displayName,
       setDisplayName,
       chat,
@@ -353,7 +341,6 @@ export const WatchPartyProvider = ({ children }: { children: ReactNode }) => {
       memberId,
       role,
       error,
-      companionUrl,
       displayName,
       setDisplayName,
       chat,

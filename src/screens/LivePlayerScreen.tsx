@@ -12,7 +12,6 @@ import { Text } from '@/components/ui/text';
 import { PlayerControls } from '@/src/components/player/PlayerControls';
 import { LivePlayerChannelDrawer } from '@/src/components/player/LivePlayerChannelDrawer';
 import { useControlsVisibility } from '@/src/components/player/useControlsVisibility';
-import { useTVRemote } from '@/src/components/player/useTVRemote';
 import {
   DaddyLiveService,
   friendlyLiveTvError,
@@ -20,7 +19,6 @@ import {
   type LiveStream,
 } from '@/src/services/DaddyLiveService';
 import { forceLandscape, restoreOrientation } from '@/src/utils/orientation';
-import { isTV } from '@/src/utils/tv';
 import type { RootStackScreenProps } from '@/src/navigation/types';
 
 export const LivePlayerScreen = ({
@@ -108,13 +106,6 @@ export const LivePlayerScreen = ({
     [channel.id, loadStream],
   );
 
-  useTVRemote({
-    onPlayPause: overlayOpen ? undefined : () => setPaused((p) => !p),
-    onSelect: undefined,
-    onUp: overlayOpen ? undefined : show,
-    onDown: overlayOpen ? undefined : show,
-  });
-
   const handleBack = useCallback(() => navigation.goBack(), [navigation]);
 
   return (
@@ -124,11 +115,7 @@ export const LivePlayerScreen = ({
         <Video
           key={channel.id}
           source={source}
-          style={
-            isTV
-              ? StyleSheet.absoluteFill
-              : { width: windowWidth, height: windowHeight }
-          }
+          style={{ width: windowWidth, height: windowHeight }}
           controls={false}
           resizeMode="contain"
           pointerEvents="none"

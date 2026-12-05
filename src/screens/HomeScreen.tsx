@@ -1,4 +1,4 @@
-import { useState, type RefObject } from 'react';
+import { useState } from 'react';
 import { useWindowDimensions } from 'react-native';
 import { RefreshControl } from 'react-native';
 import Animated, {
@@ -21,8 +21,6 @@ import { ContentRow } from '@/src/components/ContentRow';
 import { CatalogRow } from '@/src/components/CatalogRow';
 import { BrowseChips } from '@/src/components/BrowseChips';
 import { GenreGrid } from '@/src/components/GenreGrid';
-import { HomeScreenTV } from '@/src/components/tv/HomeScreenTV';
-import type { TVSideNavHandle } from '@/src/components/tv/TVSideNav';
 import { useHomeData } from '@/src/hooks/useHomeData';
 import { useMyList } from '@/src/hooks/useMyList';
 import { useContinueWatching } from '@/src/hooks/useContinueWatching';
@@ -37,17 +35,7 @@ type Nav = NativeStackNavigationProp<RootStackParamList>;
  * transparent (over the hero) to a solid backdrop. */
 const HEADER_FADE_DISTANCE = 140;
 
-interface HomeScreenProps {
-  /**
-   * TV-only: ref to the sidebar rail, forwarded down to `HomeScreenTV`'s
-   * hero so it can hand D-pad focus back to the sidebar on a dead-end
-   * "Left" press. Undefined on phone/tablet (`TabNavigator` renders
-   * `HomeScreen` with no props).
-   */
-  sidebarRef?: RefObject<TVSideNavHandle | null>;
-}
-
-export const HomeScreen = ({ sidebarRef }: HomeScreenProps = {}) => {
+export const HomeScreen = () => {
   const navigation = useNavigation<Nav>();
   const { width, height } = useWindowDimensions();
   const insets = useSafeAreaInsets();
@@ -153,37 +141,6 @@ export const HomeScreen = ({ sidebarRef }: HomeScreenProps = {}) => {
     const c = getComingSoon({ releaseDate: getReleaseDate(item) });
     return c.comingSoon ? c.label : undefined;
   };
-
-  if (deviceKind === 'tv') {
-    return (
-      <HomeScreenTV
-        hero={hero}
-        rows={rows}
-        continueItems={continueItems}
-        myList={myList}
-        isInList={isInList}
-        onPlay={(item) => play(item)}
-        onToggleList={toggle}
-        onPress={openDetail}
-        getComingSoonLabel={getHeroComingSoonLabel}
-        onPlayContinue={playContinue}
-        getContinueProgress={continueProgress}
-        getContinueCaption={continueCaption}
-        onRemoveContinue={removeContinue}
-        cwSelecting={cwSelecting}
-        setCwSelecting={setCwSelecting}
-        myListSelecting={myListSelecting}
-        setMyListSelecting={setMyListSelecting}
-        onViewMore={(row) =>
-          navigation.navigate('ViewMore', { title: row.title, query: row.query })
-        }
-        onSelectGenre={(title, query) =>
-          navigation.navigate('ViewMore', { title, query })
-        }
-        sidebarRef={sidebarRef}
-      />
-    );
-  }
 
   return (
     <Box className="flex-1 bg-background">

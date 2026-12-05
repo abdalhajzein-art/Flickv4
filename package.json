@@ -4,8 +4,6 @@
   "main": "index.ts",
   "dependencies": {
     "@config-plugins/react-native-webrtc": "^15.0.2",
-    "@dr.pogodin/react-native-fs": "^2.40.0",
-    "@dr.pogodin/react-native-static-server": "^0.28.0",
     "@expo/html-elements": "^0.12.5",
     "@gluestack-ui/core": "^5.0.15",
     "@gluestack-ui/utils": "^5.0.6",
@@ -57,7 +55,7 @@
     "@types/react": "~19.2.2",
     "babel-plugin-module-resolver": "^5.0.3",
     "patch-package": "^8.0.1",
-    "sharp": "^0.35.3",
+    "lightningcss-wasm": "1.30.1",
     "tailwindcss": "^4.3.3",
     "typescript": "~6.0.3"
   },
@@ -65,11 +63,7 @@
     "start": "expo start",
     "android": "expo run:android",
     "android:apk": "expo run:android --variant release",
-    "ios:ipa": "bash scripts/build-ios-ipa.sh",
-    "ios": "expo run:ios",
-    "macos": "bash macos/build.sh",
-    "macos:dmg": "bash macos/package-dmg.sh",
-    "web": "expo start --web",
+    "typecheck": "tsc --noEmit",
     "postinstall": "patch-package"
   },
   "private": true,

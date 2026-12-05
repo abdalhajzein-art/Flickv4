@@ -1,27 +1,27 @@
 import { forwardRef, useState, type ReactNode } from 'react';
 import type { Insets, StyleProp, ViewStyle } from 'react-native';
 import { Pressable } from '@/components/ui/pressable';
-import { isTV } from '@/src/utils/tv';
 
 interface FocusableProps {
   children: ReactNode | ((focused: boolean) => ReactNode);
   onPress?: () => void;
   onLongPress?: () => void;
   className?: string;
-  /** Applied only while the element holds TV focus. */
+  /** Applied only while the element holds keyboard/D-pad focus. */
   focusedClassName?: string;
   hasTVPreferredFocus?: boolean;
   /** Expands the touch/press target without affecting layout. */
   hitSlop?: Insets | number;
   /** Escape hatch for layout that can't be expressed via className (e.g. dynamic safe-area offsets). */
   style?: StyleProp<ViewStyle>;
-  /** Fires whenever this element gains/loses TV focus. Useful for parents that need to react (e.g. a collapsible rail expanding while one of its rows is focused). */
+  /** Fires whenever this element gains/loses focus. Useful for parents that need to react (e.g. a collapsible rail expanding while one of its rows is focused). */
   onFocusChange?: (focused: boolean) => void;
 }
 
 /**
- * Pressable wrapper that exposes TV focus state so callers can render a
- * Netflix-style focus ring / scale. On phones it behaves like a Pressable.
+ * Pressable wrapper that exposes focus state so callers can render a
+ * Netflix-style focus ring / scale. On touch devices it behaves like a
+ * Pressable; the ring only shows under keyboard/D-pad navigation.
  */
 export const Focusable = forwardRef<
   React.ComponentRef<typeof Pressable>,
@@ -33,7 +33,6 @@ export const Focusable = forwardRef<
     onLongPress,
     className,
     focusedClassName,
-    hasTVPreferredFocus,
     hitSlop,
     style,
     onFocusChange,
@@ -46,7 +45,6 @@ export const Focusable = forwardRef<
     <Pressable
       ref={ref}
       focusable
-      hasTVPreferredFocus={hasTVPreferredFocus}
       hitSlop={hitSlop}
       style={style}
       onPress={onPress}
@@ -59,9 +57,10 @@ export const Focusable = forwardRef<
         setFocused(false);
         onFocusChange?.(false);
       }}
-      className={`${className ?? ''} ${isTV && focused ? (focusedClassName ?? '') : ''}`}
+      className={`${className ?? ''} ${focused ? (focusedClassName ?? '') : ''}`}
     >
       {typeof children === 'function' ? children(focused) : children}
     </Pressable>
   );
 });
+

@@ -105,7 +105,6 @@ interface RankedPosterProps {
   item: MediaItem;
   rank: number;
   cardWidth: number;
-  isTv: boolean;
   onPress: (item: MediaItem) => void;
 }
 
@@ -113,13 +112,12 @@ const RankedPoster = ({
   item,
   rank,
   cardWidth,
-  isTv,
   onPress,
 }: RankedPosterProps) => {
   const posterHeight = cardWidth * POSTER_ASPECT_RATIO;
   const isTen = rank === 10;
-  const fontSize = posterHeight * (isTv ? 1.02 : 0.98);
-  const stroke = Math.max(isTv ? 3 : 2);
+  const fontSize = posterHeight * 0.98;
+  const stroke = 2;
   // Digit is nearly poster-tall; poster covers the right ~45% like Netflix.
   const digitWidth = fontSize * 0.62;
   const rankWidth = isTen ? digitWidth * 1.55 : digitWidth;
@@ -161,18 +159,17 @@ export const TopTenRow = memo(function TopTenRow({
 
   const cardWidth = getTopTenCardWidth(deviceKind, screenWidth);
   const padding = getHorizontalPadding(deviceKind);
-  const isTv = deviceKind === 'tv';
   const ranked = data.slice(0, 10);
 
   return (
-    <Box className={isTv ? 'mb-10' : 'mb-6'}>
+    <Box className="mb-6">
       <HStack
         className="mb-3 items-center justify-between"
         style={{ paddingHorizontal: padding }}
       >
         <HStack space="sm" className="items-center">
           <Box className="h-6 w-1 rounded-full bg-primary" />
-          <Heading size={isTv ? '2xl' : 'lg'} className="text-foreground">
+          <Heading size="lg" className="text-foreground">
             {title}
           </Heading>
         </HStack>
@@ -206,7 +203,6 @@ export const TopTenRow = memo(function TopTenRow({
             item={item}
             rank={index + 1}
             cardWidth={cardWidth}
-            isTv={isTv}
             onPress={onItemPress}
           />
         )}

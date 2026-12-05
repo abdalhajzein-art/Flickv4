@@ -79,7 +79,6 @@ import { useMyList } from '@/src/hooks/useMyList';
 import { useDeviceKind } from '@/src/hooks/useDeviceKind';
 import { TMDBService } from '@/src/services/TMDBService';
 import { TV_FOCUS_BORDER_CLASSNAME } from '@/src/utils/tv';
-import { DetailScreenTV } from '@/src/components/tv/DetailScreenTV';
 import {
   getReleaseDate,
   getTitle,
@@ -132,12 +131,7 @@ export const DetailScreen = ({
   const [partyOpen, setPartyOpen] = useState(false);
   const [partyIntroOpen, setPartyIntroOpen] = useState(false);
   const [selectedSeason, setSelectedSeason] = useState<number | null>(null);
-  // TV has no "Trailers & More" tab (see DetailScreenTV), so a TV movie
-  // defaults straight to "More Like This" instead of a tab that doesn't
-  // exist there.
-  const [tab, setTab] = useState<Tab>(
-    movie ? (deviceKind === 'tv' ? 'similar' : 'trailers') : 'episodes',
-  );
+  const [tab, setTab] = useState<Tab>(movie ? 'trailers' : 'episodes');
   const [muted, setMuted] = useState(true);
   const [liked, setLiked] = useState(false);
   const [castSheetOpen, setCastSheetOpen] = useState(false);
@@ -770,111 +764,6 @@ export const DetailScreen = ({
       transform: [{ translateY: interpolate(progress, [0, 1], [8, 0]) }],
     };
   });
-
-  if (deviceKind === 'tv') {
-    return (
-      <>
-      <DetailScreenTV
-        item={item}
-        movie={movie}
-        coming={coming}
-        typeLabel={typeLabel}
-        starring={starring}
-        creators={creators}
-        cast={cast}
-        year={year}
-        certification={certification}
-        logoUrl={logoUrl}
-        backdrop={backdrop}
-        onBack={() => navigation.goBack()}
-        onPlay={play}
-        onShare={onShare}
-        onStartParty={
-          partyEnabled && !coming.comingSoon
-            ? () => (partyRoom ? setPartyOpen(true) : setPartyIntroOpen(true))
-            : undefined
-        }
-        isInList={isInList}
-        onToggleList={toggle}
-        movieJob={movieJob}
-        moviePct={moviePct}
-        resolvingDownload={resolvingDownload}
-        onDownloadMovie={onDownloadMovie}
-        onPauseMovie={onPauseMovie}
-        onResumeMovie={onResumeMovie}
-        onPlayLocalMovie={onPlayLocalMovie}
-        onDeleteLocalMovie={onDeleteLocalMovie}
-        tab={tab}
-        setTab={setTab}
-        loading={loading}
-        error={error}
-        seasons={seasons}
-        selectedSeason={selectedSeason}
-        onSelectSeason={setSelectedSeason}
-        episodes={episodes}
-        loadingEpisodes={loadingEpisodes}
-        firstEpisode={firstEpisode}
-        onDownloadEpisode={onDownloadEpisode}
-        episodeDownloadStatus={episodeDownloadStatus}
-        similarItems={similarItems}
-        similarLoadingMore={similarLoadingMore}
-        onLoadMoreSimilar={loadMoreSimilar}
-        onPressSimilar={(picked) => navigation.push('Detail', { item: picked })}
-      />
-      <DownloadQualitySheet
-        visible={downloadTarget != null}
-        servers={servers}
-        selectedServerId={selectedDownloadServer.id}
-        onSelectServer={onSelectDownloadServer}
-        streamflixSources={downloadStreamflixSources}
-        selectedStreamflixSourceId={downloadStreamflixSourceId}
-        onSelectStreamflixSource={setDownloadStreamflixSourceId}
-        showStreamflixSourcePicker={isRestResolverServer(selectedDownloadServer)}
-        variants={downloadVariants}
-        resolving={resolvingDownload}
-        resolveError={downloadError}
-        onSelect={onPickDownloadQuality}
-        onClose={() => {
-          setDownloadTarget(null);
-          setResolvingEpisodeKey(null);
-        }}
-      />
-      <WatchPartyIntroModal
-        visible={partyIntroOpen}
-        onContinue={() => {
-          setPartyIntroOpen(false);
-          setPartyOpen(true);
-        }}
-        onDismiss={() => setPartyIntroOpen(false)}
-      />
-      <PartyLobbyModal
-        visible={partyOpen}
-        content={
-          partyOpen
-            ? partyContentFromItem(
-                item,
-                movie ? undefined : selectedSeason ?? undefined,
-                movie ? undefined : firstEpisode?.episode_number,
-              )
-            : null
-        }
-        onPlayTogether={() => {
-          setPartyOpen(false);
-          play(
-            !movie && selectedSeason != null && firstEpisode
-              ? {
-                  season: selectedSeason,
-                  episode: firstEpisode.episode_number,
-                  label: `${getTitle(item)} — ${firstEpisode.name}`,
-                }
-              : undefined,
-          );
-        }}
-        onClose={() => setPartyOpen(false)}
-      />
-    </>
-    );
-  }
 
   return (
     <Box className="flex-1 bg-background">

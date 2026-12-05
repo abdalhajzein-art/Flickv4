@@ -23,5 +23,18 @@ allprojects {
 }
 }
 
+// Termux / alternate hosts: override the NDK version with a Gradle
+// property when using an aarch64 NDK build (e.g. termux-ndk r29) instead of
+// the x86_64-only official NDK. Set it in android/gradle.properties or on
+// the command line:  ./gradlew assembleRelease -Pflick.ndkVersion=29.0.14206865
+// The Expo root plugin only fills ndkVersion when it is not already set,
+// so declaring it here wins.
+ext {
+  def ndkOverride = providers.gradleProperty('flick.ndkVersion').getOrElse(null)
+  if (ndkOverride != null) {
+    ndkVersion = ndkOverride
+  }
+}
+
 apply plugin: "expo-root-project"
 apply plugin: "com.facebook.react.rootproject"

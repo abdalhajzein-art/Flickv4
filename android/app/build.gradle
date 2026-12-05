@@ -33,13 +33,22 @@ def envVersionName = (dotenv.APP_VERSION ?: "0.0.0").toString().trim()
 def envVersionCode = (dotenv.ANDROID_VERSION_CODE ?: "1").toString().trim().toInteger()
 
 /**
- * This is the configuration block to customize your React Native Android app.
- * By default you don't need to apply any configuration, just uncomment the lines you need.
+ * Termux (building on an Android phone): the hermes-compiler npm package
+ * ships hermesc as a statically-linked x86_64 Linux binary that cannot run
+ * on aarch64. Route it through scripts/hermesc-termux.sh, which runs the
+ * real binary under qemu-x86_64 / box64 emulation.
  */
+def isTermux = {
+    def prefix = System.getenv("PREFIX")
+    return System.getenv("TERMUX_VERSION") != null || (prefix != null && prefix.contains("com.termux"))
+}()
+
 react {
     entryFile = file(["node", "-e", "require('expo/scripts/resolveAppEntry')", projectRoot, "android", "absolute"].execute(null, rootDir).text.trim())
     reactNativeDir = new File(["node", "--print", "require.resolve('react-native/package.json')"].execute(null, rootDir).text.trim()).getParentFile().getAbsoluteFile()
-    hermesCommand = new File(["node", "--print", "require.resolve('hermes-compiler/package.json', { paths: [require.resolve('react-native/package.json')] })"].execute(null, rootDir).text.trim()).getParentFile().getAbsolutePath() + "/hermesc/%OS-BIN%/hermesc"
+    hermesCommand = isTermux
+        ? new File(rootDir, "../scripts/hermesc-termux.sh").absolutePath
+        : new File(["node", "--print", "require.resolve('hermes-compiler/package.json', { paths: [require.resolve('react-native/package.json')] })"].execute(null, rootDir).text.trim()).getParentFile().getAbsolutePath() + "/hermesc/%OS-BIN%/hermesc"
     codegenDir = new File(["node", "--print", "require.resolve('@react-native/codegen/package.json', { paths: [require.resolve('react-native/package.json')] })"].execute(null, rootDir).text.trim()).getParentFile().getAbsoluteFile()
 
     enableBundleCompression = (findProperty('android.enableBundleCompression') ?: false).toBoolean()
@@ -64,7 +73,11 @@ react {
 
     /* Bundling */
     //   A list containing the node command and its flags. Default is just 'node'.
-    // nodeExecutableAndArgs = ["node"]
+    //   On Termux we preload the lightningcss wasm shim — see
+    //   scripts/lightningcss-wasm-shim.cjs.
+    nodeExecutableAndArgs = isTermux
+        ? ["node", "--require", new File(rootDir, "../scripts/lightningcss-wasm-shim.cjs").absolutePath]
+        : ["node"]
 
     //
     //   The path to the CLI configuration file. Default is empty.

@@ -51,7 +51,6 @@ import {
   WatchNextOverlay,
 } from '@/src/components/player/UpNextOverlay';
 import { useControlsVisibility } from '@/src/components/player/useControlsVisibility';
-import { useTVRemote } from '@/src/components/player/useTVRemote';
 import { useContinueWatching } from '@/src/hooks/useContinueWatching';
 import { useWatchParty } from '@/src/hooks/useWatchParty';
 import { useDevicePlaybackLevels } from '@/src/hooks/useDevicePlaybackLevels';
@@ -85,7 +84,6 @@ import { writeNativeVttCache } from '@/src/utils/nativeSubtitleCache';
 import { WyzieService } from '@/src/services/WyzieService';
 import type { LocalDownloadedSubtitle } from '@/src/services/DownloadService';
 import type { Episode, MediaItem } from '@/src/types';
-import { isTV } from '@/src/utils/tv';
 
 interface PlayerCoreProps {
   source: ReactVideoSource;
@@ -304,7 +302,7 @@ export const PlayerCore = ({
   // otherwise a still-loading result gets misread as a confirmed finale.
   const [pendingAdvance, setPendingAdvance] = useState(false);
   const watchNextEnabled =
-    !isTV && !partyRoom && !!onPlayRecommendation;
+    !partyRoom && !!onPlayRecommendation;
   const { recommendation, loading: recommendationLoading } =
     useWatchNextRecommendation(item, watchNextEnabled);
   const [showWatchNext, setShowWatchNext] = useState(false);
@@ -963,7 +961,10 @@ export const PlayerCore = ({
     setPaused((p) => {
       const next = !p;
       if (partyRole === 'host') {
-        sendParty({ type: next ? 'pause' : 'play' });
+        sendParty({
+          type: next ? 'pause' : 'play',
+          positionSeconds: currentTimeRef.current,
+        });
       }
       return next;
     });
@@ -1021,10 +1022,16 @@ export const PlayerCore = ({
       if (msg.type === 'control' && partyRole === 'host') {
         if (msg.action === 'play') {
           setPaused(false);
-          sendParty({ type: 'play' });
+          sendParty({
+            type: 'play',
+            positionSeconds: currentTimeRef.current,
+          });
         } else if (msg.action === 'pause') {
           setPaused(true);
-          sendParty({ type: 'pause' });
+          sendParty({
+            type: 'pause',
+            positionSeconds: currentTimeRef.current,
+          });
         } else if (msg.action === 'seek' && msg.positionSeconds != null) {
           videoRef.current?.seek(msg.positionSeconds);
           sendParty({ type: 'seek', positionSeconds: msg.positionSeconds });
@@ -1041,11 +1048,11 @@ export const PlayerCore = ({
     if (waiting && !pausedRef.current) {
       waitingForGuestsRef.current = true;
       setPaused(true);
-      sendParty({ type: 'pause' });
+      sendParty({ type: 'pause', positionSeconds: currentTimeRef.current });
     } else if (!waiting && waitingForGuestsRef.current) {
       waitingForGuestsRef.current = false;
       setPaused(false);
-      sendParty({ type: 'play' });
+      sendParty({ type: 'play', positionSeconds: currentTimeRef.current });
     }
   }, [partyRole, partyRoom, partyMemberId, sendParty]);
 
@@ -1129,42 +1136,18 @@ export const PlayerCore = ({
     seriesEnded ||
     showWatchNext;
 
-  useTVRemote({
-    // The hidden-state fallback `Pressable` (focusable, hasTVPreferredFocus,
-    // onPress={show}) already covers "Select while hidden" on its own, and
-    // while visible, Select should only ever fire whichever button is
-    // currently focused (e.g. the Settings gear) — a global `toggle` here
-    // would flip the whole HUD's visibility on top of that in the same
-    // press. Always leave Select unhandled globally.
-    onSelect: undefined,
-    onPlayPause: overlayOpen ? undefined : togglePlay,
-    // Only steal Left/Right for the seek shortcut while controls are
-    // hidden, where there's nothing else to focus horizontally anyway.
-    // Once visible, leave Left/Right to the native focus engine so D-pad
-    // can reach every top-bar/transport button (seeking is still available
-    // there via the focusable RotateCcw/RotateCw buttons).
-    onLeft: overlayOpen || visible ? undefined : () => seekBy(-10),
-    onRight: overlayOpen || visible ? undefined : () => seekBy(10),
-    onUp: overlayOpen ? undefined : show,
-    onDown: overlayOpen ? undefined : show,
-  });
-
   const [scrubPreview, setScrubPreview] = useState<number | null>(null);
   const displayTime =
     scrubPreview != null ? scrubPreview * duration : currentTime;
 
   return (
-    <Box className={`flex-1 bg-black ${isTV ? '' : 'overflow-hidden'}`}>
+    <Box className="flex-1 bg-black overflow-hidden">
       <StatusBar hidden />
       {isFocused && (
         <Video
           ref={videoRef}
           source={initialSource}
-          style={
-            isTV
-              ? StyleSheet.absoluteFill
-              : { width: windowWidth, height: windowHeight }
-          }
+          style={{ width: windowWidth, height: windowHeight }}
           controls={false}
           resizeMode={toResizeMode(aspect)}
           pointerEvents="none"

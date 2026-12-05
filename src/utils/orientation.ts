@@ -1,11 +1,8 @@
-import { Platform } from 'react-native';
 import * as ScreenOrientation from 'expo-screen-orientation';
-import { isTV } from '@/src/utils/tv';
 import { isTablet } from '@/src/utils/responsive';
 
-/** Phones hard-lock orientation; tablets/TV/web stay free. */
-export const shouldLockOrientation = (): boolean =>
-  !isTV && Platform.OS !== 'web' && !isTablet();
+/** Phones hard-lock orientation; tablets stay free. */
+export const shouldLockOrientation = (): boolean => !isTablet();
 
 export const lockPortrait = async (): Promise<void> => {
   if (!shouldLockOrientation()) return;
@@ -36,7 +33,6 @@ export const lockLandscape = async (): Promise<void> => {
  * landscape as requested.
  */
 export const forceLandscape = async (): Promise<void> => {
-  if (Platform.OS === 'web') return;
   try {
     await ScreenOrientation.lockAsync(
       ScreenOrientation.OrientationLock.LANDSCAPE,
@@ -51,7 +47,6 @@ export const forceLandscape = async (): Promise<void> => {
  * phones, free rotation (`DEFAULT`) on tablets/TV.
  */
 export const restoreOrientation = async (): Promise<void> => {
-  if (Platform.OS === 'web') return;
   try {
     if (shouldLockOrientation()) {
       await ScreenOrientation.lockAsync(

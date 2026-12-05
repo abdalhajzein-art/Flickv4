@@ -34,9 +34,9 @@ export const SAMPLE_VIDEO_URL =
   process.env.EXPO_PUBLIC_SAMPLE_VIDEO_URL ||
   'https://media.w3.org/2010/05/sintel/trailer.mp4';
 
-// GitHub repository the in-app updater polls for the latest release. Override
-// via `.env` if you fork the project into your own repo.
-// Watch-party WebSocket, e.g. wss://flickv4.nibbleph.dev
+// Watch-party backend: a Firebase Realtime Database URL. Rooms are created,
+// synced, and discovered entirely through the database's REST API — no
+// WebSocket server needed. The database rules must allow public read/write.
 export const WATCH_PARTY_CONFIG = {
   url: process.env.EXPO_PUBLIC_WATCH_PARTY_URL?.trim() || '',
   enabled: Boolean(process.env.EXPO_PUBLIC_WATCH_PARTY_URL?.trim()),

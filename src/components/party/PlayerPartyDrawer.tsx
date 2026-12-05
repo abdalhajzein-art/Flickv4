@@ -9,7 +9,7 @@ import { Icon } from '@/components/ui/icon';
 import { Focusable } from '@/src/components/Focusable';
 import type { PartyRtcApi } from '@/src/hooks/usePartyRtc';
 import type { PartyRoom } from '@/src/party/protocol';
-import { isTV, TV_FOCUS_BORDER_CLASSNAME } from '@/src/utils/tv';
+import { TV_FOCUS_BORDER_CLASSNAME } from '@/src/utils/tv';
 
 interface PlayerPartyDrawerProps {
   visible: boolean;
@@ -70,7 +70,7 @@ export const PlayerPartyDrawer = ({
               Waiting for {waiting.map((m) => m.displayName).join(', ')}
             </Text>
           )}
-          {rtc.available && !isTV ? (
+          {rtc.available ? (
             <VStack space="sm" className="mb-4">
               <Text size="sm" bold className="text-foreground">
                 Video call

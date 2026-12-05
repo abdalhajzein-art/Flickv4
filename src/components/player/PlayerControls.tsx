@@ -25,8 +25,8 @@ import { Focusable } from '@/src/components/Focusable';
 import { PlayerReactionPicker } from '@/src/components/party/PlayerReactionPicker';
 import { ProgressBar } from '@/src/components/player/ProgressBar';
 import { VerticalSlider } from '@/src/components/player/VerticalSlider';
-import { isTV, TV_FOCUS_BORDER_CLASSNAME } from '@/src/utils/tv';
-import { formatTime } from '@/src/components/player/useTVRemote';
+import { TV_FOCUS_BORDER_CLASSNAME } from '@/src/utils/tv';
+import { formatTime } from '@/src/utils/formatTime';
 
 interface PlayerControlsProps {
   title: string;
@@ -218,9 +218,9 @@ export const PlayerControls = ({
         )}
       </HStack>
 
-      {isTV ? null : <Box className="flex-1" pointerEvents="none" />}
+      <Box className="flex-1" pointerEvents="none" />
       <Center
-        className={isTV ? 'flex-1' : 'absolute inset-0'}
+        className="absolute inset-0"
         pointerEvents="box-none"
       >
         <HStack space="4xl" className="items-center">

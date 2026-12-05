@@ -62,10 +62,9 @@ export const ContentRow = ({
 
   const cardWidth = getCardWidth(deviceKind, screenWidth);
   const padding = getHorizontalPadding(deviceKind);
-  const isTv = deviceKind === 'tv';
 
   return (
-    <Box className={isTv ? 'mb-10' : 'mb-6'}>
+    <Box className="mb-6">
       {title ? (
         <HStack
           className="mb-3 items-center justify-between"
@@ -73,7 +72,7 @@ export const ContentRow = ({
         >
           <HStack space="sm" className="items-center">
             <Box className="h-6 w-1 rounded-full bg-primary" />
-            <Heading size={isTv ? '2xl' : 'lg'} className="text-foreground">
+            <Heading size="lg" className="text-foreground">
               {title}
             </Heading>
           </HStack>

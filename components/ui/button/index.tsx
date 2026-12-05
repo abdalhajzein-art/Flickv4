@@ -10,7 +10,6 @@ import {
 import { styled } from 'nativewind';
 import React from 'react';
 import { ActivityIndicator, Pressable, Text, View } from 'react-native';
-import { isTV } from '@/src/utils/tv';
 const SCOPE = 'BUTTON';
 const Root = withStyleContext(Pressable, SCOPE);
 const StyledUIIcon = styled(UIIcon, {
@@ -23,17 +22,13 @@ const UIButton = createButton({
   Spinner: ActivityIndicator,
   Icon: StyledUIIcon,
 });
-// TV D-pad focus ring: `data-focus-visible` looked like the right hook (it's
-// what drives web's `:focus-visible` outline) but `@gluestack-ui/utils`'
-// native `useFocusRing()` is a hardcoded stub that always returns
-// `isFocusVisible: false` — it can never reflect real D-pad focus on
-// Android TV / tvOS. `data-focus` (from `useFocus`, driven by plain
-// onFocus/onBlur) *does* toggle correctly once the underlying Pressable is
-// `focusable`, so use that instead. Only enable it on TV: Android can also
-// grant native view-focus from a normal touch tap, and we don't want a
-// border flash on every phone/tablet button press.
+// `data-focus` (from `useFocus`, driven by plain onFocus/onBlur) *does*
+// toggle correctly once the underlying Pressable is `focusable`, but Android
+// can also grant native view-focus from a normal touch tap, and we don't
+// want a border flash on every phone/tablet button press — so the focus
+// border stays disabled on touch devices.
 //
-// IMPORTANT: this must be a literal string (not built via
+// IMPORTANT: when re-enabling, this must be a literal string (not built via
 // `.split/.map/.join` from a shared constant) — NativeWind/Tailwind's JIT
 // scanner statically greps source files for whole class-name candidates
 // like `data-[focus=true]:border-primary`. A dynamically concatenated
@@ -43,9 +38,7 @@ const UIButton = createButton({
 // `TV_FOCUS_BORDER_CLASSNAME` in `src/utils/tv.ts` (currently
 // `border-2 border-primary`) — the base style below already sets
 // `border-2 border-transparent`, so only the color needs to flip on focus.
-const buttonFocusVisibleClassName = isTV
-  ? 'data-[focus=true]:border-primary'
-  : '';
+const buttonFocusVisibleClassName = '';
 const buttonStyle = tva({
   base: 'rounded-md flex-row items-center justify-center border-2 border-transparent data-[focus-visible=true]:web:outline-none data-[focus-visible=true]:web:ring-2 data-[disabled=true]:opacity-40 gap-2 h-fit',
   variants: {
