@@ -40,11 +40,32 @@ set_prop() { # set_prop <file> <key> <value>
 
 # ---------------------------------------------------------------- 0. checks
 
-if [ ! -d "$PREFIX/lib/node_modules" ] 2>/dev/null; then :; fi
 if [ -z "${TERMUX_VERSION:-}" ] && [ ! -d "/data/data/com.termux" ]; then
   echo "This script is meant to run inside Termux." >&2
   exit 1
 fi
+
+# Shared Android storage (/storage/emulated/0, /sdcard, /mnt/...) cannot host
+# a build: it blocks executing binaries, creating symlinks, and file locking
+# (npm, gradle, the NDK all need them). The project must live under the
+# Termux home filesystem.
+case "$REPO_ROOT" in
+  /storage/*|/sdcard/*|/mnt/*|/mnt/runtime/*)
+    cat >&2 <<EOF
+ERROR: this project is in Android shared storage:
+  $REPO_ROOT
+
+Shared storage cannot run the build (no executable permissions, no
+symlinks, no file locks). Move the project into the Termux home folder:
+
+  cd \$HOME
+  git clone https://github.com/abdalhajzein-art/Flickv4
+  cd Flickv4
+  bash scripts/termux-setup.sh
+EOF
+    exit 1
+    ;;
+esac
 
 TOTAL_MEM_KB=$(grep MemTotal /proc/meminfo | awk '{print $2}')
 if [ "$TOTAL_MEM_KB" -lt 3000000 ]; then
