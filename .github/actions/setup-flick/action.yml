@@ -47,23 +47,23 @@ runs:
       env:
         APP_VERSION: ${{ inputs.app_version }}
         ANDROID_VERSION_CODE: ${{ inputs.android_version_code }}
-        EXPO_PUBLIC_TMDB_API_KEY: ${{ inputs.tmdb_api_key || '10116fa302c8fe0c2cbc38be17aa65a5' }}
+        EXPO_PUBLIC_TMDB_API_KEY: ${{ inputs.tmdb_api_key }}
         EXPO_PUBLIC_WYZIE_API_KEY: ${{ inputs.wyzie_api_key }}
-        EXPO_PUBLIC_WATCH_PARTY_URL: ${{ inputs.watch_party_url || 'https://watchtogether-a41ce-default-rtdb.firebaseio.com' }}
-        EXPO_PUBLIC_TMDB_BASE_URL: ${{ inputs.tmdb_base_url }}
-        EXPO_PUBLIC_TMDB_IMAGE_BASE_URL: ${{ inputs.tmdb_image_base_url }}
-        EXPO_PUBLIC_WYZIE_BASE_URL: ${{ inputs.wyzie_base_url }}
+        EXPO_PUBLIC_WATCH_PARTY_URL: ${{ inputs.watch_party_url }}
       run: |
+        set -euo pipefail
         umask 077
-        cat > .env <<EOF
-        EXPO_PUBLIC_TMDB_API_KEY=${EXPO_PUBLIC_TMDB_API_KEY}
-        EXPO_PUBLIC_TMDB_BASE_URL=${EXPO_PUBLIC_TMDB_BASE_URL}
-        EXPO_PUBLIC_TMDB_IMAGE_BASE_URL=${EXPO_PUBLIC_TMDB_IMAGE_BASE_URL}
-        EXPO_PUBLIC_WYZIE_BASE_URL=${EXPO_PUBLIC_WYZIE_BASE_URL}
-        EXPO_PUBLIC_WYZIE_API_KEY=${EXPO_PUBLIC_WYZIE_API_KEY}
-        EXPO_PUBLIC_SAMPLE_VIDEO_URL=https://media.w3.org/2010/05/sintel/trailer.mp4
-        EXPO_PUBLIC_WATCH_PARTY_URL=${EXPO_PUBLIC_WATCH_PARTY_URL}
-        APP_VERSION=${APP_VERSION}
-        ANDROID_VERSION_CODE=${ANDROID_VERSION_CODE}
-        TMDB_API_KEY=${EXPO_PUBLIC_TMDB_API_KEY}
-        EOF
+        # The committed .env ships every key with a working default (including
+        # the in-app updater and FlixQuest toggles). Update it in place
+        # instead of rewriting it, so keys not listed here survive.
+        set_kv() {
+          sed -i "s|^$1=.*|$1=$2|" .env
+          grep -q "^$1=" .env || echo "$1=$2" >> .env
+        }
+        set_kv APP_VERSION "$APP_VERSION"
+        set_kv ANDROID_VERSION_CODE "$ANDROID_VERSION_CODE"
+        set_kv EXPO_PUBLIC_TMDB_API_KEY "$EXPO_PUBLIC_TMDB_API_KEY"
+        set_kv TMDB_API_KEY "$EXPO_PUBLIC_TMDB_API_KEY"
+        set_kv EXPO_PUBLIC_WYZIE_API_KEY "$EXPO_PUBLIC_WYZIE_API_KEY"
+        set_kv EXPO_PUBLIC_WATCH_PARTY_URL "$EXPO_PUBLIC_WATCH_PARTY_URL"
+        grep -E '^(APP_VERSION|ANDROID_VERSION_CODE|EXPO_PUBLIC_UPDATE_REPO)' .env

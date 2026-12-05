@@ -1,5 +1,9 @@
 # Building Flick on Termux (Android phone)
 
+> **Shortcut:** you usually don't need any of this — every push to `main`
+> builds the APK in the cloud via GitHub Actions (see **Build with GitHub
+> Actions** in the README). Termux below is the fully-offline local route.
+
 This fork builds **on your phone**, inside [Termux](https://termux.dev). No
 PC, no Android Studio. First build takes 1–3 hours; rebuilds are minutes.
 

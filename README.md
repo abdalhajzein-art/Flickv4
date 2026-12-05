@@ -106,6 +106,15 @@ Grab the latest **APK** from [GitHub Releases](https://github.com/abdalhajzein-a
 2. Open the file on your device and allow installs from that source if Android asks.
 3. Open Flick and grant storage / notification permissions when prompted.
 
+### Build with GitHub Actions (recommended)
+
+Every push to `main` — and manual runs from the **Actions** tab (**Build Android** → **Run workflow**) — builds a fresh APK in the cloud. Nothing to install locally:
+
+1. Push a change or trigger the run, then wait ~15 minutes (faster once the Gradle cache warms up).
+2. Grab `Flick-<version>.apk` from the run page or from [Releases](https://github.com/abdalhajzein-art/Flickv4/releases).
+
+Each build bumps the patch version automatically and publishes a Release, which the in-app updater also checks. No secrets needed: signing uses the committed debug keystore, so the signature stays the same across builds.
+
 ### Build on your phone (Termux)
 
 This fork is set up to build **entirely on an Android phone** — no PC needed:
