@@ -43,20 +43,6 @@ export const forceLandscape = async (): Promise<void> => {
 };
 
 /**
- * Frees rotation to follow the device's auto-rotate setting (sensor).
- * Used by the room's embedded fullscreen player — expanding lets the user
- * rotate naturally instead of forcing landscape; collapsing re-locks
- * portrait via `lockPortrait()`.
- */
-export const freeOrientation = async (): Promise<void> => {
-  try {
-    await ScreenOrientation.unlockAsync();
-  } catch {
-    // Ignore.
-  }
-};
-
-/**
  * Restore the app's default orientation after leaving the player: portrait on
  * phones, free rotation (`DEFAULT`) on tablets/TV.
  */

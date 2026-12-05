@@ -59,6 +59,12 @@ interface WatchPartyContextValue {
     password?: string,
   ) => Promise<PartyRoom>;
   leaveRoom: () => void;
+  /**
+   * REALLY deletes a room node from the database (the history list's
+   * delete). `asHost` = this device created the room (unconditional);
+   * guests only delete rooms whose host has gone silent.
+   */
+  deleteRoom: (name: string, asHost: boolean) => Promise<boolean>;
   send: (msg: ClientMessage) => void;
   subscribe: (listener: Listener) => () => void;
 }
@@ -81,6 +87,7 @@ const WatchPartyContext = createContext<WatchPartyContextValue>({
     throw new Error('Watch party is not configured');
   },
   leaveRoom: () => {},
+  deleteRoom: async () => false,
   send: () => {},
   subscribe: () => () => {},
 });
@@ -302,6 +309,17 @@ export const WatchPartyProvider = ({ children }: { children: ReactNode }) => {
     setChat([]);
   }, []);
 
+  /** REALLY deletes a room node from the database (history delete).
+   * `asHost` = this device created the room (unconditional); guests only
+   * delete rooms whose host has gone silent. */
+  const deleteRoom = useCallback(
+    async (name: string, asHost: boolean): Promise<boolean> => {
+      const client = await ensureClient();
+      return client.deleteRoom(name, asHost);
+    },
+    [ensureClient],
+  );
+
   const value = useMemo(
     () => ({
       enabled,
@@ -317,6 +335,7 @@ export const WatchPartyProvider = ({ children }: { children: ReactNode }) => {
       createRoom,
       joinRoom,
       leaveRoom,
+      deleteRoom,
       send,
       subscribe,
     }),
@@ -334,6 +353,7 @@ export const WatchPartyProvider = ({ children }: { children: ReactNode }) => {
       createRoom,
       joinRoom,
       leaveRoom,
+      deleteRoom,
       send,
       subscribe,
     ],

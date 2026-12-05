@@ -141,6 +141,11 @@ export class FirebasePartyClient {
   private lastChatAt = 0;
   private lastControlAt = 0;
   private lastClockWrite: PartyClock | null = null;
+  /** Last time the host's MOUNTED player reported its state (heartbeat,
+   *  play/pause/seek). When it goes quiet — the host left the room screen
+   *  or the app went to the background — the client extrapolates the clock
+   *  itself so guests never see the stream stall. */
+  private lastPlayerSignalAt = 0;
 
   constructor(dbUrl: string) {
     this.dbUrl = dbUrl.replace(/\/+$/, '');
@@ -542,6 +547,7 @@ export class FirebasePartyClient {
       case 'play':
       case 'pause': {
         if (!this.isHost) return;
+        this.lastPlayerSignalAt = Date.now();
         const positionSeconds =
           msg.positionSeconds ?? this.lastClockWrite?.positionSeconds ?? 0;
         await this.writeClock({
@@ -553,6 +559,7 @@ export class FirebasePartyClient {
       }
       case 'seek': {
         if (!this.isHost) return;
+        this.lastPlayerSignalAt = Date.now();
         await this.writeClock({
           positionSeconds: Math.max(0, msg.positionSeconds),
           paused: this.lastClockWrite?.paused ?? false,
@@ -562,6 +569,7 @@ export class FirebasePartyClient {
       }
       case 'heartbeat': {
         if (!this.isHost) return;
+        this.lastPlayerSignalAt = Date.now();
         const next: PartyClock = {
           positionSeconds: msg.positionSeconds,
           paused: msg.paused,
@@ -705,6 +713,36 @@ export class FirebasePartyClient {
     }
   }
 
+  /**
+   * REALLY deletes a room node from the database — used by the history
+   * list's per-room and bulk delete. `asHost` (this device created the
+   * room) deletes unconditionally, even if the room is still live; a
+   * guest may only remove rooms whose host has gone silent, so clearing
+   * one's own history can never kill someone else's live room.
+   * Returns whether the node existed.
+   */
+  async deleteRoom(name: string, asHost: boolean): Promise<boolean> {
+    const key = normalizeRoomKey(name);
+    if (!key) return false;
+    try {
+      const snap = await this.rtdb<RoomSnapshot | null>('GET', `parties/${key}`);
+      if (snap == null) return false;
+      if (!asHost) {
+        const now = Date.now();
+        const host = snap.hostId ? snap.members?.[snap.hostId] : null;
+        const hostAlive =
+          !!host &&
+          FirebasePartyClient.asTime(host.lastSeen ?? 0, now) >=
+            now - PRESENCE_TIMEOUT_MS;
+        if (hostAlive) return false;
+      }
+      await this.rtdb('DELETE', `parties/${key}`);
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
   /** Keeps the chat node small so the state poll stays a few KB. */
   private async trimChat(): Promise<void> {
     const snap = this.lastSnapshot;
@@ -744,6 +782,27 @@ export class FirebasePartyClient {
       });
     } catch {
       // Transient; the next tick retries.
+    }
+    // Host's player went quiet — the host left the room screen (picking
+    // new content) or the OS froze the backgrounded app's JS timers.
+    // Keep the room clock advancing from the last known state so the
+    // guests' stream never stalls: no pause while the host is away, no
+    // catch-up jump when they return.
+    if (
+      this.isHost &&
+      this.lastClockWrite &&
+      !this.lastClockWrite.paused &&
+      Date.now() - this.lastPlayerSignalAt > 12000
+    ) {
+      const now = Date.now();
+      const elapsed = (now - this.lastClockWrite.updatedAt) / 1000;
+      if (elapsed > 2) {
+        await this.writeClock({
+          positionSeconds: this.lastClockWrite.positionSeconds + elapsed,
+          paused: false,
+          updatedAt: now,
+        }).catch(() => {});
+      }
     }
   }
 

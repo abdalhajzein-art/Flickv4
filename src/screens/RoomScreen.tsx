@@ -61,7 +61,7 @@ import { mediaItemFromPartyContent } from '@/src/party/content';
 import { saveRoomToHistory } from '@/src/party/roomHistory';
 import { PARTY_DISPLAY_NAME_MAX } from '@/src/party/displayName';
 import { getReleaseDate, getTitle, type Episode, type MediaItem } from '@/src/types';
-import { freeOrientation, lockPortrait } from '@/src/utils/orientation';
+import { forceLandscape, lockPortrait } from '@/src/utils/orientation';
 import { TV_FOCUS_BORDER_CLASSNAME } from '@/src/utils/tv';
 import type { RootStackScreenProps } from '@/src/navigation/types';
 
@@ -383,12 +383,13 @@ export const RoomScreen = ({
 
   // -------------------------------------------------------- fullscreen mode
 
-  // Expanding frees rotation (the device's auto-rotate drives the player —
-  // no forced flip); collapsing locks the vertical room back to portrait.
-  // Cleanup also covers unmounting while expanded.
+  // Expanding rotates the video to landscape right away; collapsing locks
+  // the vertical room back to portrait. Both transitions are deterministic —
+  // no free-rotation drift in between. Cleanup also covers unmounting while
+  // expanded.
   useEffect(() => {
     if (!fullscreen) return undefined;
-    void freeOrientation();
+    void forceLandscape();
     return () => {
       void lockPortrait();
     };

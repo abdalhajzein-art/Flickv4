@@ -76,8 +76,11 @@ export const SheetFrame = ({ visible, onClose, children }: SheetFrameProps) => {
           <Box className="items-center py-2.5" {...pan.panHandlers}>
             <Box className="h-1.5 w-12 rounded-full bg-muted-foreground/40" />
           </Box>
+          {/* A DEFINITE height — the menus inside lay their lists out with
+              `flex-1`, which collapses to zero inside an auto-height parent
+              (which made the sheet show only its header, clipped). */}
           <Box
-            style={{ maxHeight: Math.round(windowHeight * 0.72) }}
+            style={{ height: Math.round(windowHeight * 0.68) }}
             className="overflow-hidden"
           >
             {children}

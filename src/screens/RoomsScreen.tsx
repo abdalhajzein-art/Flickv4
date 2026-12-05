@@ -26,6 +26,7 @@ import { PARTY_DISPLAY_NAME_MAX } from '@/src/party/displayName';
 import {
   getRoomHistory,
   clearRoomHistory,
+  removeRoomFromHistory,
   type RoomHistoryEntry,
 } from '@/src/party/roomHistory';
 import { roomNameError, ROOM_NAME_MAX } from '@/src/party/protocol';
@@ -51,8 +52,15 @@ export const RoomsScreen = () => {
   const insets = useSafeAreaInsets();
   const navigation = useNavigation<Nav>();
   const isFocused = useIsFocused();
-  const { enabled, room: activeRoom, createRoom, joinRoom, displayName, setDisplayName } =
-    useWatchParty();
+  const {
+    enabled,
+    room: activeRoom,
+    createRoom,
+    joinRoom,
+    deleteRoom,
+    displayName,
+    setDisplayName,
+  } = useWatchParty();
 
   const [history, setHistory] = useState<RoomHistoryEntry[]>([]);
   const [createOpen, setCreateOpen] = useState(false);
@@ -65,6 +73,36 @@ export const RoomsScreen = () => {
   useEffect(() => {
     if (isFocused) loadHistory();
   }, [isFocused, loadHistory, activeRoom?.content.title]);
+
+  // ---------------------------------------------------------------- deletes
+
+  /**
+   * Deleting a history entry is a REAL delete: rooms this device hosted
+   * are removed from the database outright (a host's "delete" ends the
+   * room for everyone); guest entries only clean up dead rooms —
+   * clearing my own history can never kill someone else's live room.
+   */
+  const deleteEntry = useCallback(
+    (entry: RoomHistoryEntry) => {
+      setHistory((prev) => prev.filter((e) => e.code !== entry.code));
+      void removeRoomFromHistory(entry.name || entry.code);
+      void deleteRoom(entry.name || entry.code, entry.wasHost).catch(
+        () => {},
+      );
+    },
+    [deleteRoom],
+  );
+
+  const clearAll = useCallback(() => {
+    const entries = history;
+    setHistory([]);
+    void clearRoomHistory();
+    // Real deletion from the database, entry by entry (same host/dead
+    // guard as the per-room delete).
+    void Promise.allSettled(
+      entries.map((e) => deleteRoom(e.name || e.code, e.wasHost)),
+    );
+  }, [history, deleteRoom]);
 
   // ---------------------------------------------------------------- create
 
@@ -247,9 +285,7 @@ export const RoomsScreen = () => {
               </Text>
               {history.length > 0 && (
                 <Pressable
-                  onPress={() => {
-                    void clearRoomHistory().then(() => setHistory([]));
-                  }}
+                  onPress={clearAll}
                   hitSlop={8}
                 >
                   <HStack space="xs" className="items-center">
@@ -320,9 +356,23 @@ export const RoomsScreen = () => {
                           ) : null}
                         </HStack>
                       </VStack>
-                      <Text size="sm" bold className="text-primary">
-                        دخول
-                      </Text>
+                      <HStack space="sm" className="items-center">
+                        <Focusable
+                          onPress={() => deleteEntry(entry)}
+                          hitSlop={6}
+                          className="rounded-full bg-destructive/10 p-2"
+                          focusedClassName={TV_FOCUS_BORDER_CLASSNAME}
+                        >
+                          <Icon
+                            as={Trash2}
+                            size="sm"
+                            className="text-destructive"
+                          />
+                        </Focusable>
+                        <Text size="sm" bold className="text-primary">
+                          دخول
+                        </Text>
+                      </HStack>
                     </Focusable>
                   );
                 })}

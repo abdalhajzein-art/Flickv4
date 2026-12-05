@@ -1,5 +1,12 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Platform, Pressable, StatusBar, StyleSheet, useWindowDimensions } from 'react-native';
+import {
+  Dimensions,
+  Platform,
+  Pressable,
+  StatusBar,
+  StyleSheet,
+  useWindowDimensions,
+} from 'react-native';
 import { useIsFocused } from '@react-navigation/native';
 import Video, {
   SelectedTrackType,
@@ -1165,7 +1172,11 @@ export const PlayerCore = ({
   // those overlays are open so their own Focusable rows own
   // Select/Left/Right/Up/Down uncontested. The Up Next card and the
   // series-end state get the same treatment for the same reason.
-  const overlayOpen =
+  // True only when an overlay is ACTUALLY rendered. `showWatchNext` alone
+  // isn't enough — without `recommendation` the Watch Next card can't draw,
+  // and suppressing the tap catcher with nothing covering the player would
+  // leave it dead to touch.
+  const overlayRendered =
     settingsOpen ||
     episodesOpen ||
     partyOpen ||
@@ -1174,7 +1185,7 @@ export const PlayerCore = ({
     partyLobbyOpen ||
     showUpNext ||
     seriesEnded ||
-    showWatchNext;
+    (showWatchNext && !!recommendation);
 
   const [scrubPreview, setScrubPreview] = useState<number | null>(null);
   const displayTime =
@@ -1190,6 +1201,17 @@ export const PlayerCore = ({
             ? prev
             : { width, height },
         );
+        // Self-heal a stuck PiP flag: the PiP window is a small overlay
+        // (well under half the screen). If we believe we're in PiP but the
+        // player box is back at (near-)full size, the exit callback was
+        // missed — without this fix every overlay (controls, tap catcher,
+        // drawers) stays hidden and the player feels dead to touch.
+        if (pipActive) {
+          const screen = Dimensions.get('screen');
+          if (width > screen.width * 0.7 || height > screen.height * 0.7) {
+            setPipActive(false);
+          }
+        }
       }}
     >
       <StatusBar hidden={!compact} />
@@ -1202,6 +1224,11 @@ export const PlayerCore = ({
           resizeMode={toResizeMode(aspect)}
           pointerEvents="none"
           paused={paused}
+          // In a watch party the stream is the source of truth for the
+          // room: keep playing when the app goes to the background so the
+          // host's clock never pauses and guests see no stall or jump on
+          // return. (Solo playback still pauses as usual.)
+          playInBackground={!!partyRoom}
           rate={playbackRate}
           volume={videoVolume}
           progressUpdateInterval={500}
@@ -1235,10 +1262,10 @@ export const PlayerCore = ({
               : Platform.OS === 'android'
                 ? visible
                   ? compact
-                    ? 44
+                    ? 48
                     : 96
                   : compact
-                    ? 14
+                    ? 16
                     : 40
                 : visible
                   ? compact
@@ -1301,6 +1328,7 @@ export const PlayerCore = ({
       <SubtitleOverlay
         text={activeCue?.text ?? null}
         controlsVisible={visible}
+        compact={compact}
         pipActive={pipActive}
       />
 
@@ -1326,7 +1354,7 @@ export const PlayerCore = ({
 
       {!pipActive &&
         !seriesEnded &&
-        !showWatchNext &&
+        !(showWatchNext && recommendation) &&
         !showUpNext &&
         (visible ? (
           <PlayerControls
@@ -1392,7 +1420,7 @@ export const PlayerCore = ({
             }
             onSelectReaction={partyRoom ? sendReaction : undefined}
           />
-        ) : overlayOpen ? null : (
+        ) : overlayRendered ? null : (
           <Pressable
             style={StyleSheet.absoluteFill}
             onPress={show}

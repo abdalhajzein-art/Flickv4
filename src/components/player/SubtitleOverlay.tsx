@@ -9,6 +9,9 @@ interface SubtitleOverlayProps {
   text: string | null;
   /** Lift cues above visible controls when they're shown. */
   controlsVisible?: boolean;
+  /** The room's small 16:9 box — scale paddings down so cues don't land on
+   * the center control row or the progress bar. */
+  compact?: boolean;
   /**
    * Reposition captions for the tiny Picture-in-Picture window.
    *
@@ -24,6 +27,7 @@ interface SubtitleOverlayProps {
 export const SubtitleOverlay = ({
   text,
   controlsVisible = false,
+  compact = false,
   pipActive = false,
 }: SubtitleOverlayProps) => {
   const { settings } = useSubtitleSettings();
@@ -37,9 +41,19 @@ export const SubtitleOverlay = ({
 
   // In PiP the window is tiny and there are no controls to sit above, so
   // hug the bottom with a small padding and a compact font. Otherwise,
-  // respect controls + the user's size setting.
-  const bottom = pipActive ? 8 : controlsVisible ? 96 : 40;
-  const horizontalPadding = pipActive ? 'px-2' : 'px-8';
+  // respect controls + the user's size setting. The fullscreen paddings
+  // (96/40) would land a cue on the compact box's center control row, so
+  // the room box uses its own smaller offsets.
+  const bottom = pipActive
+    ? 8
+    : compact
+      ? controlsVisible
+        ? 48
+        : 16
+      : controlsVisible
+        ? 96
+        : 40;
+  const horizontalPadding = pipActive ? 'px-2' : compact ? 'px-3' : 'px-8';
   const fontSize = pipActive
     ? Math.min(PIP_SUBTITLE_FONT_SIZE, settings.fontSize)
     : settings.fontSize;
