@@ -3,8 +3,9 @@ import {
   PARTY_LOBBY_CONTENT,
   PARTY_MAX_MEMBERS,
   PARTY_URI_MAX,
-  normalizeRoomKey,
+  roomKeyFromPassword,
   roomNameError,
+  roomPasswordError,
   type ClientMessage,
   type PartyClientKind,
   type PartyClock,
@@ -21,18 +22,21 @@ import {
  * API (no Firebase SDK, no native module, no server to host).
  *
  * The database replaces the old WebSocket party server:
- *   /parties/<KEY>/meta         { createdAt, name, passwordHash?, hostKeyHash? }
+ *   /parties/<KEY>/meta         { createdAt, name, passwordHash, hostKeyHash }
  *   /parties/<KEY>/hostId       host member id
  *   /parties/<KEY>/content      PartyContent (title identity + season/episode)
  *   /parties/<KEY>/clock        { positionSeconds, paused, updatedAt }
- *   /parties/<KEY>/members/<id> { displayName, kind, role, buffering,
- *                                 joinedAt, lastSeen }
+ *   /parties/<KEY>/members/<id> { displayName, kind, role, canControl,
+ *                                 buffering, joinedAt, lastSeen }
  *   /parties/<KEY>/source | embedUrl | subtitles | browsing
  *   /parties/<KEY>/chat/<pushId>     { from, name, text? | emoji?, at }
  *   /parties/<KEY>/control           guest → host control request
  *
- * <KEY> is the normalized room NAME the host picked — rooms are joined by
- * name (+ optional password), not by a random code.
+ * <KEY> is derived from the room's PASSWORD (`roomKeyFromPassword`) — the
+ * password IS the room code; guests join with just their name + the
+ * password, never the room's display name. Rooms are EPHEMERAL sessions:
+ * when the host leaves they either hand the room to a member (`transfer`)
+ * or end it for everyone (`end` / the node is deleted).
  *
  * Rooms are kept tiny (chat trimmed) so the 1s state poll stays a
  * few KB. The DB rules must allow public read/write — REST queries are
@@ -44,7 +48,14 @@ export type PartyListener = (msg: ServerMessage) => void;
 
 const POLL_INTERVAL_MS = 1000;
 const PRESENCE_INTERVAL_MS = 8000;
+/** Membership liveness — how long a member entry stays listed after going
+ *  silent (members whose app went to the background drop off the list). */
 const PRESENCE_TIMEOUT_MS = 30000;
+/** Host grace — how long guests keep waiting for a silent host (app in the
+ *  background, dropped connection) before the room is declared over. Much
+ *  longer than presence: a host whose phone briefly backgrounds the app
+ *  must NOT end the session for everyone. */
+const HOST_GRACE_MS = 3 * 60 * 1000;
 const REQUEST_TIMEOUT_MS = 9000;
 const CHAT_KEEP = 60;
 /** The sweeper only touches rooms at least this old (grace for new ones). */
@@ -54,6 +65,8 @@ interface MemberEntry {
   displayName: string;
   kind: PartyClientKind;
   role?: 'host' | 'guest';
+  /** Host-granted playback control (host is implicitly true). */
+  canControl?: boolean;
   buffering?: boolean;
   joinedAt?: number;
   lastSeen?: number;
@@ -146,6 +159,9 @@ export class FirebasePartyClient {
    *  or the app went to the background — the client extrapolates the clock
    *  itself so guests never see the stream stall. */
   private lastPlayerSignalAt = 0;
+  /** My last known control permission (host grants/revokes) — used to
+   *  emit `granted` only on changes. */
+  private lastMyControl: boolean | null = null;
 
   constructor(dbUrl: string) {
     this.dbUrl = dbUrl.replace(/\/+$/, '');
@@ -203,7 +219,7 @@ export class FirebasePartyClient {
           const alive = Object.values(snap.members ?? {}).some(
             (m) =>
               FirebasePartyClient.asTime(m.lastSeen ?? 0, now) >=
-              now - PRESENCE_TIMEOUT_MS,
+              now - HOST_GRACE_MS,
           );
           if (alive) return;
           await this.rtdb('DELETE', `parties/${key}`).catch(() => {});
@@ -306,6 +322,10 @@ export class FirebasePartyClient {
             ? ('host' as const)
             : ('guest' as const),
         buffering: !!entry.m.buffering,
+        canControl:
+          entry.id === hostId ||
+          entry.m.role === 'host' ||
+          entry.m.canControl === true,
       }));
     return {
       code: this.code ?? '',
@@ -334,9 +354,10 @@ export class FirebasePartyClient {
   // ------------------------------------------------------ create / join
 
   /**
-   * Creates a room identified by `name` (normalized into the key). Fails
-   * with an Arabic message if the name is already taken by a LIVE room; a
-   * stale room (host timed out) is silently overwritten.
+   * Creates a room identified by its PASSWORD (the key is derived from
+   * it — the password IS the room code). Fails with an Arabic message if
+   * the password is already taken by a LIVE room; a stale room is
+   * silently overwritten.
    */
   async create(
     name: string,
@@ -347,14 +368,12 @@ export class FirebasePartyClient {
     password?: string,
   ): Promise<Extract<ServerMessage, { type: 'created' }>> {
     this.disconnect();
-    const invalid = roomNameError(name);
-    if (invalid) throw new Error(invalid);
-    // Every room is protected — the password is how guests enter.
-    if (!password || !password.trim()) {
-      throw new Error('كلمة السر مطلوبة — سيدخل أصدقاؤك بها إلى الغرفة.');
-    }
-    const key = normalizeRoomKey(name);
-    if (!key) throw new Error('الاسم غير صالح — اختر اسماً آخر.');
+    const invalidName = roomNameError(name);
+    if (invalidName) throw new Error(invalidName);
+    // The password is the room's identity — every room has one.
+    const invalidPassword = roomPasswordError(password ?? '');
+    if (invalidPassword) throw new Error(invalidPassword);
+    const key = roomKeyFromPassword(password as string);
     const memberId = randomBytesHex(6);
     const hostKey = randomBytesHex(16);
     const now = Date.now();
@@ -363,10 +382,10 @@ export class FirebasePartyClient {
     if (existing != null) {
       const host = existing.hostId ? existing.members?.[existing.hostId] : null;
       const hostSeen = FirebasePartyClient.asTime(host?.lastSeen ?? 0, now);
-      if (host && hostSeen >= now - PRESENCE_TIMEOUT_MS) {
-        throw new Error('هذا الاسم مستخدم — اختر اسماً آخر.');
+      if (host && hostSeen >= now - HOST_GRACE_MS) {
+        throw new Error('كلمة السر مستخدمة بغرفة أخرى نشطة — اختر كلمة أخرى.');
       }
-      // Dead room with the same name — take the key over.
+      // Dead room with the same password — take the key over.
       await this.rtdb('DELETE', `parties/${key}`);
     }
 
@@ -374,7 +393,7 @@ export class FirebasePartyClient {
       meta: {
         createdAt: now,
         name: name.trim(),
-        ...(password ? { passwordHash: hashSecret(key, password) } : {}),
+        passwordHash: hashSecret(key, password as string),
         hostKeyHash: hashSecret(key, hostKey),
       },
       hostId: memberId,
@@ -386,6 +405,7 @@ export class FirebasePartyClient {
           displayName,
           kind,
           role: 'host',
+          canControl: true,
           buffering: false,
           joinedAt: { '.sv': 'timestamp' } as unknown as number,
           lastSeen: { '.sv': 'timestamp' } as unknown as number,
@@ -405,38 +425,41 @@ export class FirebasePartyClient {
     return { type: 'created', memberId, room: built, hostKey };
   }
 
-  /** Joins a room by NAME (normalized into the key). */
+  /**
+   * Joins a room by PASSWORD — the password identifies the room, so the
+   * guest never types the room's display name. `hostKey` reclaims the
+   * host seat (e.g. after a crash or an app restart).
+   */
   async join(
-    name: string,
     displayName: string,
     kind: PartyClientKind = 'player',
     hostKey?: string,
     password?: string,
   ): Promise<Extract<ServerMessage, { type: 'joined' }>> {
     this.disconnect();
-    const invalid = roomNameError(name);
-    if (invalid) throw new Error(invalid);
-    const normalized = normalizeRoomKey(name);
+    const invalidPassword = roomPasswordError(password ?? '');
+    if (invalidPassword) throw new Error(invalidPassword);
+    const normalized = roomKeyFromPassword(password as string);
     const snap = await this.rtdb<RoomSnapshot | null>(
       'GET',
       `parties/${normalized}`,
     );
     const now = Date.now();
     if (snap == null || snap.hostId == null) {
-      throw new Error('لا توجد غرفة بهذا الاسم — تأكد من الاسم وحاول مجدداً.');
+      throw new Error('لا توجد غرفة بهذه الكلمة السر — تأكد منها وحاول مجدداً.');
     }
 
-    // Dead host (crashed / app killed without leaving) — the room is an
-    // orphan node: delete it so the database stays clean, then report the
-    // room as gone.
+    // The host may just be backgrounded (app switch) — within the grace
+    // window the room stays joinable instead of being torn down.
     const hostEntry = snap.members?.[snap.hostId];
     const hostAlive =
       !!hostEntry &&
       FirebasePartyClient.asTime(hostEntry.lastSeen, now) >=
-        now - PRESENCE_TIMEOUT_MS;
+        now - HOST_GRACE_MS;
     if (!hostAlive) {
+      // Truly dead host (crashed / killed) — orphan node, clean it up.
       await this.rtdb('DELETE', `parties/${normalized}`).catch(() => {});
-      throw new Error('لا توجد غرفة بهذا الاسم — تأكد من الاسم وحاول مجدداً.');
+      throw new Error('لا توجد غرفة بهذه الكلمة السر — تأكد منها وحاول مجدداً.');
     }
 
     const live = Object.entries(snap.members ?? {}).filter(
@@ -458,6 +481,7 @@ export class FirebasePartyClient {
           displayName,
           kind,
           role,
+          ...(role === 'host' ? { canControl: true } : {}),
           buffering: false,
           joinedAt: now,
           lastSeen: now,
@@ -476,6 +500,7 @@ export class FirebasePartyClient {
           displayName,
           kind,
           role: 'host',
+          canControl: true,
           buffering: false,
           joinedAt: { '.sv': 'timestamp' },
           lastSeen: { '.sv': 'timestamp' },
@@ -485,6 +510,7 @@ export class FirebasePartyClient {
       this.memberId = hostId;
       this.displayName = displayName;
       this.isHost = true;
+      this.lastClockWrite = snap.clock ?? null;
       this.lastSnapshot = null;
       this.stopped = false;
       this.startTimers();
@@ -495,6 +521,7 @@ export class FirebasePartyClient {
       };
     }
 
+    // The password IS the entry key — it must match the room's.
     if (snap.meta?.passwordHash) {
       const ok = password
         ? hashSecret(normalized, password) === snap.meta.passwordHash
@@ -511,6 +538,8 @@ export class FirebasePartyClient {
         displayName,
         kind,
         role: 'guest',
+        // Guests start WITHOUT control — the host grants it per member.
+        canControl: false,
         buffering: false,
         joinedAt: { '.sv': 'timestamp' },
         lastSeen: { '.sv': 'timestamp' },
@@ -528,6 +557,43 @@ export class FirebasePartyClient {
       memberId,
       room: this.buildRoom(withMe(memberId, 'guest'), now),
     };
+  }
+
+  /**
+   * Checks whether a room exists and is alive WITHOUT joining it — used
+   * by the "return to your active room" banner after the app restarted.
+   */
+  async peek(
+    password: string,
+  ): Promise<{ name: string; members: number } | null> {
+    const invalid = roomPasswordError(password);
+    if (invalid) return null;
+    const key = roomKeyFromPassword(password);
+    try {
+      const snap = await this.rtdb<RoomSnapshot | null>(
+        'GET',
+        `parties/${key}`,
+      );
+      if (snap == null || snap.hostId == null) return null;
+      const now = Date.now();
+      const hostEntry = snap.members?.[snap.hostId];
+      const hostAlive =
+        !!hostEntry &&
+        FirebasePartyClient.asTime(hostEntry.lastSeen, now) >=
+          now - HOST_GRACE_MS;
+      if (!hostAlive) return null;
+      const live = Object.values(snap.members ?? {}).filter(
+        (m) =>
+          FirebasePartyClient.asTime(m.lastSeen, now) >=
+          now - PRESENCE_TIMEOUT_MS,
+      );
+      return {
+        name: snap.meta?.name ?? '',
+        members: live.length,
+      };
+    } catch {
+      return null;
+    }
   }
 
   // ------------------------------------------------------------ send()
@@ -651,6 +717,10 @@ export class FirebasePartyClient {
       }
       case 'control': {
         if (this.isHost) return;
+        // Only members the host granted control may send requests; the
+        // host ALSO enforces this when consuming the request (below).
+        const mine = this.lastSnapshot?.members?.[me];
+        if (mine?.canControl !== true && mine?.role !== 'host') return;
         await this.patchRoom({
           control: {
             from: me,
@@ -661,6 +731,36 @@ export class FirebasePartyClient {
             at: { '.sv': 'timestamp' },
           },
         });
+        return;
+      }
+      case 'grant': {
+        if (!this.isHost) return;
+        await this.patchRoom({
+          [`members/${msg.memberId}/canControl`]: msg.canControl,
+        });
+        return;
+      }
+      case 'transfer': {
+        if (!this.isHost) return;
+        // Hand the host seat to a member and leave: the room survives
+        // under the new host (the old host's member entry is removed).
+        await this.patchRoom({
+          hostId: msg.memberId,
+          [`members/${msg.memberId}/role`]: 'host',
+          [`members/${msg.memberId}/canControl`]: true,
+          [`members/${me}`]: null,
+        });
+        this.stopTimers();
+        this.stopped = true;
+        this.code = null;
+        this.memberId = null;
+        this.isHost = false;
+        return;
+      }
+      case 'end': {
+        if (!this.isHost) return;
+        // End the session for EVERYONE — the node is really deleted.
+        await this.endRoom();
         return;
       }
       case 'chat':
@@ -701,8 +801,37 @@ export class FirebasePartyClient {
     this.memberId = null;
     try {
       if (this.isHost) {
-        // Host leaving ends the room for everyone.
-        await this.rtdb('DELETE', `parties/${code}`);
+        // Host leaving WITHOUT explicitly ending: hand the room to the
+        // longest-standing live member so the session survives; if nobody
+        // else is there the room ends (node deleted).
+        const snap = await this.rtdb<RoomSnapshot | null>(
+          'GET',
+          `parties/${code}`,
+        );
+        const now = Date.now();
+        const candidates = Object.entries(snap?.members ?? {})
+          .filter(
+            ([id, m]) =>
+              id !== me &&
+              FirebasePartyClient.asTime(m.lastSeen, now) >=
+                now - PRESENCE_TIMEOUT_MS,
+          )
+          .sort(
+            (a, b) =>
+              FirebasePartyClient.asTime(a[1].joinedAt, now) -
+              FirebasePartyClient.asTime(b[1].joinedAt, now),
+          );
+        const heir = candidates[0];
+        if (heir) {
+          await this.rtdb('PATCH', `parties/${code}`, {
+            hostId: heir[0],
+            [`members/${heir[0]}/role`]: 'host',
+            [`members/${heir[0]}/canControl`]: true,
+            [`members/${me}`]: null,
+          });
+        } else {
+          await this.rtdb('DELETE', `parties/${code}`);
+        }
       } else {
         await this.rtdb('PATCH', `parties/${code}`, {
           [`members/${me}`]: null,
@@ -710,6 +839,24 @@ export class FirebasePartyClient {
       }
     } catch {
       // Best effort.
+    } finally {
+      this.isHost = false;
+    }
+  }
+
+  /**
+   * Host-only: end the session for everyone — REALLY deletes the room
+   * node. Members' next poll sees the room gone and reports `ended`.
+   */
+  async endRoom(): Promise<void> {
+    const code = this.code;
+    this.stopTimers();
+    this.stopped = true;
+    this.code = null;
+    this.memberId = null;
+    this.isHost = false;
+    if (code) {
+      await this.rtdb('DELETE', `parties/${code}`).catch(() => {});
     }
   }
 
@@ -717,13 +864,15 @@ export class FirebasePartyClient {
    * REALLY deletes a room node from the database — used by the history
    * list's per-room and bulk delete. `asHost` (this device created the
    * room) deletes unconditionally, even if the room is still live; a
-   * guest may only remove rooms whose host has gone silent, so clearing
-   * one's own history can never kill someone else's live room.
+   * guest may only remove rooms whose host has gone silent (beyond the
+   * host grace window), so clearing one's own history can never kill
+   * someone else's live room. The room is identified by its PASSWORD.
    * Returns whether the node existed.
    */
-  async deleteRoom(name: string, asHost: boolean): Promise<boolean> {
-    const key = normalizeRoomKey(name);
-    if (!key) return false;
+  async deleteRoom(password: string, asHost: boolean): Promise<boolean> {
+    const invalid = roomPasswordError(password);
+    if (invalid) return false;
+    const key = roomKeyFromPassword(password);
     try {
       const snap = await this.rtdb<RoomSnapshot | null>('GET', `parties/${key}`);
       if (snap == null) return false;
@@ -733,7 +882,7 @@ export class FirebasePartyClient {
         const hostAlive =
           !!host &&
           FirebasePartyClient.asTime(host.lastSeen ?? 0, now) >=
-            now - PRESENCE_TIMEOUT_MS;
+            now - HOST_GRACE_MS;
         if (hostAlive) return false;
       }
       await this.rtdb('DELETE', `parties/${key}`);
@@ -771,6 +920,18 @@ export class FirebasePartyClient {
       void this.heartbeatPresence();
     }, PRESENCE_INTERVAL_MS);
     // Run one immediate cycle so join/create UIs update instantly.
+    void this.poll();
+  }
+
+  /**
+   * Refreshes presence RIGHT NOW (lastSeen + host-clock extrapolation).
+   * Called when the app returns to the foreground — JS timers may have
+   * been frozen in the background, and refreshing immediately keeps the
+   * room alive for the members waiting on it.
+   */
+  refreshPresence(): void {
+    if (this.stopped || this.code == null) return;
+    void this.heartbeatPresence();
     void this.poll();
   }
 
@@ -839,19 +1000,44 @@ export class FirebasePartyClient {
       : undefined;
     const hostAlive =
       !!hostEntry &&
-      (hostEntry.lastSeen ?? 0) >= now - PRESENCE_TIMEOUT_MS;
+      (hostEntry.lastSeen ?? 0) >= now - HOST_GRACE_MS;
     if (!hostAlive) {
       this.stopTimers();
       this.stopped = true;
-      // The host went silent without leaving (crash / app killed) — delete
-      // the orphaned room node so nothing accumulates in the database.
+      // The host went silent well beyond the grace window (app killed /
+      // PiP closed without a graceful leave) — delete the orphaned room
+      // node so nothing accumulates in the database. Guests kept watching
+      // (the extrapolated clock) until now.
       const deadKey = this.code;
       this.code = null;
       if (deadKey) {
         void this.rtdb('DELETE', `parties/${deadKey}`).catch(() => {});
       }
-      this.emit({ type: 'ended', reason: 'Host left the room.' });
+      this.emit({ type: 'ended', reason: 'انتهت صلاحية الغرفة — غاب المضيف.' });
       return;
+    }
+
+    // The host seat can move (transfer) — track MY role changes.
+    const iAmHost = snap.hostId === this.memberId;
+    if (iAmHost !== this.isHost) {
+      this.isHost = iAmHost;
+      if (iAmHost) {
+        // Seed the clock from the snapshot so heartbeats and the
+        // extrapolation continue from where the old host left off.
+        this.lastClockWrite = snap.clock ?? this.lastClockWrite ?? null;
+      }
+      this.emit({ type: 'role', role: iAmHost ? 'host' : 'guest' });
+    }
+    // And MY control permission (host grants/revokes).
+    const myEntry = this.memberId
+      ? snap.members?.[this.memberId]
+      : undefined;
+    const myControl = myEntry?.canControl === true || iAmHost;
+    if (this.lastMyControl == null) {
+      this.lastMyControl = myControl;
+    } else if (this.lastMyControl !== myControl) {
+      this.lastMyControl = myControl;
+      this.emit({ type: 'granted', canControl: myControl });
     }
 
     const prev = this.lastSnapshot;
@@ -924,13 +1110,20 @@ export class FirebasePartyClient {
     ) {
       this.lastControlAt = control.at;
       if (this.isHost) {
-        this.emit({
-          type: 'control',
-          action: control.action,
-          ...(control.positionSeconds != null
-            ? { positionSeconds: control.positionSeconds }
-            : {}),
-        });
+        // Only requests from members the host GRANTED control apply;
+        // anything else is discarded (always clear the node).
+        const sender = control.from
+          ? snap.members?.[control.from]
+          : undefined;
+        if (sender?.canControl === true) {
+          this.emit({
+            type: 'control',
+            action: control.action,
+            ...(control.positionSeconds != null
+              ? { positionSeconds: control.positionSeconds }
+              : {}),
+          });
+        }
         void this.patchRoom({ control: null }).catch(() => {});
       }
     }

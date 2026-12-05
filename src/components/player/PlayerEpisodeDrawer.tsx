@@ -223,7 +223,7 @@ export const PlayerEpisodeDrawer = ({
   if (sheet) {
     return (
       <SheetFrame visible={visible} onClose={onClose}>
-        <Box className="w-full bg-card px-1">{content}</Box>
+        <Box className="w-full flex-1 bg-card px-1">{content}</Box>
       </SheetFrame>
     );
   }

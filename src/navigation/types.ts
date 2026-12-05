@@ -21,7 +21,7 @@ export type RootStackParamList = {
    * `{ roomName }` to join an existing room, or without params when a room
    * was just created via `useWatchParty().createRoom`.
    */
-  Room: { roomName?: string } | undefined;
+  Room: { roomName?: string; roomPassword?: string } | undefined;
   Player: {
     item: MediaItem;
     title: string;

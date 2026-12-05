@@ -1,5 +1,5 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
-import { normalizeRoomKey } from '@/src/party/protocol';
+import { roomKeyFromPassword } from '@/src/party/protocol';
 
 const STORAGE_KEY = 'flick.partyHostKeys';
 
@@ -14,23 +14,19 @@ const readAll = async (): Promise<Record<string, string>> => {
   }
 };
 
-/** Saves a host-reclaim key under the room's normalized NAME key. */
+/** Saves a host-reclaim key under the room's password-derived key. */
 export const savePartyHostKey = async (
-  roomName: string,
+  code: string,
   hostKey: string,
 ) => {
-  const key = normalizeRoomKey(roomName);
-  if (!key) return;
+  if (!code) return;
   const next = await readAll();
-  next[key] = hostKey;
+  next[code] = hostKey;
   await AsyncStorage.setItem(STORAGE_KEY, JSON.stringify(next)).catch(() => {});
 };
 
-export const getPartyHostKey = async (
-  roomName: string,
-): Promise<string | null> => {
-  const key = normalizeRoomKey(roomName);
-  if (!key) return null;
+export const getPartyHostKey = async (code: string): Promise<string | null> => {
+  if (!code) return null;
   const all = await readAll();
-  return all[key] ?? null;
+  return all[code] ?? null;
 };

@@ -81,6 +81,9 @@ export const PartyLobbyModal = ({
   const [roomName, setRoomName] = useState('');
   const [password, setPassword] = useState('');
   const [usedPassword, setUsedPassword] = useState(false);
+  // The password the room was created with — the invite carries it (it IS
+  // the room's identity; recipients only type their own name).
+  const [createdPassword, setCreatedPassword] = useState('');
   const clockRef = useRef(clock);
   clockRef.current = clock;
 
@@ -120,6 +123,7 @@ export const PartyLobbyModal = ({
         content,
         clock: clockRef.current,
       });
+      setCreatedPassword(nextPassword);
       setUsedPassword(true);
     } catch (e) {
       setLocalError(e instanceof Error ? e.message : 'Could not create room');
@@ -130,10 +134,12 @@ export const PartyLobbyModal = ({
 
   const onShare = async () => {
     if (!room) return;
-    const link = `flick://party/${encodeURIComponent(room.name || room.code)}`;
+    const link = `flick://party/${encodeURIComponent(
+      room.name || room.code,
+    )}${createdPassword ? `?p=${encodeURIComponent(createdPassword)}` : ''}`;
     try {
       await Share.share({
-        message: `Join my Flick watch party «${room.name || room.code}»\n${link}`,
+        message: `Join my Flick watch party «${room.name || room.code}»\nPassword: ${createdPassword}\n${link}`,
       });
     } catch {
       // ignored

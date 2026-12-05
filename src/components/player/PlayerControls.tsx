@@ -193,12 +193,12 @@ export const PlayerControls = ({
           {!compact && !!subtitle && (
             <Text size="xs" className="text-muted-foreground">
               {subtitle}
-              {partyLocked ? ' · Following host' : ''}
+              {partyLocked ? ' · تابع للمضيف' : ''}
             </Text>
           )}
           {!compact && partyLocked && !subtitle && (
             <Text size="xs" className="text-muted-foreground">
-              Following host
+              تابع للمضيف — اطلب من المضيف منحك التحكم
             </Text>
           )}
         </VStack>
@@ -278,7 +278,12 @@ export const PlayerControls = ({
 
       <Box className="flex-1" pointerEvents="none" />
       <Center className="absolute inset-0" pointerEvents="box-none">
-        <HStack space={compact ? 'lg' : '4xl'} className="items-center">
+        {/* A guest without control follows the host — dim the transport
+            so it's clear their taps won't move the stream. */}
+        <HStack
+          space={compact ? 'lg' : '4xl'}
+          className={`items-center ${partyLocked ? 'opacity-40' : ''}`}
+        >
           {isLive ? null : (
             <ControlButton
               icon={RotateCcw}

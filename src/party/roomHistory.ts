@@ -1,9 +1,12 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
-import { normalizeRoomKey, type PartyContent } from '@/src/party/protocol';
+import { roomKeyFromPassword, type PartyContent } from '@/src/party/protocol';
 
 /**
- * One remembered room, shown on the Rooms tab's "previous rooms" list.
- * `code` is the room's normalized NAME key; `name` is the display name.
+ * One remembered room, shown on the Rooms tab's "previous rooms" list —
+ * each DEVICE keeps its OWN history of the rooms it entered (host or
+ * guest). `code` is the room's password-derived key; the password is
+ * stored so the entry can re-enter (it is this user's own credential —
+ * they typed it to get in).
  */
 export interface RoomHistoryEntry {
   code: string;
@@ -13,8 +16,11 @@ export interface RoomHistoryEntry {
   mediaType: 'movie' | 'tv';
   season?: number;
   episode?: number;
-  /** Whether this device hosted the room. */
+  /** Whether THIS device hosted the room (drives the crown + the REAL
+   *  delete; guest entries only ever clean up dead rooms). */
   wasHost: boolean;
+  /** The room's password — its identity, kept so the entry can re-enter. */
+  password: string;
   /** Whether the host set a password (drives the lock icon + join prompt). */
   locked?: boolean;
   at: number;
@@ -46,26 +52,31 @@ export const getRoomHistory = async (): Promise<RoomHistoryEntry[]> => {
   return entries.sort((a, b) => b.at - a.at).slice(0, MAX_ENTRIES);
 };
 
-/** Upserts a room by its name key (newest first, capped). */
+/** Upserts a room by its password-derived key (newest first, capped).
+ *  `wasHost` is THIS session's role — never merged with the previous
+ *  entry, so joining someone else's room with a recycled password can't
+ *  inherit host delete powers. */
 export const saveRoomToHistory = async (
   roomName: string,
   content: PartyContent | null | undefined,
   wasHost: boolean,
+  password: string,
   locked?: boolean,
 ): Promise<RoomHistoryEntry[]> => {
-  const code = normalizeRoomKey(roomName);
-  if (!code) return getRoomHistory();
+  const code = roomKeyFromPassword(password);
+  if (!password.trim()) return getRoomHistory();
   const entries = await readAll();
   const prev = entries.find((e) => e.code === code);
   const next: RoomHistoryEntry = {
     code,
-    name: roomName.trim() || prev?.name || code,
+    name: roomName.trim() || prev?.name || '',
     title: content?.title || prev?.title || '',
     posterPath: content?.posterPath ?? prev?.posterPath ?? null,
     mediaType: content?.mediaType ?? prev?.mediaType ?? 'movie',
     ...(content?.season != null ? { season: content.season } : {}),
     ...(content?.episode != null ? { episode: content.episode } : {}),
-    wasHost: wasHost || !!prev?.wasHost,
+    wasHost,
+    password,
     locked: locked ?? prev?.locked ?? false,
     at: Date.now(),
   };
@@ -75,10 +86,8 @@ export const saveRoomToHistory = async (
   return sorted;
 };
 
-export const removeRoomFromHistory = async (
-  roomName: string,
-): Promise<void> => {
-  const code = normalizeRoomKey(roomName);
+export const removeRoomFromHistory = async (password: string): Promise<void> => {
+  const code = roomKeyFromPassword(password);
   const entries = await readAll();
   await writeAll(entries.filter((e) => e.code !== code));
 };

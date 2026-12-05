@@ -3,12 +3,14 @@ import {
   FlatList,
   Modal,
   Pressable,
+  ScrollView,
   Share,
   StyleSheet,
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import {
   Clapperboard,
+  Crown,
   Lock,
   LogOut,
   Send,
@@ -93,16 +95,23 @@ export const RoomScreen = ({
     send: sendParty,
     joinRoom,
     leaveRoom,
+    endRoom,
+    grantControl,
+    canControl,
+    roomPassword,
+    hostNotice,
+    memberId,
     error: partyError,
   } = useWatchParty();
 
   const roomNameParam = route.params?.roomName?.trim();
+  const roomPasswordParam = route.params?.roomPassword?.trim();
   const [joining, setJoining] = useState(false);
   const [joinError, setJoinError] = useState<string | null>(null);
-  // Guest entry (deep link / shared name): their name + the host's password
-  // — the whole join form, kept deliberately this simple.
+  // Guest entry (deep link / shared invite): their name + the room's
+  // password (prefilled when the invite link carries it).
   const [entryName, setEntryName] = useState(displayName);
-  const [entryPassword, setEntryPassword] = useState('');
+  const [entryPassword, setEntryPassword] = useState(roomPasswordParam ?? '');
 
   useEffect(() => {
     setEntryName(displayName);
@@ -127,7 +136,8 @@ export const RoomScreen = ({
     setJoinError(null);
     try {
       await setDisplayName(name);
-      await joinRoom(roomNameParam, 'player', password);
+      // The PASSWORD identifies the room — no room name needed.
+      await joinRoom(password);
     } catch (e) {
       setJoinError(
         e instanceof Error ? e.message : 'تعذر الانضمام إلى الغرفة.',
@@ -165,6 +175,7 @@ export const RoomScreen = ({
   const [imdbId, setImdbId] = useState<string | null>(null);
 
   const [pickerOpen, setPickerOpen] = useState(false);
+  const [membersOpen, setMembersOpen] = useState(false);
   const [reactionPickerOpen, setReactionPickerOpen] = useState(false);
   const [draft, setDraft] = useState('');
   const [fullscreen, setFullscreen] = useState(false);
@@ -216,16 +227,20 @@ export const RoomScreen = ({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [contentKey]);
 
-  // Remember the room on the Rooms tab's previous-rooms list.
+  // Remember the room on the Rooms tab's previous-rooms list — every
+  // device keeps its OWN history (host or guest) with the password it
+  // used to get in, so the entry can re-enter.
   useEffect(() => {
     if (!room) return;
+    if (!roomPassword) return;
     void saveRoomToHistory(
       room.name || room.code,
       room.content,
       role === 'host',
+      roomPassword,
       room.locked,
     );
-  }, [room?.code, contentKey, role]);
+  }, [room?.code, contentKey, role, roomPassword]);
 
   // ------------------------------------------------------------- resolution
 
@@ -452,17 +467,48 @@ export const RoomScreen = ({
 
   const onShare = useCallback(async () => {
     if (!room) return;
-    const link = `flick://party/${encodeURIComponent(room.name || room.code)}`;
+    // The invite carries the password — it IS the room's identity; the
+    // recipient only types their own name.
+    const link = `flick://party/${encodeURIComponent(room.name || room.code)}${
+      roomPassword ? `?p=${encodeURIComponent(roomPassword)}` : ''
+    }`;
     try {
       await Share.share({
-        message: `انضم إلى غرفة «${room.name}» في Flick\nالاسم: ${room.name}\n${link}`,
+        message: `انضم إلى غرفة «${room.name}» في Flick\nكلمة السر: ${roomPassword}\n${link}`,
       });
     } catch {
       // ignored
     }
+  }, [room, roomPassword]);
+
+  const [leaveDialogOpen, setLeaveDialogOpen] = useState(false);
+
+  /** The member who'd inherit the host seat if the host leaves normally
+   *  (the longest-standing other member). */
+  const hostHeir = useMemo(() => {
+    if (!room) return null;
+    return room.members.find((m) => m.id !== room.hostId) ?? null;
   }, [room]);
 
   const handleLeave = useCallback(() => {
+    // Hosts choose explicitly: end the room for everyone, or hand it
+    // over to the next member. Guests simply step out.
+    if (role === 'host') {
+      setLeaveDialogOpen(true);
+      return;
+    }
+    leaveRoom();
+    navigation.goBack();
+  }, [role, leaveRoom, navigation]);
+
+  const handleEndForEveryone = useCallback(() => {
+    setLeaveDialogOpen(false);
+    endRoom();
+    navigation.goBack();
+  }, [endRoom, navigation]);
+
+  const handleLeaveWithTransfer = useCallback(() => {
+    setLeaveDialogOpen(false);
     leaveRoom();
     navigation.goBack();
   }, [leaveRoom, navigation]);
@@ -646,13 +692,27 @@ export const RoomScreen = ({
             {memberCountLabel(room.members.length)}
           </Text>
         </VStack>
-        <Focusable
-          onPress={() => void onShare()}
-          className="rounded-md border border-border px-3 py-2"
-          focusedClassName={TV_FOCUS_BORDER_CLASSNAME}
-        >
-          <Icon as={Share2} size="sm" className="text-foreground" />
-        </Focusable>
+        <HStack space="xs" className="items-center">
+          <Focusable
+            onPress={() => setMembersOpen(true)}
+            className="rounded-md border border-border px-3 py-2"
+            focusedClassName={TV_FOCUS_BORDER_CLASSNAME}
+          >
+            <HStack space="xs" className="items-center">
+              <Icon as={Users} size="sm" className="text-foreground" />
+              <Text size="xs" bold className="text-foreground">
+                {room.members.length}
+              </Text>
+            </HStack>
+          </Focusable>
+          <Focusable
+            onPress={() => void onShare()}
+            className="rounded-md border border-border px-3 py-2"
+            focusedClassName={TV_FOCUS_BORDER_CLASSNAME}
+          >
+            <Icon as={Share2} size="sm" className="text-foreground" />
+          </Focusable>
+        </HStack>
       </HStack>
       )}
 
@@ -894,13 +954,15 @@ export const RoomScreen = ({
         />
       )}
 
-      {partyError && (
+      {(partyError || hostNotice) && (
         <Box
-          className="absolute inset-x-4 top-2 z-50 rounded-md bg-destructive/90 px-3 py-2"
+          className={`absolute inset-x-4 top-2 z-50 rounded-md px-3 py-2 ${
+            partyError ? 'bg-destructive/90' : 'bg-primary/90'
+          }`}
           pointerEvents="none"
         >
           <Text size="xs" className="text-white">
-            {partyError}
+            {partyError ?? hostNotice}
           </Text>
         </Box>
       )}
@@ -954,6 +1016,155 @@ export const RoomScreen = ({
           </Pressable>
         </Modal>
       )}
+
+      {/* ------------------------- members sheet ------------------------ */}
+      <Modal
+        visible={membersOpen}
+        transparent
+        animationType="fade"
+        onRequestClose={() => setMembersOpen(false)}
+      >
+        <Pressable
+          style={StyleSheet.absoluteFill}
+          className="bg-black/70"
+          onPress={() => setMembersOpen(false)}
+        >
+          <Box className="flex-1 items-center justify-center px-6">
+            <Box className="w-full max-w-md rounded-2xl bg-card p-5">
+              <HStack className="mb-4 items-center justify-between">
+                <Heading size="lg" bold className="text-foreground">
+                  الأعضاء ({room.members.length})
+                </Heading>
+                <Focusable
+                  onPress={() => setMembersOpen(false)}
+                  className="rounded-full p-1"
+                >
+                  <Icon as={X} size="sm" className="text-muted-foreground" />
+                </Focusable>
+              </HStack>
+              <VStack space="sm" className="max-h-96">
+                <ScrollView>
+                  {room.members.map((member) => {
+                    const isMe = member.id === memberId;
+                    const isHost = member.id === room.hostId;
+                    return (
+                      <HStack
+                        key={member.id}
+                        space="sm"
+                        className="items-center rounded-xl border border-border px-3 py-2.5"
+                      >
+                        <VStack className="min-w-0 flex-1">
+                          <Text bold numberOfLines={1} className="text-foreground">
+                            {member.displayName}
+                            {isMe ? ' (أنت)' : ''}
+                          </Text>
+                          <HStack space="xs" className="mt-0.5 items-center">
+                            {isHost ? (
+                              <HStack space="xs" className="items-center">
+                                <Icon as={Crown} size="xs" className="text-primary" />
+                                <Text size="xs" className="text-primary">
+                                  المضيف
+                                </Text>
+                              </HStack>
+                            ) : member.canControl ? (
+                              <Text size="xs" className="text-muted-foreground">
+                                يستطيع التحكم
+                              </Text>
+                            ) : (
+                              <Text size="xs" className="text-muted-foreground">
+                                متابع فقط
+                              </Text>
+                            )}
+                          </HStack>
+                        </VStack>
+                        {role === 'host' && !isHost && (
+                          <Focusable
+                            onPress={() =>
+                              grantControl(member.id, !member.canControl)
+                            }
+                            className="rounded-md border border-border px-3 py-1.5"
+                            focusedClassName={TV_FOCUS_BORDER_CLASSNAME}
+                          >
+                            <Text size="xs" bold className="text-primary">
+                              {member.canControl ? 'سحب التحكم' : 'منح التحكم'}
+                            </Text>
+                          </Focusable>
+                        )}
+                      </HStack>
+                    );
+                  })}
+                </ScrollView>
+              </VStack>
+            </Box>
+          </Box>
+        </Pressable>
+      </Modal>
+
+      {/* -------------------- host leave dialog ------------------------- */}
+      <Modal
+        visible={leaveDialogOpen}
+        transparent
+        animationType="fade"
+        onRequestClose={() => setLeaveDialogOpen(false)}
+      >
+        <Pressable
+          style={StyleSheet.absoluteFill}
+          className="bg-black/70"
+          onPress={() => setLeaveDialogOpen(false)}
+        >
+          <Box className="flex-1 items-center justify-center px-6">
+            <Box className="w-full max-w-md rounded-2xl bg-card p-5">
+              <Heading size="lg" bold className="mb-2 text-foreground">
+                مغادرة الغرفة
+              </Heading>
+              <Text size="sm" className="mb-4 text-muted-foreground">
+                أنت مضيف الغرفة — اختر كيف تريد الخروج:
+              </Text>
+              <VStack space="sm">
+                <Focusable
+                  onPress={handleEndForEveryone}
+                  className="items-center rounded-xl bg-destructive px-4 py-3"
+                  focusedClassName={TV_FOCUS_BORDER_CLASSNAME}
+                >
+                  <VStack className="items-center">
+                    <Text bold className="text-white">
+                      إنهاء الغرفة للجميع
+                    </Text>
+                    <Text size="xs" className="text-white/80">
+                      تنتهي الجلسة ويخرج الجميع وتُحذف الغرفة نهائياً
+                    </Text>
+                  </VStack>
+                </Focusable>
+                {hostHeir ? (
+                  <Focusable
+                    onPress={handleLeaveWithTransfer}
+                    className="items-center rounded-xl border border-border px-4 py-3"
+                    focusedClassName={TV_FOCUS_BORDER_CLASSNAME}
+                  >
+                    <VStack className="items-center">
+                      <Text bold className="text-foreground">
+                        مغادرة ونقل الاستضافة
+                      </Text>
+                      <Text size="xs" className="text-muted-foreground">
+                        يصبح «{hostHeir.displayName}» المضيف وتبقى الجلسة مستمرة
+                      </Text>
+                    </VStack>
+                  </Focusable>
+                ) : null}
+                <Focusable
+                  onPress={() => setLeaveDialogOpen(false)}
+                  className="items-center rounded-xl border border-border px-4 py-3"
+                  focusedClassName={TV_FOCUS_BORDER_CLASSNAME}
+                >
+                  <Text bold className="text-foreground">
+                    إلغاء
+                  </Text>
+                </Focusable>
+              </VStack>
+            </Box>
+          </Box>
+        </Pressable>
+      </Modal>
     </Box>
   );
 };

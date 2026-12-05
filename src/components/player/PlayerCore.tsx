@@ -236,6 +236,7 @@ export const PlayerCore = ({
     subscribe: subscribeParty,
     leaveRoom,
     joinNotice,
+    canControl: partyCanControl,
   } = useWatchParty();
   const [partyOpen, setPartyOpen] = useState(false);
   const [chatOpen, setChatOpen] = useState(false);
@@ -991,7 +992,12 @@ export const PlayerCore = ({
   const togglePlay = useCallback(() => {
     if (partyRole === 'guest') {
       // Guests don't own the room clock — they ask the host, whose next
-      // clock write comes back to every device in the room.
+      // clock write comes back to every device in the room. Only members
+      // the host GRANTED control may ask.
+      if (!partyCanControl) {
+        show();
+        return;
+      }
       sendParty({
         type: 'control',
         action: pausedRef.current ? 'play' : 'pause',
@@ -1017,6 +1023,10 @@ export const PlayerCore = ({
     (seconds: number) => {
       const next = Math.max(0, currentTimeRef.current + seconds);
       if (partyRole === 'guest') {
+        if (!partyCanControl) {
+          show();
+          return;
+        }
         sendParty({ type: 'control', action: 'seek', positionSeconds: next });
         videoRef.current?.seek(next);
         show();
@@ -1028,7 +1038,7 @@ export const PlayerCore = ({
       }
       show();
     },
-    [show, partyRole, sendParty],
+    [show, partyRole, partyCanControl, sendParty],
   );
 
   const seekToFraction = useCallback(
@@ -1036,6 +1046,10 @@ export const PlayerCore = ({
       if (duration > 0) {
         const next = value * duration;
         if (partyRole === 'guest') {
+          if (!partyCanControl) {
+            show();
+            return;
+          }
           sendParty({ type: 'control', action: 'seek', positionSeconds: next });
           videoRef.current?.seek(next);
           return;
@@ -1400,7 +1414,7 @@ export const PlayerCore = ({
             fullscreen={fullscreen}
             onToggleFullscreen={onToggleFullscreen}
             partyName={partyRoom?.name}
-            partyLocked={partyRole === 'guest'}
+            partyLocked={partyRole === 'guest' && !partyCanControl}
             onOpenParty={
               partyEnabled
                 ? () => {

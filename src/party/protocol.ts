@@ -5,6 +5,8 @@
  * stream/subtitle URLs.
  */
 
+import { sha256 } from '@noble/hashes/sha2.js';
+
 /** Stream URLs (signed m3u8s) are often far longer than a typical page link. */
 export const PARTY_URI_MAX = 8192;
 
@@ -20,12 +22,15 @@ export const PARTY_MAX_MEMBERS = 8;
 export const PARTY_SCHEME = 'flick';
 
 /**
- * Rooms are identified by a user-chosen NAME (plus optional password) —
- * no more random codes. The name is normalized into the room key so that
- * "Movie Night" and "movie  night" land in the same room.
+ * Rooms are EPHEMERAL sessions identified by the host-chosen PASSWORD —
+ * the password IS the room code. The display NAME is just a label; the
+ * Firebase key is derived from the password, so guests never have to type
+ * the room's name — only their own name and the password.
  */
 export const ROOM_NAME_MAX = 32;
 export const ROOM_NAME_MIN = 2;
+export const ROOM_PASSWORD_MIN = 4;
+export const ROOM_PASSWORD_MAX = 64;
 
 const ROOM_KEY_FORBIDDEN = /[.$#[\]/\\\u0000-\u001f\u007f]/g;
 
@@ -39,11 +44,36 @@ export const normalizeRoomKey = (raw: string): string =>
     .toLowerCase()
     .slice(0, ROOM_NAME_MAX);
 
+const toHex = (bytes: Uint8Array): string =>
+  Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('');
+
+/**
+ * The room's Firebase key, derived from its password — two rooms with the
+ * same password are the same room, so an identical password on a live room
+ * is rejected at creation. Hex output is always a legal RTDB key.
+ */
+export const roomKeyFromPassword = (password: string): string => {
+  const normalized = password.normalize('NFKC').trim();
+  return toHex(sha256(new TextEncoder().encode(`flick-room:${normalized}`))).slice(0, 24);
+};
+
 /** Validates a display room name; returns an Arabic error or null. */
 export const roomNameError = (raw: string): string | null => {
   const name = raw.trim();
   if (name.length < ROOM_NAME_MIN) return 'الاسم قصير جداً — حرفان على الأقل.';
   if (name.length > ROOM_NAME_MAX) return `الاسم طويل — الحد ${ROOM_NAME_MAX} حرفاً.`;
+  return null;
+};
+
+/** Validates a room password (the room's identity); Arabic error or null. */
+export const roomPasswordError = (raw: string): string | null => {
+  const password = raw.trim();
+  if (password.length < ROOM_PASSWORD_MIN) {
+    return `كلمة السر قصيرة — ${ROOM_PASSWORD_MIN} محارف على الأقل.`;
+  }
+  if (password.length > ROOM_PASSWORD_MAX) {
+    return `كلمة السر طويلة — الحد ${ROOM_PASSWORD_MAX} محرفاً.`;
+  }
   return null;
 };
 
@@ -111,6 +141,8 @@ export interface PartyMember {
   kind: PartyClientKind;
   role: PartyRole;
   buffering: boolean;
+  /** Whether the host let this member control playback. Host is always true. */
+  canControl: boolean;
 }
 
 export interface PartySource {
@@ -132,7 +164,7 @@ export interface PartySubtitles {
 }
 
 export interface PartyRoom {
-  /** Normalized room key (lower-cased name) — the Firebase path. */
+  /** Password-derived Firebase path key (see `roomKeyFromPassword`). */
   code: string;
   /** The host's display name for the room, e.g. "سينما الجمعة". */
   name: string;
@@ -143,6 +175,7 @@ export interface PartyRoom {
   source?: PartySource | null;
   embedUrl?: string | null;
   subtitles?: PartySubtitles | null;
+  /** Password is always required — kept for deep-link prefills. */
   locked?: boolean;
   /** Host left the player and is picking another title. */
   browsing?: boolean;
@@ -163,9 +196,9 @@ export type ClientMessage =
       type: 'join';
       displayName: string;
       kind: PartyClientKind;
-      name: string;
       hostKey?: string;
-      password?: string;
+      /** The room's password — the room's identity. No room name needed. */
+      password: string;
     }
   | { type: 'play'; positionSeconds?: number }
   | { type: 'pause'; positionSeconds?: number }
@@ -188,6 +221,18 @@ export type ClientMessage =
   | { type: 'control'; action: 'play' | 'pause' | 'seek'; positionSeconds?: number }
   | { type: 'chat'; text: string }
   | { type: 'reaction'; emoji: string }
+  | {
+      /** Host only: let a member control playback (or take it away). */
+      type: 'grant';
+      memberId: string;
+      canControl: boolean;
+    }
+  | {
+      /** Host only: hand the host role to a member and leave the room. */
+      type: 'transfer';
+      memberId: string;
+    }
+  | { type: 'end' }
   | { type: 'leave' };
 
 export type ServerMessage =
@@ -203,6 +248,10 @@ export type ServerMessage =
   | { type: 'control'; action: 'play' | 'pause' | 'seek'; positionSeconds?: number }
   | { type: 'chat'; from: string; text: string; at: number }
   | { type: 'reaction'; from: string; emoji: string; at: number }
+  /** My membership role changed (e.g. the host handed the room to me). */
+  | { type: 'role'; role: PartyRole }
+  /** The host granted (or revoked) my playback control. */
+  | { type: 'granted'; canControl: boolean }
   | { type: 'error'; message: string }
   | { type: 'ended'; reason: string };
 
@@ -212,28 +261,47 @@ export const predictedHostTime = (clock: PartyClock, now = Date.now()): number =
   return clock.positionSeconds + elapsed;
 };
 
-/** Extracts the (URL-encoded) room NAME from a `flick://party/<name>` link. */
-export const parsePartyRoomNameFromUrl = (url: string): string | null => {
-  const decode = (part: string): string | null => {
-    let decoded = part;
-    try {
-      decoded = decodeURIComponent(part);
-    } catch {
-      // Not percent-encoded (or broken) — use as-is.
-    }
-    const trimmed = decoded.trim();
-    return trimmed ? trimmed : null;
-  };
-  const quick = url.match(/(?:party|p)\/([^?#]+)/i);
-  if (quick?.[1]) return decode(quick[1]);
+/** A parsed `flick://party/...` invite: the room's display name and its
+ *  password (the actual room identity — guests only need this + their name). */
+export interface PartyInvite {
+  name: string | null;
+  password: string | null;
+}
+
+const decodePart = (part: string): string => {
+  let decoded = part;
+  try {
+    decoded = decodeURIComponent(part);
+  } catch {
+    // Not percent-encoded (or broken) — use as-is.
+  }
+  return decoded.trim();
+};
+
+/** Extracts the room name + password from a `flick://party/<name>?p=<pw>` link. */
+export const parsePartyInviteFromUrl = (url: string): PartyInvite => {
+  const invite: PartyInvite = { name: null, password: null };
   try {
     const parsed = new URL(url);
     if (parsed.hostname.toLowerCase() === 'party') {
       const first = parsed.pathname.replace(/^\//, '').split('/')[0];
-      return first ? decode(first) : null;
+      invite.name = first ? decodePart(first) || null : null;
+      const pw = parsed.searchParams.get('p') ?? parsed.searchParams.get('password');
+      if (pw) invite.password = decodePart(pw) || null;
+      return invite;
     }
   } catch {
-    // ignore
+    // Not a URL — try the quick path form below.
   }
-  return null;
+  const quick = url.match(/(?:party|p)\/([^?#]+)/i);
+  if (quick?.[1]) {
+    invite.name = decodePart(quick[1]) || null;
+    const pwMatch = url.match(/[?&](?:p|password)=([^&#]+)/i);
+    if (pwMatch?.[1]) invite.password = decodePart(pwMatch[1]) || null;
+  }
+  return invite;
 };
+
+/** Extracts the (URL-encoded) room NAME from a `flick://party/<name>` link. */
+export const parsePartyRoomNameFromUrl = (url: string): string | null =>
+  parsePartyInviteFromUrl(url).name;

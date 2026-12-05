@@ -26,19 +26,38 @@ export const lockLandscape = async (): Promise<void> => {
   }
 };
 
+/** Landscape orientations (either side). */
+const isLandscapeOrientation = (
+  o: ScreenOrientation.Orientation,
+): boolean =>
+  o === ScreenOrientation.Orientation.LANDSCAPE_LEFT ||
+  o === ScreenOrientation.Orientation.LANDSCAPE_RIGHT;
+
 /**
  * Hard-force landscape for the video player on every form factor (phones,
  * tablets, and — where applicable — anything that isn't web). Unlike
  * `lockLandscape`, this ignores the phone-only gate so the player is always
  * landscape as requested.
+ *
+ * The lock is VERIFIED and retried: some Android OEMs drop a
+ * setRequestedOrientation issued mid-layout-storm (entering fullscreen
+ * relayouts the whole screen), which left the player portrait or made it
+ * flip landscape→portrait. Re-checking after the dust settles keeps the
+ * outcome deterministic.
  */
 export const forceLandscape = async (): Promise<void> => {
-  try {
-    await ScreenOrientation.lockAsync(
-      ScreenOrientation.OrientationLock.LANDSCAPE,
-    );
-  } catch {
-    // Ignore — some environments (simulators) reject locks.
+  for (let attempt = 0; attempt < 3; attempt++) {
+    try {
+      await ScreenOrientation.lockAsync(
+        ScreenOrientation.OrientationLock.LANDSCAPE,
+      );
+      const orientation = await ScreenOrientation.getOrientationAsync();
+      if (isLandscapeOrientation(orientation)) return;
+    } catch {
+      // Ignore — some environments (simulators) reject locks.
+      return;
+    }
+    await new Promise((r) => setTimeout(r, 350));
   }
 };
 

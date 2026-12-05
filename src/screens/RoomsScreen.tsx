@@ -7,6 +7,7 @@ import {
   Video,
   Crown,
   Trash2,
+  Zap,
 } from 'lucide-react-native';
 import { Box } from '@/components/ui/box';
 import { HStack } from '@/components/ui/hstack';
@@ -29,7 +30,15 @@ import {
   removeRoomFromHistory,
   type RoomHistoryEntry,
 } from '@/src/party/roomHistory';
-import { roomNameError, ROOM_NAME_MAX } from '@/src/party/protocol';
+import {
+  clearActiveRoom,
+  getActiveRoom,
+} from '@/src/party/activeRoom';
+import {
+  roomNameError,
+  roomPasswordError,
+  ROOM_NAME_MAX,
+} from '@/src/party/protocol';
 import { TV_FOCUS_BORDER_CLASSNAME } from '@/src/utils/tv';
 import type { RootStackParamList } from '@/src/navigation/types';
 import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
@@ -57,6 +66,7 @@ export const RoomsScreen = () => {
     room: activeRoom,
     createRoom,
     joinRoom,
+    peekRoom,
     deleteRoom,
     displayName,
     setDisplayName,
@@ -85,10 +95,8 @@ export const RoomsScreen = () => {
   const deleteEntry = useCallback(
     (entry: RoomHistoryEntry) => {
       setHistory((prev) => prev.filter((e) => e.code !== entry.code));
-      void removeRoomFromHistory(entry.name || entry.code);
-      void deleteRoom(entry.name || entry.code, entry.wasHost).catch(
-        () => {},
-      );
+      void removeRoomFromHistory(entry.password);
+      void deleteRoom(entry.password, entry.wasHost).catch(() => {});
     },
     [deleteRoom],
   );
@@ -98,9 +106,10 @@ export const RoomsScreen = () => {
     setHistory([]);
     void clearRoomHistory();
     // Real deletion from the database, entry by entry (same host/dead
-    // guard as the per-room delete).
+    // guard as the per-room delete). Old entries without a stored
+    // password simply drop out of the local history.
     void Promise.allSettled(
-      entries.map((e) => deleteRoom(e.name || e.code, e.wasHost)),
+      entries.map((e) => deleteRoom(e.password, e.wasHost)),
     );
   }, [history, deleteRoom]);
 
@@ -123,9 +132,10 @@ export const RoomsScreen = () => {
       setError(invalid);
       return;
     }
-    // Every room has a password — it's how guests enter.
-    if (!roomPassword.trim()) {
-      setError('كلمة السر مطلوبة — سيدخل أصدقاؤك بها إلى الغرفة.');
+    // The password is the room's identity — same validation as the client.
+    const invalidPassword = roomPasswordError(roomPassword);
+    if (invalidPassword) {
+      setError(invalidPassword);
       return;
     }
     setBusy(true);
@@ -149,33 +159,29 @@ export const RoomsScreen = () => {
 
   // ------------------------------------------------------------------ join
 
-  const [code, setCode] = useState('');
   const [joinPassword, setJoinPassword] = useState('');
   const [joinError, setJoinError] = useState<string | null>(null);
 
+  /** The room is identified by its PASSWORD — that's all a guest needs
+   *  (plus their own display name). */
   const onJoin = useCallback(
-    async (rawName: string, password?: string) => {
+    async (rawPassword?: string) => {
       if (!enabled || busy) return;
-      const trimmed = rawName.trim();
-      const invalid = roomNameError(trimmed);
-      if (invalid) {
-        setJoinError(invalid);
-        return;
-      }
-      // Every room is protected — the password is how guests enter.
-      if (!password?.trim()) {
-        setJoinError('أدخل كلمة سر الغرفة.');
+      const password = (rawPassword ?? joinPassword).trim();
+      const invalidPassword = roomPasswordError(password);
+      if (invalidPassword) {
+        setJoinError(invalidPassword);
         return;
       }
       setBusy(true);
       setJoinError(null);
       try {
         await setDisplayName(nameDraft);
-        await joinRoom(trimmed, 'player', password.trim());
+        const joined = await joinRoom(password);
         setJoinOpen(false);
-        setCode('');
         setJoinPassword('');
-        navigation.navigate('Room', { roomName: trimmed });
+        setActiveBanner(null);
+        navigation.navigate('Room', { roomName: joined.name });
       } catch (e) {
         const message = e instanceof Error ? e.message : 'تعذر الانضمام.';
         setJoinError(message);
@@ -183,20 +189,58 @@ export const RoomsScreen = () => {
         setBusy(false);
       }
     },
-    [enabled, busy, nameDraft, setDisplayName, joinRoom, navigation],
+    [enabled, busy, nameDraft, joinPassword, setDisplayName, joinRoom, navigation],
   );
 
   const rejoin = useCallback(
     (entry: RoomHistoryEntry) => {
       if (busy) return;
-      setCode(entry.name || entry.code);
+      // The stored password IS the identity — prefilled, one tap to enter.
+      setJoinPassword(entry.password);
       setJoinError(null);
-      // Every room has a password — always open the join sheet with the
-      // name prefilled.
       setJoinOpen(true);
     },
     [busy],
   );
+
+  // --------------------------------------------------- active-room banner
+
+  // After an abrupt exit (Android kills the activity when the user
+  // dismisses the PiP window, or the app was killed in the background)
+  // the room itself is still alive — offer a one-tap way back in.
+  const [activeBanner, setActiveBanner] = useState<{
+    name: string;
+    password: string;
+  } | null>(null);
+
+  useEffect(() => {
+    if (!isFocused) return;
+    if (activeRoom) {
+      setActiveBanner(null);
+      return;
+    }
+    let cancelled = false;
+    void getActiveRoom().then((entry) => {
+      if (cancelled) return;
+      if (!entry) {
+        setActiveBanner(null);
+        return;
+      }
+      void peekRoom(entry.password).then((peek) => {
+        if (cancelled) return;
+        if (peek) {
+          setActiveBanner({ name: peek.name || entry.name, password: entry.password });
+        } else {
+          // The room is gone — stop offering it.
+          setActiveBanner(null);
+          void clearActiveRoom();
+        }
+      });
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [isFocused, activeRoom, peekRoom]);
 
   const goActive = useCallback(() => {
     navigation.navigate('Room', {});
@@ -279,6 +323,26 @@ export const RoomsScreen = () => {
               </Focusable>
             </HStack>
 
+            {activeBanner && (
+              <Pressable
+                onPress={() => void onJoin(activeBanner.password)}
+                className="mb-3 flex-row items-center rounded-xl border border-primary/40 bg-primary/10 px-4 py-3"
+              >
+                <Icon as={Zap} size="sm" className="text-primary" />
+                <VStack className="min-w-0 flex-1 px-3">
+                  <Text bold size="sm" className="text-foreground">
+                    غرفتك «{activeBanner.name}» ما زالت نشطة
+                  </Text>
+                  <Text size="xs" className="text-muted-foreground">
+                    اضغط للعودة إليها فوراً
+                  </Text>
+                </VStack>
+                <Text size="sm" bold className="text-primary">
+                  عودة
+                </Text>
+              </Pressable>
+            )}
+
             <HStack space="sm" className="mb-3 items-center justify-between">
               <Text size="sm" bold className="text-muted-foreground">
                 الغرف السابقة
@@ -345,7 +409,11 @@ export const RoomsScreen = () => {
                                 مضيف
                               </Text>
                             </HStack>
-                          ) : null}
+                          ) : (
+                            <Text size="xs" className="text-muted-foreground">
+                              ضيف
+                            </Text>
+                          )}
                           {entry.locked ? (
                             <Icon as={Lock} size="xs" className="text-muted-foreground" />
                           ) : null}
@@ -511,35 +579,23 @@ export const RoomsScreen = () => {
               </VStack>
               <VStack space="xs">
                 <Text size="sm" className="text-muted-foreground">
-                  اسم الغرفة
-                </Text>
-                <Input>
-                  <InputField
-                    value={code}
-                    onChangeText={setCode}
-                    placeholder="اكتب اسم الغرفة كما أنشأها المضيف"
-                    autoCorrect={false}
-                    maxLength={ROOM_NAME_MAX}
-                    editable={!busy}
-                  />
-                </Input>
-              </VStack>
-              <VStack space="xs">
-                <Text size="sm" className="text-muted-foreground">
                   كلمة سر الغرفة
                 </Text>
                 <Input>
                   <InputField
                     value={joinPassword}
                     onChangeText={setJoinPassword}
-                    placeholder="الكلمة التي عيّنها المضيف"
+                    placeholder="الكلمة التي أنشأها المضيف — هي معرّف الغرفة"
                     secureTextEntry
                     autoCorrect={false}
                     maxLength={64}
                     editable={!busy}
-                    onSubmitEditing={() => void onJoin(code, joinPassword)}
+                    onSubmitEditing={() => void onJoin()}
                   />
                 </Input>
+                <Text size="xs" className="text-muted-foreground">
+                  الغرفة تُعرف بكلمة سرها — لا تحتاج كتابة اسم الغرفة.
+                </Text>
               </VStack>
               {joinError ? (
                 <Text size="sm" className="text-destructive">
@@ -555,7 +611,7 @@ export const RoomsScreen = () => {
                   <Text className="text-foreground">إلغاء</Text>
                 </Focusable>
                 <Focusable
-                  onPress={() => void onJoin(code, joinPassword)}
+                  onPress={() => void onJoin()}
                   className="rounded-md bg-primary px-4 py-2"
                   focusedClassName={TV_FOCUS_BORDER_CLASSNAME}
                 >
