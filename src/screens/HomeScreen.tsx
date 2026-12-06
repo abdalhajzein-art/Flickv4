@@ -23,7 +23,11 @@ import { BrowseChips } from '@/src/components/BrowseChips';
 import { GenreGrid } from '@/src/components/GenreGrid';
 import { useHomeData } from '@/src/hooks/useHomeData';
 import { useMyList } from '@/src/hooks/useMyList';
-import { useContinueWatching } from '@/src/hooks/useContinueWatching';
+import { useContinueWatching, type ContinueWatchingEntry } from '@/src/hooks/useContinueWatching';
+import {
+  WatchModeSheet,
+  type WatchModeSoloOptions,
+} from '@/src/components/WatchModeSheet';
 import { useDeviceKind } from '@/src/hooks/useDeviceKind';
 import { getReleaseDate, getTitle, type MediaItem } from '@/src/types';
 import { getComingSoon } from '@/src/utils/comingSoon';
@@ -64,32 +68,60 @@ export const HomeScreen = () => {
 
   const openDetail = (item: MediaItem) => navigation.navigate('Detail', { item });
 
-  const play = (item: MediaItem, resumeFrom?: number) =>
+  // Every playback entry point of a title with saved progress asks again —
+  // resume/restart × solo/room — instead of silently resuming the SOLO
+  // player. Titles without progress keep the direct solo flow.
+  const [modeSheet, setModeSheet] = useState<{
+    item: MediaItem;
+    entry: ContinueWatchingEntry;
+  } | null>(null);
+
+  const findProgress = (item: MediaItem) =>
+    continueWatching.find(
+      (e) =>
+        e.item.id === item.id &&
+        (e.item.media_type ?? 'movie') === (item.media_type ?? 'movie'),
+    );
+
+  const play = (item: MediaItem, resumeFrom?: number) => {
+    if (resumeFrom == null) {
+      const entry = findProgress(item);
+      if (entry) {
+        setModeSheet({ item, entry });
+        return;
+      }
+    }
     navigation.navigate('Player', {
       item,
       title: getTitle(item),
       resumeFrom,
     });
+  };
 
   const playContinue = (item: MediaItem) => {
-    const entry = continueWatching.find(
-      (e) =>
-        e.item.id === item.id &&
-        (e.item.media_type ?? 'movie') === (item.media_type ?? 'movie'),
-    );
-    // For TV, hand the Player the latest watched season/episode so it resumes
-    // that exact episode. For movies, `entry.season`/`entry.episode` are
-    // undefined and Player treats it as a movie source.
+    const entry = findProgress(item);
+    if (!entry) {
+      play(item);
+      return;
+    }
+    setModeSheet({ item, entry });
+  };
+
+  // The sheet's SOLO answer — For TV, hand the Player the watched
+  // season/episode so it resumes that exact episode; movies resume from
+  // `resumeFrom` (undefined when starting over).
+  const playSoloFromSheet = (opts: WatchModeSoloOptions) => {
+    if (!modeSheet) return;
     navigation.navigate('Player', {
-      item,
-      title: getTitle(item),
-      season: entry?.season,
-      episode: entry?.episode,
+      item: modeSheet.item,
+      title: getTitle(modeSheet.item),
+      season: opts.season,
+      episode: opts.episode,
       subtitle:
-        entry?.season != null && entry?.episode != null
-          ? `S${entry.season} E${entry.episode}`
+        opts.season != null && opts.episode != null
+          ? `S${opts.season} E${opts.episode}`
           : undefined,
-      resumeFrom: entry?.position,
+      resumeFrom: opts.resumeFrom,
     });
   };
 
@@ -116,12 +148,7 @@ export const HomeScreen = () => {
 
   const heroHeight = height * 0.6;
   const continueItems = continueWatching.map((e) => e.item);
-  const findContinueEntry = (item: MediaItem) =>
-    continueWatching.find(
-      (e) =>
-        e.item.id === item.id &&
-        (e.item.media_type ?? 'movie') === (item.media_type ?? 'movie'),
-    );
+  const findContinueEntry = (item: MediaItem) => findProgress(item);
   const continueProgress = (item: MediaItem) => {
     const entry = findContinueEntry(item);
     if (!entry || entry.duration <= 0) return undefined;
@@ -244,6 +271,15 @@ export const HomeScreen = () => {
           topInset={insets.top}
         />
       </Box>
+
+      <WatchModeSheet
+        visible={!!modeSheet}
+        item={modeSheet?.item ?? continueWatching[0]?.item}
+        title={modeSheet ? getTitle(modeSheet.item) : ''}
+        entry={modeSheet?.entry ?? null}
+        onClose={() => setModeSheet(null)}
+        onSolo={playSoloFromSheet}
+      />
     </Box>
   );
 };

@@ -92,6 +92,14 @@ import { PartyLobbyModal } from '@/src/components/party/PartyLobbyModal';
 import { WatchPartyIntroModal } from '@/src/components/party/WatchPartyIntroModal';
 import { partyContentFromItem } from '@/src/party/content';
 import { useWatchParty } from '@/src/hooks/useWatchParty';
+import {
+  useContinueWatching,
+  type ContinueWatchingEntry,
+} from '@/src/hooks/useContinueWatching';
+import {
+  WatchModeSheet,
+  type WatchModeSoloOptions,
+} from '@/src/components/WatchModeSheet';
 import type { RootStackScreenProps } from '@/src/navigation/types';
 
 const AnimatedBox = Animated.createAnimatedComponent(Box);
@@ -128,8 +136,10 @@ export const DetailScreen = ({
   const { settings: subtitleSettings } = useSubtitleSettings();
 
   const { enabled: partyEnabled, room: partyRoom } = useWatchParty();
+  const { getProgress } = useContinueWatching();
   const [partyOpen, setPartyOpen] = useState(false);
   const [partyIntroOpen, setPartyIntroOpen] = useState(false);
+  const [modeSheet, setModeSheet] = useState<ContinueWatchingEntry | null>(null);
   const [selectedSeason, setSelectedSeason] = useState<number | null>(null);
   const [tab, setTab] = useState<Tab>(movie ? 'trailers' : 'episodes');
   const [muted, setMuted] = useState(true);
@@ -258,6 +268,54 @@ export const DetailScreen = ({
         opts?.season != null && opts?.episode != null
           ? `S${opts.season} E${opts.episode}`
           : undefined,
+    });
+  };
+
+  // The MAIN play button asks again for titles with saved progress —
+  // resume/restart × solo/room — instead of silently starting fresh or
+  // silently resuming. The episode picker still plays the deliberately
+  // chosen episode directly.
+  const playDefault = () =>
+    play(
+      !movie && selectedSeason != null && firstEpisode
+        ? {
+            season: selectedSeason,
+            episode: firstEpisode.episode_number,
+            label: `${getTitle(item)} — ${firstEpisode.name}`,
+          }
+        : undefined,
+    );
+
+  const playMain = () => {
+    const entry = getProgress(item);
+    if (entry) {
+      setModeSheet(entry);
+      return;
+    }
+    playDefault();
+  };
+
+  const playSoloFromSheet = (opts: WatchModeSoloOptions) => {
+    if (!modeSheet) return;
+    setModeSheet(null);
+    // Starting over keeps the main button's behavior (first episode of
+    // the selected season for TV); resume lands on the saved episode.
+    // Never re-enters playMain — the entry still exists, that would
+    // just reopen the sheet.
+    if (opts.resumeFrom == null) {
+      playDefault();
+      return;
+    }
+    navigation.navigate('Player', {
+      item,
+      title: getTitle(item),
+      season: opts.season,
+      episode: opts.episode,
+      subtitle:
+        opts.season != null && opts.episode != null
+          ? `S${opts.season} E${opts.episode}`
+          : undefined,
+      resumeFrom: opts.resumeFrom,
     });
   };
 
@@ -871,17 +929,7 @@ export const DetailScreen = ({
             <Button
               size="lg"
               className="w-full bg-foreground"
-              onPress={() =>
-                play(
-                  !movie && selectedSeason != null && firstEpisode
-                    ? {
-                        season: selectedSeason,
-                        episode: firstEpisode.episode_number,
-                        label: `${getTitle(item)} — ${firstEpisode.name}`,
-                      }
-                    : undefined,
-                )
-              }
+              onPress={playMain}
             >
               <ButtonIcon as={Play} className="text-background" />
               <ButtonText className="text-background">Play</ButtonText>
@@ -1144,6 +1192,14 @@ export const DetailScreen = ({
           navigation.navigate('Room', {});
         }}
         onClose={() => setPartyOpen(false)}
+      />
+      <WatchModeSheet
+        visible={!!modeSheet}
+        item={item}
+        title={getTitle(item)}
+        entry={modeSheet}
+        onClose={() => setModeSheet(null)}
+        onSolo={playSoloFromSheet}
       />
     </Box>
   );
