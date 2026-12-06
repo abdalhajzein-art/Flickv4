@@ -5,6 +5,7 @@
  * stream/subtitle URLs.
  */
 
+import { t } from '@/src/i18n';
 import { sha256 } from '@noble/hashes/sha2.js';
 
 /** Stream URLs (signed m3u8s) are often far longer than a typical page link. */
@@ -60,8 +61,8 @@ export const roomKeyFromPassword = (password: string): string => {
 /** Validates a display room name; returns an Arabic error or null. */
 export const roomNameError = (raw: string): string | null => {
   const name = raw.trim();
-  if (name.length < ROOM_NAME_MIN) return 'الاسم قصير جداً — حرفان على الأقل.';
-  if (name.length > ROOM_NAME_MAX) return `الاسم طويل — الحد ${ROOM_NAME_MAX} حرفاً.`;
+  if (name.length < ROOM_NAME_MIN) return t('party.err.nameShort');
+  if (name.length > ROOM_NAME_MAX) return t('party.err.nameLong', { max: ROOM_NAME_MAX });
   return null;
 };
 
@@ -69,10 +70,10 @@ export const roomNameError = (raw: string): string | null => {
 export const roomPasswordError = (raw: string): string | null => {
   const password = raw.trim();
   if (password.length < ROOM_PASSWORD_MIN) {
-    return `كلمة السر قصيرة — ${ROOM_PASSWORD_MIN} محارف على الأقل.`;
+    return t('party.err.passShort', { min: ROOM_PASSWORD_MIN });
   }
   if (password.length > ROOM_PASSWORD_MAX) {
-    return `كلمة السر طويلة — الحد ${ROOM_PASSWORD_MAX} محرفاً.`;
+    return t('party.err.passLong', { max: ROOM_PASSWORD_MAX });
   }
   return null;
 };

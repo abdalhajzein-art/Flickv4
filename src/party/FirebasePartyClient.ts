@@ -1,3 +1,4 @@
+import { t } from '@/src/i18n';
 import { sha256 } from '@noble/hashes/sha2.js';
 import {
   PARTY_LOBBY_CONTENT,
@@ -389,7 +390,7 @@ export class FirebasePartyClient {
       const host = existing.hostId ? existing.members?.[existing.hostId] : null;
       const hostSeen = FirebasePartyClient.asTime(host?.lastSeen ?? 0, now);
       if (host && hostSeen >= now - HOST_GRACE_MS) {
-        throw new Error('كلمة السر مستخدمة بغرفة أخرى نشطة — اختر كلمة أخرى.');
+        throw new Error(t('party.err.passTaken'));
       }
       // Dead room with the same password — take the key over.
       await this.rtdb('DELETE', `parties/${key}`);
@@ -452,7 +453,7 @@ export class FirebasePartyClient {
     );
     const now = Date.now();
     if (snap == null || snap.hostId == null) {
-      throw new Error('لا توجد غرفة بهذه الكلمة السر — تأكد منها وحاول مجدداً.');
+      throw new Error(t('party.err.roomNotFound'));
     }
 
     // The host may just be backgrounded (app switch) — within the grace
@@ -465,7 +466,7 @@ export class FirebasePartyClient {
     if (!hostAlive) {
       // Truly dead host (crashed / killed) — orphan node, clean it up.
       await this.rtdb('DELETE', `parties/${normalized}`).catch(() => {});
-      throw new Error('لا توجد غرفة بهذه الكلمة السر — تأكد منها وحاول مجدداً.');
+      throw new Error(t('party.err.roomNotFound'));
     }
 
     const live = Object.entries(snap.members ?? {}).filter(
@@ -536,10 +537,10 @@ export class FirebasePartyClient {
       const ok = password
         ? hashSecret(normalized, password) === snap.meta.passwordHash
         : false;
-      if (!ok) throw new Error('كلمة السر غير صحيحة.');
+      if (!ok) throw new Error(t('party.err.passWrong'));
     }
     if (live.length >= PARTY_MAX_MEMBERS) {
-      throw new Error('الغرفة ممتلئة.');
+      throw new Error(t('party.err.full'));
     }
 
     const memberId = randomBytesHex(6);
@@ -1038,7 +1039,7 @@ export class FirebasePartyClient {
       }
       this.emit({
         type: 'ended',
-        reason: 'انتهت صلاحية الغرفة — غاب المضيف.',
+        reason: t('party.err.expired'),
         code: deadKey ?? undefined,
       });
       return;

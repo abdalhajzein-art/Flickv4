@@ -22,6 +22,7 @@ import { DownloadResolverHost } from '@/src/components/DownloadResolverHost';
 import { UpdateChecker } from '@/src/components/UpdateChecker';
 import { lockPortrait } from '@/src/utils/orientation';
 import { bootstrapDownloadPermissions } from '@/src/utils/downloadPermissions';
+import { LanguageProvider } from '@/src/i18n';
 import '@/global.css';
 
 export default function App() {
@@ -51,10 +52,12 @@ export default function App() {
                               <ContinueWatchingProvider>
                                 <DownloadsProvider>
                                   <WatchPartyProvider>
-                                    <StatusBar style="light" />
-                                    <AppNavigator />
-                                    <DownloadResolverHost />
-                                    <UpdateChecker />
+                                    <LanguageProvider>
+                                      <StatusBar style="light" />
+                                      <AppNavigator />
+                                      <DownloadResolverHost />
+                                      <UpdateChecker />
+                                    </LanguageProvider>
                                   </WatchPartyProvider>
                                 </DownloadsProvider>
                               </ContinueWatchingProvider>

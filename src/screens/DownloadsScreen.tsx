@@ -30,6 +30,7 @@ import { TMDBService } from '@/src/services/TMDBService';
 import { getTitle, type MediaItem } from '@/src/types';
 import type { RootStackParamList } from '@/src/navigation/types';
 import { TV_FOCUS_BORDER_CLASSNAME } from '@/src/utils/tv';
+import { useLanguage } from '@/src/i18n';
 
 type Nav = NativeStackNavigationProp<RootStackParamList>;
 
@@ -158,6 +159,7 @@ const summarizeEpisodes = (episodes: DownloadJob[]): string => {
 
 export const DownloadsScreen = () => {
   const insets = useSafeAreaInsets();
+  const { tt } = useLanguage();
   const navigation = useNavigation<Nav>();
   const { jobs, pause, resume, remove } = useDownloads();
   const [pendingDelete, setPendingDelete] = useState<DownloadJob | null>(null);
@@ -198,7 +200,7 @@ export const DownloadsScreen = () => {
   return (
     <Box className="flex-1 bg-background" style={{ paddingTop: insets.top }}>
       <Heading size="2xl" bold className="mb-4 mt-4 px-4 text-foreground">
-        Downloads
+        {tt('downloads.heading')}
       </Heading>
 
       {entries.length === 0 ? (

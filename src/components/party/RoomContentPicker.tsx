@@ -12,6 +12,7 @@ import { Spinner } from '@/components/ui/spinner';
 import { Focusable } from '@/src/components/Focusable';
 import { useDebounce } from '@/src/hooks/useDebounce';
 import { TMDBService } from '@/src/services/TMDBService';
+import { t, useLanguage } from '@/src/i18n';
 import { partyContentFromItem } from '@/src/party/content';
 import { resolveFirstAiredEpisode } from '@/src/hooks/useWatchNextRecommendation';
 import { getReleaseDate, getTitle, type MediaItem } from '@/src/types';
@@ -30,6 +31,7 @@ export const RoomContentPicker = ({
   onClose,
   onPick,
 }: RoomContentPickerProps) => {
+  const { tt } = useLanguage();
   const [query, setQuery] = useState('');
   const [results, setResults] = useState<MediaItem[]>([]);
   const [loading, setLoading] = useState(false);
@@ -65,7 +67,7 @@ export const RoomContentPicker = ({
         );
       })
       .catch(() => {
-        if (!cancelled) setError('تعذر البحث. حاول مجدداً.');
+        if (!cancelled) setError(t('picker.err.search'));
       })
       .finally(() => {
         if (!cancelled) setLoading(false);
@@ -86,7 +88,7 @@ export const RoomContentPicker = ({
         if (item.media_type === 'tv') {
           const first = await resolveFirstAiredEpisode(item);
           if (!first) {
-            setError('لم يتم عرض أي حلقة من هذا المسلسل بعد.');
+            setError(t('picker.err.noEpisode'));
             setResolving(false);
             return;
           }
@@ -100,7 +102,7 @@ export const RoomContentPicker = ({
         const full = { ...details, media_type: item.media_type } as MediaItem;
         onPick(partyContentFromItem(full, season, episode, null));
       } catch {
-        setError('تعذر تجهيز المحتوى. حاول مجدداً.');
+        setError(t('picker.err.prepare'));
       } finally {
         setResolving(false);
       }
@@ -134,7 +136,7 @@ export const RoomContentPicker = ({
           </Text>
           <HStack space="xs" className="items-center">
             <Text size="2xs" className="text-muted-foreground">
-              {item.media_type === 'tv' ? 'مسلسل' : 'فيلم'}
+              {item.media_type === 'tv' ? tt('media.tv') : tt('media.movie')}
             </Text>
             <Text size="2xs" className="text-muted-foreground">
               {(getReleaseDate(item) || '').slice(0, 4)}
@@ -154,7 +156,7 @@ export const RoomContentPicker = ({
         <Box className="flex-1 px-4 pt-14">
           <HStack className="mb-3 items-center justify-between">
             <Heading size="lg" bold className="text-foreground">
-              اختيار فيلم أو مسلسل
+              {tt('picker.title')}
             </Heading>
             <Focusable
               onPress={onClose}
@@ -169,7 +171,7 @@ export const RoomContentPicker = ({
             <InputField
               value={query}
               onChangeText={setQuery}
-              placeholder="ابحث بالاسم…"
+              placeholder={tt('picker.placeholder')}
               placeholderTextColor="#8c8c8c"
               autoCorrect={false}
               returnKeyType="search"
@@ -180,7 +182,7 @@ export const RoomContentPicker = ({
             <Box className="flex-1 items-center justify-center">
               <Spinner size="large" color="#E50914" />
               <Text className="mt-3 text-muted-foreground">
-                جاري تجهيز المحتوى…
+                {tt('picker.preparing')}
               </Text>
             </Box>
           ) : (
@@ -203,8 +205,8 @@ export const RoomContentPicker = ({
                     <Icon as={Search} size="xl" className="text-muted-foreground" />
                     <Text className="mt-3 text-muted-foreground">
                       {query.trim().length < 2
-                        ? 'اكتب اسم فيلم أو مسلسل للبحث'
-                        : 'لا توجد نتائج'}
+                        ? tt('picker.typeHint')
+                        : tt('picker.noResults')}
                     </Text>
                   </Box>
                 ) : null

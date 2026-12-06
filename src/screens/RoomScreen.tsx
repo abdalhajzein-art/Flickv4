@@ -61,6 +61,7 @@ import {
 } from '@/src/party/protocol';
 import { mediaItemFromPartyContent } from '@/src/party/content';
 import { saveRoomToHistory } from '@/src/party/roomHistory';
+import { t, useLanguage } from '@/src/i18n';
 import { PARTY_DISPLAY_NAME_MAX } from '@/src/party/displayName';
 import { getReleaseDate, getTitle, type Episode, type MediaItem } from '@/src/types';
 import * as ScreenOrientation from 'expo-screen-orientation';
@@ -73,7 +74,7 @@ import { TV_FOCUS_BORDER_CLASSNAME } from '@/src/utils/tv';
 import type { RootStackScreenProps } from '@/src/navigation/types';
 
 const memberCountLabel = (n: number): string =>
-  n === 1 ? 'متصل واحد' : n === 2 ? 'متصلان' : `${n} متصلين`;
+  n === 1 ? t('room.online1') : n === 2 ? t('room.online2') : t('room.onlineN', { n });
 
 /**
  * The vertical watch-party room: player on top, chat below — the room's
@@ -89,6 +90,7 @@ export const RoomScreen = ({
   navigation,
 }: RootStackScreenProps<'Room'>) => {
   useKeepAwake('flick-room');
+  const { tt } = useLanguage();
   const insets = useSafeAreaInsets();
   const {
     enabled,
@@ -129,12 +131,12 @@ export const RoomScreen = ({
     if (!roomNameParam || joining) return;
     const name = entryName.trim();
     if (!name) {
-      setJoinError('اكتب اسمك أولاً.');
+      setJoinError(t('room.err.nameFirst'));
       return;
     }
     const password = entryPassword.trim();
     if (!password) {
-      setJoinError('أدخل كلمة السر التي عيّنها المضيف.');
+      setJoinError(t('room.err.enterPass'));
       return;
     }
     setJoining(true);
@@ -145,7 +147,7 @@ export const RoomScreen = ({
       await joinRoom(password);
     } catch (e) {
       setJoinError(
-        e instanceof Error ? e.message : 'تعذر الانضمام إلى الغرفة.',
+        e instanceof Error ? e.message : t('room.err.joinRoom'),
       );
     } finally {
       setJoining(false);
@@ -508,7 +510,11 @@ export const RoomScreen = ({
     }`;
     try {
       await Share.share({
-        message: `انضم إلى غرفة «${room.name}» في Flick\nكلمة السر: ${roomPassword}\n${link}`,
+        message: t('room.shareMsg', {
+          name: room.name,
+          password: roomPassword ?? '',
+          link,
+        }),
       });
     } catch {
       // ignored
@@ -562,17 +568,17 @@ export const RoomScreen = ({
       <Box className="flex-1 items-center justify-center bg-background px-8">
         <Icon as={Users} size="xl" className="mb-3 text-muted-foreground" />
         <Text bold className="text-foreground">
-          الغرف غير مفعّلة
+          {tt('rooms.disabledShort')}
         </Text>
         <Text size="sm" className="mt-2 text-center text-muted-foreground">
-          أضف EXPO_PUBLIC_WATCH_PARTY_URL في ملف .env لتشغيل الغرف.
+          {tt('rooms.disabledHint')}
         </Text>
         <Focusable
           onPress={() => navigation.goBack()}
           className="mt-5 rounded-md border border-border px-5 py-2"
           focusedClassName={TV_FOCUS_BORDER_CLASSNAME}
         >
-          <Text className="text-foreground">رجوع</Text>
+          <Text className="text-foreground">{tt('room.back')}</Text>
         </Focusable>
       </Box>
     );
@@ -586,22 +592,22 @@ export const RoomScreen = ({
             <Icon as={Lock} className="text-primary" />
             <VStack className="min-w-0 flex-1">
               <Text bold size="lg" className="text-foreground" numberOfLines={1}>
-                الغرفة «{roomNameParam}»
+                {tt('room.roomQuote', { name: roomNameParam })}
               </Text>
               <Text size="xs" className="text-muted-foreground">
-                أدخل اسمك وكلمة السر التي عيّنها المضيف.
+                {tt('room.enterCreds')}
               </Text>
             </VStack>
           </HStack>
           <VStack space="xs">
             <Text size="sm" className="text-muted-foreground">
-              اسمك
+              {tt('rooms.yourName')}
             </Text>
             <Input>
               <InputField
                 value={entryName}
                 onChangeText={setEntryName}
-                placeholder="يظهر لبقية الأعضاء"
+                placeholder={tt('rooms.nameHint')}
                 autoCorrect={false}
                 maxLength={PARTY_DISPLAY_NAME_MAX}
                 editable={!joining}
@@ -611,13 +617,13 @@ export const RoomScreen = ({
           </VStack>
           <VStack space="xs">
             <Text size="sm" className="text-muted-foreground">
-              كلمة السر
+              {tt('room.passwordLabel')}
             </Text>
             <Input>
               <InputField
                 value={entryPassword}
                 onChangeText={setEntryPassword}
-                placeholder="كلمة السر التي أنشأها المضيف"
+                placeholder={tt('rooms.passHostHint')}
                 secureTextEntry
                 autoCorrect={false}
                 maxLength={64}
@@ -637,7 +643,7 @@ export const RoomScreen = ({
               className="rounded-md border border-border px-4 py-2"
               focusedClassName={TV_FOCUS_BORDER_CLASSNAME}
             >
-              <Text className="text-foreground">إلغاء</Text>
+              <Text className="text-foreground">{tt('rooms.cancel')}</Text>
             </Focusable>
             <Focusable
               onPress={() => void submitEntry()}
@@ -646,7 +652,7 @@ export const RoomScreen = ({
             >
               {joining ? <Spinner size="small" color="#ffffff" /> : null}
               <Text bold className="text-primary-foreground">
-                {joining ? 'جاري الدخول…' : 'دخول'}
+                {joining ? tt('rooms.joining') : tt('rooms.enter')}
               </Text>
             </Focusable>
           </HStack>
@@ -660,19 +666,19 @@ export const RoomScreen = ({
       <Box className="flex-1 items-center justify-center bg-background px-8">
         <Icon as={Users} size="xl" className="mb-3 text-muted-foreground" />
         <Text bold className="text-foreground">
-          {joinError ? joinError : 'انتهت الغرفة'}
+          {joinError ? joinError : tt('room.ended')}
         </Text>
         <Text size="sm" className="mt-2 text-center text-muted-foreground">
           {joinError
-            ? 'تحقق من اسم الغرفة وحاول مرة أخرى.'
-            : 'المضيف أغلق الغرفة أو انقطع الاتصال.'}
+            ? tt('room.err.checkName')
+            : tt('room.err.hostClosed')}
         </Text>
         <Focusable
           onPress={() => navigation.goBack()}
           className="mt-5 rounded-md border border-border px-5 py-2"
           focusedClassName={TV_FOCUS_BORDER_CLASSNAME}
         >
-          <Text className="text-foreground">رجوع</Text>
+          <Text className="text-foreground">{tt('room.back')}</Text>
         </Focusable>
       </Box>
     );
@@ -709,7 +715,7 @@ export const RoomScreen = ({
         >
           <Icon as={LogOut} size="sm" className="text-destructive" />
           <Text size="sm" bold className="text-destructive">
-            خروج
+            {tt('room.leave')}
           </Text>
         </Focusable>
         <VStack className="items-center">
@@ -722,7 +728,7 @@ export const RoomScreen = ({
             </Heading>
           </HStack>
           <Text size="2xs" className="text-muted-foreground">
-            {role === 'host' ? 'أنت المضيف' : 'أنت ضيف'} ·{' '}
+            {role === 'host' ? tt('room.youHost') : tt('room.youGuest')} ·{' '}
             {memberCountLabel(room.members.length)}
           </Text>
         </VStack>
@@ -789,17 +795,17 @@ export const RoomScreen = ({
             <VStack className="flex-1 items-center justify-center px-6">
               <Spinner size="large" color="#E50914" />
               <Text bold className="mt-3 text-foreground">
-                {room.browsing ? 'المضيف يختار محتوى…' : 'بانتظار اختيار المضيف'}
+                {room.browsing ? tt('room.browsing') : tt('room.waitingHost')}
               </Text>
               <Text size="xs" className="mt-1 text-center text-muted-foreground">
-                سيبدأ العرض تلقائياً عند اختيار الفيلم أو المسلسل.
+                {tt('room.autoStart')}
               </Text>
             </VStack>
           ) : noSource ? (
             <VStack className="flex-1 items-center justify-center px-6">
               <Icon as={VideoOff} size="xl" className="text-muted-foreground" />
               <Text bold className="mt-3 text-foreground">
-                لا يوجد رابط بث متاح
+                {tt('room.noStream')}
               </Text>
               <HStack space="sm" className="mt-4">
                 <Focusable
@@ -808,7 +814,7 @@ export const RoomScreen = ({
                   focusedClassName={TV_FOCUS_BORDER_CLASSNAME}
                 >
                   <Text bold className="text-primary-foreground">
-                    إعادة المحاولة
+                    {tt('room.retry')}
                   </Text>
                 </Focusable>
                 {role === 'host' && (
@@ -817,7 +823,7 @@ export const RoomScreen = ({
                     className="rounded-md border border-border px-4 py-2"
                     focusedClassName={TV_FOCUS_BORDER_CLASSNAME}
                   >
-                    <Text className="text-foreground">اختيار محتوى آخر</Text>
+                    <Text className="text-foreground">{tt('room.pickOther')}</Text>
                   </Focusable>
                 )}
               </HStack>
@@ -836,23 +842,23 @@ export const RoomScreen = ({
                 />
               </Focusable>
               <Text bold size="lg" className="text-foreground">
-                لا يوجد فيديو حالياً
+                {tt('room.noVideo')}
               </Text>
               <Text size="sm" className="mt-1 text-center text-muted-foreground">
                 {role === 'host'
-                  ? 'اختر فيلماً أو مسلسلاً لمشاهدته مع أصدقائك'
-                  : 'بانتظار أن يختار المضيف فيلماً أو مسلسلاً'}
+                  ? tt('room.hostPickHint')
+                  : tt('room.guestPickHint')}
               </Text>
             </VStack>
           ) : resolving ? (
             <VStack className="flex-1 items-center justify-center px-6">
               <Spinner size="large" color="#E50914" />
               <Text className="mt-3 text-muted-foreground">
-                {tryingName ? `جاري التجربة عبر ${tryingName}…` : 'جاري إيجاد رابط البث…'}
+                {tryingName ? tt('room.tryingVia', { server: tryingName }) : tt('room.findingStream')}
               </Text>
               {triedServerIds.size > 0 && (
                 <Text size="xs" className="mt-1 text-muted-foreground">
-                  عبر {activeServer.name}
+                  {tt('room.via', { server: activeServer.name })}
                 </Text>
               )}
             </VStack>
@@ -875,16 +881,16 @@ export const RoomScreen = ({
           <VStack className="min-w-0 flex-1">
             <Text bold numberOfLines={1} className="text-foreground">
               {lobby
-                ? 'غرفة جديدة — جاهزة للدردشة'
+                ? tt('room.newChatRoom')
                 : (content?.title ?? '—')}
             </Text>
             {!lobby && (
               <Text size="xs" className="text-muted-foreground">
                 {type === 'tv' && season != null && episode != null
-                  ? `موسم ${season} · حلقة ${episode}`
+                  ? tt('room.seasonEpisode', { s: season, e: episode })
                   : type === 'tv'
-                    ? 'مسلسل'
-                    : 'فيلم'}
+                    ? tt('media.tv')
+                    : tt('media.movie')}
                 {' · ' + (activeServer?.name ?? '')}
               </Text>
             )}
@@ -896,7 +902,7 @@ export const RoomScreen = ({
               focusedClassName={TV_FOCUS_BORDER_CLASSNAME}
             >
               <Text size="xs" className="text-foreground">
-                {lobby ? 'اختيار' : 'تغيير'}
+                {lobby ? tt('room.pick') : tt('room.change')}
               </Text>
             </Focusable>
           )}
@@ -914,10 +920,10 @@ export const RoomScreen = ({
                 className="text-muted-foreground"
               />
               <Text bold className="mt-2 text-foreground">
-                لا رسائل في هذه الجلسة بعد
+                {tt('room.noMessages')}
               </Text>
               <Text size="xs" className="mt-1 text-muted-foreground">
-                كن أول من يشارك رسالة
+                {tt('room.beFirst')}
               </Text>
             </VStack>
           ) : (
@@ -949,7 +955,7 @@ export const RoomScreen = ({
                 <InputField
                   value={draft}
                   onChangeText={setDraft}
-                  placeholder="اكتب رسالة…"
+                  placeholder={tt('room.chatPlaceholder')}
                   placeholderTextColor="#8c8c8c"
                   maxLength={200}
                   returnKeyType="send"
@@ -1025,7 +1031,7 @@ export const RoomScreen = ({
             >
               <HStack className="items-center justify-between">
                 <Text bold className="text-foreground">
-                  إرسال تفاعل
+                  {tt('room.sendReaction')}
                 </Text>
                 <Focusable
                   onPress={() => setReactionPickerOpen(false)}
@@ -1067,7 +1073,7 @@ export const RoomScreen = ({
             <Box className="w-full max-w-md rounded-2xl bg-card p-5">
               <HStack className="mb-4 items-center justify-between">
                 <Heading size="lg" bold className="text-foreground">
-                  الأعضاء ({room.members.length})
+                  {tt('room.membersWith', { n: room.members.length })}
                 </Heading>
                 <Focusable
                   onPress={() => setMembersOpen(false)}
@@ -1090,23 +1096,23 @@ export const RoomScreen = ({
                         <VStack className="min-w-0 flex-1">
                           <Text bold numberOfLines={1} className="text-foreground">
                             {member.displayName}
-                            {isMe ? ' (أنت)' : ''}
+                            {isMe ? tt('room.youSuffix') : ''}
                           </Text>
                           <HStack space="xs" className="mt-0.5 items-center">
                             {isHost ? (
                               <HStack space="xs" className="items-center">
                                 <Icon as={Crown} size="xs" className="text-primary" />
                                 <Text size="xs" className="text-primary">
-                                  المضيف
+                                  {tt('rooms.host')}
                                 </Text>
                               </HStack>
                             ) : member.canControl ? (
                               <Text size="xs" className="text-muted-foreground">
-                                يستطيع التحكم
+                                {tt('room.canControl')}
                               </Text>
                             ) : (
                               <Text size="xs" className="text-muted-foreground">
-                                متابع فقط
+                                {tt('room.followsOnly')}
                               </Text>
                             )}
                           </HStack>
@@ -1120,7 +1126,7 @@ export const RoomScreen = ({
                             focusedClassName={TV_FOCUS_BORDER_CLASSNAME}
                           >
                             <Text size="xs" bold className="text-primary">
-                              {member.canControl ? 'سحب التحكم' : 'منح التحكم'}
+                              {member.canControl ? tt('room.revokeControl') : tt('room.grantControl')}
                             </Text>
                           </Focusable>
                         )}
@@ -1149,10 +1155,10 @@ export const RoomScreen = ({
           <Box className="flex-1 items-center justify-center px-6">
             <Box className="w-full max-w-md rounded-2xl bg-card p-5">
               <Heading size="lg" bold className="mb-2 text-foreground">
-                مغادرة الغرفة
+                {tt('room.leaveDialogTitle')}
               </Heading>
               <Text size="sm" className="mb-4 text-muted-foreground">
-                أنت مضيف الغرفة — اختر كيف تريد الخروج:
+                {tt('room.leaveHostHint')}
               </Text>
               <VStack space="sm">
                 <Focusable
@@ -1162,10 +1168,10 @@ export const RoomScreen = ({
                 >
                   <VStack className="items-center">
                     <Text bold className="text-white">
-                      إنهاء الغرفة للجميع
+                      {tt('room.endForEveryone')}
                     </Text>
                     <Text size="xs" className="text-white/80">
-                      تنتهي الجلسة ويخرج الجميع وتُحذف الغرفة نهائياً
+                      {tt('room.endDetail')}
                     </Text>
                   </VStack>
                 </Focusable>
@@ -1177,10 +1183,10 @@ export const RoomScreen = ({
                   >
                     <VStack className="items-center">
                       <Text bold className="text-foreground">
-                        مغادرة ونقل الاستضافة
+                        {tt('room.leaveTransfer')}
                       </Text>
                       <Text size="xs" className="text-muted-foreground">
-                        يصبح «{hostHeir.displayName}» المضيف وتبقى الجلسة مستمرة
+                        {tt('room.transferDetail', { name: hostHeir.displayName })}
                       </Text>
                     </VStack>
                   </Focusable>
@@ -1191,7 +1197,7 @@ export const RoomScreen = ({
                   focusedClassName={TV_FOCUS_BORDER_CLASSNAME}
                 >
                   <Text bold className="text-foreground">
-                    إلغاء
+                    {tt('rooms.cancel')}
                   </Text>
                 </Focusable>
               </VStack>

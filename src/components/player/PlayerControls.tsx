@@ -1,3 +1,4 @@
+import { useLanguage } from '@/src/i18n';
 import { Pressable, StyleSheet } from 'react-native';
 import { LinearGradient } from 'expo-linear-gradient';
 import {
@@ -145,6 +146,7 @@ export const PlayerControls = ({
   brightness,
   onBrightnessChange,
 }: PlayerControlsProps) => {
+  const { tt } = useLanguage();
   const progress = duration > 0 ? currentTime / duration : 0;
   const showBrightness =
     !compact &&
@@ -193,12 +195,12 @@ export const PlayerControls = ({
           {!compact && !!subtitle && (
             <Text size="xs" className="text-muted-foreground">
               {subtitle}
-              {partyLocked ? ' · تابع للمضيف' : ''}
+              {partyLocked ? tt('pc.hostClock') : ''}
             </Text>
           )}
           {!compact && partyLocked && !subtitle && (
             <Text size="xs" className="text-muted-foreground">
-              تابع للمضيف — اطلب من المضيف منحك التحكم
+              {tt('pc.lockedHint')}
             </Text>
           )}
         </VStack>

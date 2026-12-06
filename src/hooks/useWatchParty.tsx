@@ -1,3 +1,4 @@
+import { t } from '@/src/i18n';
 import {
   createContext,
   useCallback,
@@ -233,15 +234,15 @@ export const WatchPartyProvider = ({ children }: { children: React.ReactNode }) 
         if (msg.type === 'role') {
           setHostNotice(
             msg.role === 'host'
-              ? 'أصبحت مضيف الغرفة — لك كامل التحكم'
-              : 'لم تعد مضيف الغرفة',
+              ? t('room.hostNotice.host')
+              : t('room.hostNotice.notHost'),
           );
         }
         if (msg.type === 'granted') {
           setHostNotice(
             msg.canControl
-              ? 'منحك المضيف التحكم بالفيديو'
-              : 'سحب المضيف منك التحكم',
+              ? t('room.hostNotice.granted')
+              : t('room.hostNotice.revoked'),
           );
         }
         if (msg.type === 'ended') {

@@ -92,6 +92,7 @@ import { PartyLobbyModal } from '@/src/components/party/PartyLobbyModal';
 import { WatchPartyIntroModal } from '@/src/components/party/WatchPartyIntroModal';
 import { partyContentFromItem } from '@/src/party/content';
 import { useWatchParty } from '@/src/hooks/useWatchParty';
+import { useLanguage } from '@/src/i18n';
 import {
   useContinueWatching,
   type ContinueWatchingEntry,
@@ -136,6 +137,7 @@ export const DetailScreen = ({
   const { settings: subtitleSettings } = useSubtitleSettings();
 
   const { enabled: partyEnabled, room: partyRoom } = useWatchParty();
+  const { tt } = useLanguage();
   const { getProgress } = useContinueWatching();
   const [partyOpen, setPartyOpen] = useState(false);
   const [partyIntroOpen, setPartyIntroOpen] = useState(false);
@@ -932,7 +934,7 @@ export const DetailScreen = ({
               onPress={playMain}
             >
               <ButtonIcon as={Play} className="text-background" />
-              <ButtonText className="text-background">Play</ButtonText>
+              <ButtonText className="text-background">{tt('detail.play')}</ButtonText>
             </Button>
           )}
 
@@ -985,14 +987,14 @@ export const DetailScreen = ({
           <HStack className="mt-2 justify-around">
             <ActionIcon
               icon={isInList(item) ? Check : Plus}
-              label="My List"
+              label={tt('detail.myList')}
               onPress={() => toggle(item)}
             />
-            <ActionIcon icon={Share2} label="Share" onPress={onShare} />
+            <ActionIcon icon={Share2} label={tt('detail.share')} onPress={onShare} />
             {partyEnabled && !coming.comingSoon && (
               <ActionIcon
                 icon={Users}
-                label="Watch party"
+                label={tt('detail.watchParty')}
                 onPress={() =>
                   partyRoom ? setPartyOpen(true) : setPartyIntroOpen(true)
                 }
@@ -1005,18 +1007,18 @@ export const DetailScreen = ({
         <HStack space="lg" className="mt-6 border-b border-border px-4">
           {!movie && (
             <TabButton
-              label="Episodes"
+              label={tt('detail.episodes')}
               active={tab === 'episodes'}
               onPress={() => setTab('episodes')}
             />
           )}
           <TabButton
-            label="Trailers & More"
+            label={tt('detail.trailersMore')}
             active={tab === 'trailers'}
             onPress={() => setTab('trailers')}
           />
           <TabButton
-            label="More Like This"
+            label={tt('detail.moreLikeThis')}
             active={tab === 'similar'}
             onPress={() => setTab('similar')}
           />

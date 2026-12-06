@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { FlatList, useWindowDimensions } from 'react-native';
 import { useNavigation } from '@react-navigation/native';
 import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
+import { useLanguage } from '@/src/i18n';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Search as SearchIcon } from 'lucide-react-native';
 import { Box } from '@/components/ui/box';
@@ -35,6 +36,7 @@ const interleave = <T,>(a: T[], b: T[]): T[] => {
 };
 
 export const SearchScreen = () => {
+  const { tt } = useLanguage();
   const navigation = useNavigation<Nav>();
   const insets = useSafeAreaInsets();
   const { width } = useWindowDimensions();
@@ -121,7 +123,7 @@ export const SearchScreen = () => {
           <InputIcon as={SearchIcon} />
         </InputSlot>
         <InputField
-          placeholder="Search movies & TV shows"
+          placeholder={tt('search.placeholder')}
           value={query}
           onChangeText={setQuery}
           autoCorrect={false}
@@ -155,7 +157,7 @@ export const SearchScreen = () => {
           ListHeaderComponent={
             showTrending && data.length ? (
               <Heading size="lg" className="mb-3 text-foreground">
-                Trending now
+                {tt('search.trending')}
               </Heading>
             ) : null
           }

@@ -11,6 +11,7 @@ import { Text } from '@/components/ui/text';
 import { Icon } from '@/components/ui/icon';
 import { Focusable } from '@/src/components/Focusable';
 import { TV_FOCUS_BORDER_CLASSNAME } from '@/src/utils/tv';
+import { useLanguage } from '@/src/i18n';
 import { PartyLobbyModal } from '@/src/components/party/PartyLobbyModal';
 import { partyContentFromItem } from '@/src/party/content';
 import type { ContinueWatchingEntry } from '@/src/hooks/useContinueWatching';
@@ -75,6 +76,7 @@ export const WatchModeSheet = ({
   onSolo,
 }: WatchModeSheetProps) => {
   const navigation = useNavigation<Nav>();
+  const { tt } = useLanguage();
   // `resume` keeps the saved position; `over` restarts from the beginning.
   const [lobbyMode, setLobbyMode] = useState<'resume' | 'over'>('resume');
   const [lobbyOpen, setLobbyOpen] = useState(false);
@@ -143,22 +145,24 @@ export const WatchModeSheet = ({
                 </Heading>
                 <Text size="sm" className="text-muted-foreground">
                   {entry
-                    ? `وقفت عند ${at}${
-                        entry.season != null && entry.episode != null
-                          ? ` — الموسم ${entry.season} الحلقة ${entry.episode}`
-                          : ''
-                      }`
-                    : 'كيف تريد المشاهدة؟'}
+                    ? tt('watchmode.stoppedAt', { at }) +
+                      (entry.season != null && entry.episode != null
+                        ? tt('watchmode.seasonEpisodeAt', {
+                            s: entry.season,
+                            e: entry.episode,
+                          })
+                        : '')
+                    : tt('watchmode.howTo')}
                 </Text>
 
                 <Text size="xs" bold className="mt-4 text-muted-foreground">
-                  متابعة المشاهدة
+                  {tt('watchmode.resumeGroup')}
                 </Text>
                 <VStack space="sm">
                   {renderRow(
                     'resume-solo',
                     Play,
-                    `متابعة — مشاهدة فردية (من ${at})`,
+                    tt('watchmode.resumeSolo', { at }),
                     undefined,
                     () => {
                       if (!entry) return;
@@ -175,21 +179,21 @@ export const WatchModeSheet = ({
                   {renderRow(
                     'resume-room',
                     Users,
-                    `متابعة — بغرفة مع أصدقاء (من ${at})`,
+                    tt('watchmode.resumeRoom', { at }),
                     undefined,
                     () => openRoom('resume'),
                   )}
                 </VStack>
 
                 <Text size="xs" bold className="mt-4 text-muted-foreground">
-                  من البداية
+                  {tt('watchmode.overGroup')}
                 </Text>
                 <VStack space="sm">
-                  {renderRow('over-solo', RotateCcw, 'من البداية — مشاهدة فردية', undefined, () => {
+                  {renderRow('over-solo', RotateCcw, tt('watchmode.overSolo'), undefined, () => {
                     onClose();
                     onSolo({});
                   })}
-                  {renderRow('over-room', Users, 'من البداية — بغرفة مع أصدقاء', undefined, () =>
+                  {renderRow('over-room', Users, tt('watchmode.overRoom'), undefined, () =>
                     openRoom('over'),
                   )}
                 </VStack>

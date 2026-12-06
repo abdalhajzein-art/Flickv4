@@ -22,6 +22,7 @@ import { Spinner } from '@/components/ui/spinner';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Focusable } from '@/src/components/Focusable';
 import { useWatchParty } from '@/src/hooks/useWatchParty';
+import { useLanguage } from '@/src/i18n';
 import { WATCH_PARTY_CONFIG } from '@/src/config/env';
 import { PARTY_DISPLAY_NAME_MAX } from '@/src/party/displayName';
 import {
@@ -60,6 +61,7 @@ const posterUrl = (entry: RoomHistoryEntry): string | null => {
 export const RoomsScreen = () => {
   const insets = useSafeAreaInsets();
   const navigation = useNavigation<Nav>();
+  const { tt } = useLanguage();
   const isFocused = useIsFocused();
   const {
     enabled,
@@ -151,7 +153,7 @@ export const RoomsScreen = () => {
       setRoomPassword('');
       navigation.navigate('Room', {});
     } catch (e) {
-      setError(e instanceof Error ? e.message : 'تعذر إنشاء الغرفة.');
+      setError(e instanceof Error ? e.message : tt('rooms.err.create'));
     } finally {
       setBusy(false);
     }
@@ -183,12 +185,12 @@ export const RoomsScreen = () => {
         setActiveBanner(null);
         navigation.navigate('Room', { roomName: joined.name });
       } catch (e) {
-        const message = e instanceof Error ? e.message : 'تعذر الانضمام.';
+        const message = e instanceof Error ? e.message : tt('party.err.joinFailed');
         setJoinError(message);
         // The room is gone — a dead ephemeral room leaves no trace: drop
         // the history entry that pointed at it (manually typed passwords
         // were never in the history list anyway).
-        if (message.includes('لا توجد غرفة')) {
+        if (message.includes('لا توجد غرفة') || message.includes('No room with')) {
           setHistory((prev) =>
             prev.filter((e) => e.password.trim() !== password),
           );
@@ -262,7 +264,7 @@ export const RoomsScreen = () => {
       <HStack space="sm" className="items-center px-4 pb-2 pt-3">
         <Icon as={Users} size="lg" className="text-primary" />
         <Heading size="2xl" bold className="text-foreground">
-          الغرف
+          {tt('rooms.heading')}
         </Heading>
       </HStack>
 
@@ -273,7 +275,7 @@ export const RoomsScreen = () => {
         {!enabled ? (
           <Box className="mt-6 rounded-xl border border-border bg-card px-4 py-6">
             <Text className="text-center text-muted-foreground">
-              الغرف غير مفعّلة — أضف EXPO_PUBLIC_WATCH_PARTY_URL في ملف .env.
+              {tt('rooms.disabled')}
             </Text>
           </Box>
         ) : (
@@ -287,14 +289,14 @@ export const RoomsScreen = () => {
                 <Icon as={Video} size="lg" className="text-primary" />
                 <VStack className="min-w-0 flex-1 px-3">
                   <Text bold className="text-foreground">
-                    الغرفة «{activeRoom.name || activeRoom.code}» نشطة
+                    {tt('rooms.activeRoom', { name: activeRoom.name || activeRoom.code })}
                   </Text>
                   <Text size="xs" numberOfLines={1} className="text-muted-foreground">
-                    {activeRoom.content.title || 'غرفة دردشة — لم يُختر فيلم بعد'}
+                    {activeRoom.content.title || tt('rooms.chatRoom')}
                   </Text>
                 </VStack>
                 <Text size="sm" bold className="text-primary">
-                  عودة
+                  {tt('rooms.back')}
                 </Text>
               </Focusable>
             )}
@@ -311,7 +313,7 @@ export const RoomsScreen = () => {
                 <HStack space="sm" className="items-center">
                   <Icon as={Plus} size="lg" className="text-primary-foreground" />
                   <Text bold size="lg" className="text-primary-foreground">
-                    إنشاء غرفة
+                    {tt('rooms.createTitle')}
                   </Text>
                 </HStack>
               </Focusable>
@@ -326,7 +328,7 @@ export const RoomsScreen = () => {
                 <HStack space="sm" className="items-center">
                   <Icon as={Users} size="lg" className="text-foreground" />
                   <Text bold size="lg" className="text-foreground">
-                    انضمام
+                    {tt('rooms.join')}
                   </Text>
                 </HStack>
               </Focusable>
@@ -340,21 +342,21 @@ export const RoomsScreen = () => {
                 <Icon as={Zap} size="sm" className="text-primary" />
                 <VStack className="min-w-0 flex-1 px-3">
                   <Text bold size="sm" className="text-foreground">
-                    غرفتك «{activeBanner.name}» ما زالت نشطة
+                    {tt('rooms.activeBanner', { name: activeBanner.name })}
                   </Text>
                   <Text size="xs" className="text-muted-foreground">
-                    اضغط للعودة إليها فوراً
+                    {tt('rooms.tapBack')}
                   </Text>
                 </VStack>
                 <Text size="sm" bold className="text-primary">
-                  عودة
+                  {tt('rooms.back')}
                 </Text>
               </Pressable>
             )}
 
             <HStack space="sm" className="mb-3 items-center justify-between">
               <Text size="sm" bold className="text-muted-foreground">
-                الغرف السابقة
+                {tt('rooms.featured')}
               </Text>
               {history.length > 0 && (
                 <Pressable
@@ -364,7 +366,7 @@ export const RoomsScreen = () => {
                   <HStack space="xs" className="items-center">
                     <Icon as={Trash2} size="xs" className="text-muted-foreground" />
                     <Text size="xs" className="text-muted-foreground">
-                      مسح
+                      {tt('rooms.clear')}
                     </Text>
                   </HStack>
                 </Pressable>
@@ -374,7 +376,7 @@ export const RoomsScreen = () => {
             {history.length === 0 ? (
               <Box className="rounded-xl border border-border bg-card px-4 py-6">
                 <Text size="sm" className="text-center text-muted-foreground">
-                  لا توجد غرف سابقة بعد — أنشئ غرفة أو انضم بالاسم.
+                  {tt('rooms.empty')}
                 </Text>
               </Box>
             ) : (
@@ -408,19 +410,19 @@ export const RoomsScreen = () => {
                       </Box>
                       <VStack className="min-w-0 flex-1 px-3">
                         <Text bold numberOfLines={1} className="text-foreground">
-                          {entry.name || entry.title || 'غرفة دردشة'}
+                          {entry.name || entry.title || tt('rooms.chatOnly')}
                         </Text>
                         <HStack space="xs" className="flex-wrap items-center">
                           {entry.wasHost ? (
                             <HStack space="xs" className="items-center">
                               <Icon as={Crown} size="xs" className="text-primary" />
                               <Text size="xs" className="text-muted-foreground">
-                                مضيف
+                                {tt('rooms.host')}
                               </Text>
                             </HStack>
                           ) : (
                             <Text size="xs" className="text-muted-foreground">
-                              ضيف
+                              {tt('rooms.guest')}
                             </Text>
                           )}
                           {entry.locked ? (
@@ -447,7 +449,7 @@ export const RoomsScreen = () => {
                           />
                         </Focusable>
                         <Text size="sm" bold className="text-primary">
-                          دخول
+                          {tt('rooms.enter')}
                         </Text>
                       </HStack>
                     </Focusable>
@@ -469,18 +471,18 @@ export const RoomsScreen = () => {
         <Box className="flex-1 items-center justify-center bg-black/70 px-6">
           <Box className="w-full max-w-md rounded-2xl bg-card p-5">
             <Heading size="lg" bold className="mb-4 text-foreground">
-              إنشاء غرفة
+              {tt('rooms.createTitle')}
             </Heading>
             <VStack space="md">
               <VStack space="xs">
                 <Text size="sm" className="text-muted-foreground">
-                  اسمك
+                  {tt('rooms.yourName')}
                 </Text>
                 <Input>
                   <InputField
                     value={nameDraft}
                     onChangeText={setNameDraft}
-                    placeholder="يظهر لبقية الأعضاء"
+                    placeholder={tt('rooms.nameHint')}
                     autoCorrect={false}
                     maxLength={PARTY_DISPLAY_NAME_MAX}
                     editable={!busy}
@@ -489,13 +491,13 @@ export const RoomsScreen = () => {
               </VStack>
               <VStack space="xs">
                 <Text size="sm" className="text-muted-foreground">
-                  اسم الغرفة
+                  {tt('rooms.roomName')}
                 </Text>
                 <Input>
                   <InputField
                     value={roomName}
                     onChangeText={setRoomName}
-                    placeholder="مثال: سينما الجمعة"
+                    placeholder={tt('rooms.nameExample')}
                     autoCorrect={false}
                     maxLength={ROOM_NAME_MAX}
                     editable={!busy}
@@ -503,18 +505,18 @@ export const RoomsScreen = () => {
                   />
                 </Input>
                 <Text size="xs" className="text-muted-foreground">
-                  أصدقاؤك ينضمون بهذا الاسم — اختر شيئاً سهل التذكر.
+                  {tt('rooms.nameHelp')}
                 </Text>
               </VStack>
               <VStack space="xs">
                 <Text size="sm" className="text-muted-foreground">
-                  كلمة السر (إلزامية)
+                  {tt('rooms.passwordReq')}
                 </Text>
                 <Input>
                   <InputField
                     value={roomPassword}
                     onChangeText={setRoomPassword}
-                    placeholder="سيستخدمها أصدقاؤك للدخول"
+                    placeholder={tt('rooms.passHint')}
                     secureTextEntry
                     autoCorrect={false}
                     maxLength={64}
@@ -523,8 +525,7 @@ export const RoomsScreen = () => {
                   />
                 </Input>
                 <Text size="xs" className="text-muted-foreground">
-                  كل غرفة محمية بكلمة سر — شاركها مع من تريد دخولهم. الغرفة
-                  تبدأ بدون فيلم، واختر المحتوى من داخلها لاحقاً.
+                  {tt('rooms.passHelp')}
                 </Text>
               </VStack>
               {error ? (
@@ -538,7 +539,7 @@ export const RoomsScreen = () => {
                   className="rounded-md border border-border px-4 py-2"
                   focusedClassName={TV_FOCUS_BORDER_CLASSNAME}
                 >
-                  <Text className="text-foreground">إلغاء</Text>
+                  <Text className="text-foreground">{tt('rooms.cancel')}</Text>
                 </Focusable>
                 <Focusable
                   onPress={() => void onCreate()}
@@ -548,7 +549,7 @@ export const RoomsScreen = () => {
                   <HStack space="xs" className="items-center">
                     {busy ? <Spinner size="small" color="#ffffff" /> : null}
                     <Text bold className="text-primary-foreground">
-                      {busy ? 'جاري الإنشاء…' : 'إنشاء'}
+                      {busy ? tt('rooms.creating') : tt('rooms.createAction')}
                     </Text>
                   </HStack>
                 </Focusable>
@@ -568,18 +569,18 @@ export const RoomsScreen = () => {
         <Box className="flex-1 items-center justify-center bg-black/70 px-6">
           <Box className="w-full max-w-md rounded-2xl bg-card p-5">
             <Heading size="lg" bold className="mb-4 text-foreground">
-              الانضمام إلى غرفة
+              {tt('rooms.joinTitle')}
             </Heading>
             <VStack space="md">
               <VStack space="xs">
                 <Text size="sm" className="text-muted-foreground">
-                  اسمك
+                  {tt('rooms.yourName')}
                 </Text>
                 <Input>
                   <InputField
                     value={nameDraft}
                     onChangeText={setNameDraft}
-                    placeholder="يظهر لبقية الأعضاء"
+                    placeholder={tt('rooms.nameHint')}
                     autoCorrect={false}
                     maxLength={PARTY_DISPLAY_NAME_MAX}
                     editable={!busy}
@@ -588,13 +589,13 @@ export const RoomsScreen = () => {
               </VStack>
               <VStack space="xs">
                 <Text size="sm" className="text-muted-foreground">
-                  كلمة سر الغرفة
+                  {tt('rooms.roomPassword')}
                 </Text>
                 <Input>
                   <InputField
                     value={joinPassword}
                     onChangeText={setJoinPassword}
-                    placeholder="الكلمة التي أنشأها المضيف — هي معرّف الغرفة"
+                    placeholder={tt('rooms.passHint2')}
                     secureTextEntry
                     autoCorrect={false}
                     maxLength={64}
@@ -603,7 +604,7 @@ export const RoomsScreen = () => {
                   />
                 </Input>
                 <Text size="xs" className="text-muted-foreground">
-                  الغرفة تُعرف بكلمة سرها — لا تحتاج كتابة اسم الغرفة.
+                  {tt('rooms.passHelp2')}
                 </Text>
               </VStack>
               {joinError ? (
@@ -617,7 +618,7 @@ export const RoomsScreen = () => {
                   className="rounded-md border border-border px-4 py-2"
                   focusedClassName={TV_FOCUS_BORDER_CLASSNAME}
                 >
-                  <Text className="text-foreground">إلغاء</Text>
+                  <Text className="text-foreground">{tt('rooms.cancel')}</Text>
                 </Focusable>
                 <Focusable
                   onPress={() => void onJoin()}
@@ -627,7 +628,7 @@ export const RoomsScreen = () => {
                   <HStack space="xs" className="items-center">
                     {busy ? <Spinner size="small" color="#ffffff" /> : null}
                     <Text bold className="text-primary-foreground">
-                      {busy ? 'جاري الدخول…' : 'دخول'}
+                      {busy ? tt('rooms.joining') : tt('rooms.enter')}
                     </Text>
                   </HStack>
                 </Focusable>

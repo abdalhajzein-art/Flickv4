@@ -24,6 +24,7 @@ import { GenreGrid } from '@/src/components/GenreGrid';
 import { useHomeData } from '@/src/hooks/useHomeData';
 import { useMyList } from '@/src/hooks/useMyList';
 import { useContinueWatching, type ContinueWatchingEntry } from '@/src/hooks/useContinueWatching';
+import { useLanguage } from '@/src/i18n';
 import {
   WatchModeSheet,
   type WatchModeSoloOptions,
@@ -48,6 +49,7 @@ export const HomeScreen = () => {
   const { items: myList, isInList, toggle } = useMyList();
   const { entries: continueWatching, remove: removeContinue } =
     useContinueWatching();
+  const { tt } = useLanguage();
 
   // Row-scoped selection mode: long-pressing a card in "Continue Watching"
   // only affects that row (and same for "My List"). Users tap "Done" in the
@@ -139,7 +141,7 @@ export const HomeScreen = () => {
         <VStack space="lg" className="items-center">
           <Text className="text-center text-muted-foreground">{error}</Text>
           <Button variant="outline" onPress={refresh} isDisabled={refreshing}>
-            <ButtonText>{refreshing ? 'Retrying…' : 'Try again'}</ButtonText>
+            <ButtonText>{refreshing ? tt('home.retrying') : tt('home.tryAgain')}</ButtonText>
           </Button>
         </VStack>
       </Center>
@@ -215,7 +217,7 @@ export const HomeScreen = () => {
 
           {continueItems.length > 0 && (
             <ContentRow
-              title="Continue Watching"
+              title={tt('home.continueWatching')}
               data={continueItems}
               deviceKind={deviceKind}
               screenWidth={width}
@@ -226,7 +228,7 @@ export const HomeScreen = () => {
               onEnterSelection={() => setCwSelecting(true)}
               onExitSelection={() => setCwSelecting(false)}
               onConfirmDelete={(item) => removeContinue(item)}
-              confirmTitle="Remove from Continue Watching?"
+              confirmTitle={tt('home.removeConfirm')}
             />
           )}
 

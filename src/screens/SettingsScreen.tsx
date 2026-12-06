@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import { Modal, StyleSheet } from 'react-native';
 import { useNavigation } from '@react-navigation/native';
 import type { CompositeNavigationProp } from '@react-navigation/native';
 import type { BottomTabNavigationProp } from '@react-navigation/bottom-tabs';
@@ -14,6 +15,7 @@ import {
   Info,
   Globe,
   Heart,
+  Languages,
   MonitorPlay,
   Ratio,
   Server as ServerIcon,
@@ -47,6 +49,7 @@ import { useFinishedMovies } from '@/src/hooks/useFinishedMovies';
 import { usePlayerDebugSettings } from '@/src/hooks/usePlayerDebugSettings';
 import { usePlaybackSettings } from '@/src/hooks/usePlaybackSettings';
 import { useWatchParty } from '@/src/hooks/useWatchParty';
+import { useLanguage, type LanguagePref } from '@/src/i18n';
 import { PARTY_DISPLAY_NAME_MAX } from '@/src/party/displayName';
 import { formatMemoryGb } from '@/src/utils/deviceRecommendations';
 import { TV_FOCUS_BORDER_CLASSNAME } from '@/src/utils/tv';
@@ -70,14 +73,26 @@ export const SettingsScreen = () => {
   const { settings: subtitleSettings } = useSubtitleSettings();
   const { preference: videoQuality } = useVideoQuality();
   const { aspect: videoAspect } = useVideoAspect();
+  const { pref: languagePref, setPref: setLanguagePref, language, tt } =
+    useLanguage();
   const subtitleLangLabel = getLanguageLabel(subtitleSettings.defaultLanguage);
   const videoQualityLabel = getQualityLabel(videoQuality);
   const videoAspectLabel = getAspectLabel(videoAspect);
   const { region } = useCatalogRegion();
   const regionName = getRegionName(region);
   const [updaterOpen, setUpdaterOpen] = useState(false);
+  const [languageOpen, setLanguageOpen] = useState(false);
   const { displayName, setDisplayName } = useWatchParty();
   const [nameDraft, setNameDraft] = useState(displayName);
+
+  const languagePrefLabel =
+    languagePref === 'system'
+      ? `${tt('settings.languageSystem')} — ${
+          language === 'ar' ? tt('settings.languageArabic') : tt('settings.languageEnglish')
+        }`
+      : languagePref === 'ar'
+        ? tt('settings.languageArabic')
+        : tt('settings.languageEnglish');
 
   useEffect(() => {
     setNameDraft(displayName);
@@ -86,7 +101,7 @@ export const SettingsScreen = () => {
   return (
     <Box className="flex-1 bg-background" style={{ paddingTop: insets.top }}>
       <Heading size="2xl" bold className="mb-6 mt-4 px-4 text-foreground">
-        Settings
+        {tt('settings.heading')}
       </Heading>
 
       <ScrollView
@@ -96,19 +111,19 @@ export const SettingsScreen = () => {
         <VStack space="sm" className="px-4">
           <MenuRow
             icon={Users}
-            label="Watch party rooms"
-            value="Create or join a room"
+            label={tt('settings.watchPartyRooms')}
+            value={tt('settings.createOrJoin')}
             onPress={() => navigation.navigate('Rooms')}
           />
           <HStack className="items-center rounded-lg bg-card px-4 py-4">
             <Icon as={User} className="text-foreground" />
             <VStack className="ml-3 flex-1">
-              <Text className="text-foreground">Watch party name</Text>
+              <Text className="text-foreground">{tt('settings.partyName')}</Text>
               <Input className="mt-2">
                 <InputField
                   value={nameDraft}
                   onChangeText={setNameDraft}
-                  placeholder="Shown in chat and reactions"
+                  placeholder={tt('settings.partyNameHint')}
                   maxLength={PARTY_DISPLAY_NAME_MAX}
                   autoCorrect={false}
                   onBlur={() => {
@@ -122,74 +137,92 @@ export const SettingsScreen = () => {
             </VStack>
           </HStack>
           <MenuRow
+            icon={Languages}
+            label={tt('settings.language')}
+            value={languagePrefLabel}
+            onPress={() => setLanguageOpen(true)}
+          />
+          <MenuRow
             icon={ServerIcon}
-            label="Playback server"
+            label={tt('settings.playbackServer')}
             value={activeServer.name}
             onPress={() => navigation.navigate('ServerSettings')}
           />
           <MenuRow
             icon={Globe}
-            label="Catalog region"
+            label={tt('settings.catalogRegion')}
             value={regionName}
             onPress={() => navigation.navigate('RegionSettings')}
           />
           <MenuRow
             icon={MonitorPlay}
-            label="Video quality"
-            value={`Preferred: ${videoQualityLabel}`}
+            label={tt('settings.videoQuality')}
+            value={tt('settings.preferred', { v: videoQualityLabel })}
             onPress={() => navigation.navigate('VideoQualitySettings')}
           />
           <MenuRow
             icon={Ratio}
-            label="Video aspect"
+            label={tt('settings.videoAspect')}
             value={videoAspectLabel}
             onPress={() => navigation.navigate('VideoAspectSettings')}
           />
           <MenuRow
             icon={Captions}
-            label="Subtitles"
-            value={`Default: ${subtitleLangLabel}`}
+            label={tt('settings.subtitles')}
+            value={tt('settings.defaultWith', { v: subtitleLangLabel })}
             onPress={() => navigation.navigate('SubtitleSettings')}
           />
           <MenuRow
             icon={Gauge}
-            label="Buffering"
-            value={`${effectiveForwardBufferSeconds}s${forwardBufferSeconds == null ? ' · Auto' : ''} · ${formatMemoryGb(deviceTotalMemory)} RAM`}
+            label={tt('settings.buffering')}
+            value={`${effectiveForwardBufferSeconds}s${forwardBufferSeconds == null ? ` · ${tt('settings.auto')}` : ''} · ${formatMemoryGb(deviceTotalMemory)} GB ${tt('settings.ram')}`}
             onPress={() => navigation.navigate('PlaybackPerformance')}
           />
           <MenuRow
             icon={CheckCircle2}
-            label="Finished movies"
-            value={`${finishedMovies.length} completed`}
+            label={tt('settings.finishedMovies')}
+            value={tt('settings.completedCount', { n: finishedMovies.length })}
             onPress={() => navigation.navigate('FinishedMovies')}
           />
           <MenuRow
             icon={Download}
-            label="Check for updates"
-            value={`Current version: v${updateService.getCurrentVersion()}`}
+            label={tt('settings.checkUpdates')}
+            value={tt('settings.currentVersion', {
+              v: updateService.getCurrentVersion(),
+            })}
             onPress={() => setUpdaterOpen(true)}
           />
           <MenuRow
             icon={Info}
-            label="Disclaimer"
-            value="About content sources & third-party servers"
+            label={tt('settings.disclaimer')}
+            value={tt('settings.disclaimerValue')}
             onPress={() => navigation.navigate('Disclaimer')}
           />
           <MenuRow
             icon={Heart}
-            label="Credits"
-            value="Attributions for TMDB, Wyzie & more"
+            label={tt('settings.credits')}
+            value={tt('settings.creditsValue')}
             onPress={() => navigation.navigate('Credits')}
           />
           <SwitchRow
             icon={Bug}
-            label="Debug video player"
-            hint="Show the stream-finder webpage, never time out, and play video directly in it instead of handing off to the built-in player, 3rd party players may have ads"
+            label={tt('settings.debugPlayer')}
+            hint={tt('settings.debugHint')}
             value={scraperDebugEnabled}
             onToggle={setScraperDebugEnabled}
           />
         </VStack>
       </ScrollView>
+
+      <LanguagePickerDialog
+        visible={languageOpen}
+        pref={languagePref}
+        onSelect={(next) => {
+          setLanguagePref(next);
+          setLanguageOpen(false);
+        }}
+        onClose={() => setLanguageOpen(false)}
+      />
 
       <UpdateModal
         visible={updaterOpen}
@@ -272,3 +305,56 @@ const SwitchRow = ({
     </HStack>
   </Focusable>
 );
+
+/** Three-way language picker: system default / Arabic / English. */
+const LanguagePickerDialog = ({
+  visible,
+  pref,
+  onSelect,
+  onClose,
+}: {
+  visible: boolean;
+  pref: LanguagePref;
+  onSelect: (next: LanguagePref) => void;
+  onClose: () => void;
+}) => {
+  const { tt } = useLanguage();
+  const options: { key: LanguagePref; label: string }[] = [
+    { key: 'system', label: tt('settings.languageSystem') },
+    { key: 'ar', label: tt('settings.languageArabic') },
+    { key: 'en', label: tt('settings.languageEnglish') },
+  ];
+  return (
+    <Modal visible={visible} transparent animationType="fade" onRequestClose={onClose}>
+      <Box className="flex-1 bg-background/80" style={StyleSheet.absoluteFill}>
+        <Box className="flex-1 items-center justify-center px-6">
+          <Box className="w-full max-w-sm rounded-2xl bg-card p-5">
+            <VStack space="sm">
+              <Heading size="md" bold className="text-foreground">
+                {tt('settings.language')}
+              </Heading>
+              {options.map((o) => (
+                <Focusable
+                  key={o.key}
+                  onPress={() => onSelect(o.key)}
+                  hasTVPreferredFocus={o.key === pref}
+                  className={`w-full flex-row items-center justify-between rounded-xl border px-4 py-3 ${
+                    o.key === pref ? 'border-primary/60 bg-primary/10' : 'border-border bg-background/40'
+                  }`}
+                  focusedClassName={TV_FOCUS_BORDER_CLASSNAME}
+                >
+                  <Text bold={o.key === pref} className="text-foreground">
+                    {o.label}
+                  </Text>
+                  {o.key === pref ? (
+                    <Icon as={CheckCircle2} size="sm" className="text-primary" />
+                  ) : null}
+                </Focusable>
+              ))}
+            </VStack>
+          </Box>
+        </Box>
+      </Box>
+    </Modal>
+  );
+};
