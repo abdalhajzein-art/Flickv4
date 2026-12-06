@@ -841,7 +841,10 @@ export class FirebasePartyClient {
             [`members/${me}`]: null,
           });
         } else {
-          await this.rtdb('DELETE', `parties/${code}`);
+          // Last one out — the room dies with me: the node is deleted and
+          // `ended` is emitted so this device's history trace dies too.
+          await this.rtdb('DELETE', `parties/${code}`).catch(() => {});
+          this.emit({ type: 'ended', reason: 'The room has ended.', code });
         }
       } else {
         await this.rtdb('PATCH', `parties/${code}`, {
@@ -868,6 +871,10 @@ export class FirebasePartyClient {
     this.isHost = false;
     if (code) {
       await this.rtdb('DELETE', `parties/${code}`).catch(() => {});
+      // The node is gone — announce the death so every listener (this
+      // device included) erases its local history trace immediately: a
+      // dead ephemeral room must leave no trace at all.
+      this.emit({ type: 'ended', reason: 'The room has ended.', code });
     }
   }
 
@@ -1001,8 +1008,13 @@ export class FirebasePartyClient {
     if (snap == null) {
       this.stopTimers();
       this.stopped = true;
+      const deadKey = this.code;
       this.code = null;
-      this.emit({ type: 'ended', reason: 'The room has ended.' });
+      this.emit({
+        type: 'ended',
+        reason: 'The room has ended.',
+        code: deadKey ?? undefined,
+      });
       return;
     }
 
@@ -1024,7 +1036,11 @@ export class FirebasePartyClient {
       if (deadKey) {
         void this.rtdb('DELETE', `parties/${deadKey}`).catch(() => {});
       }
-      this.emit({ type: 'ended', reason: 'انتهت صلاحية الغرفة — غاب المضيف.' });
+      this.emit({
+        type: 'ended',
+        reason: 'انتهت صلاحية الغرفة — غاب المضيف.',
+        code: deadKey ?? undefined,
+      });
       return;
     }
 

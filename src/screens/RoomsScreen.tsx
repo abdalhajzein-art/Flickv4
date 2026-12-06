@@ -185,6 +185,15 @@ export const RoomsScreen = () => {
       } catch (e) {
         const message = e instanceof Error ? e.message : 'تعذر الانضمام.';
         setJoinError(message);
+        // The room is gone — a dead ephemeral room leaves no trace: drop
+        // the history entry that pointed at it (manually typed passwords
+        // were never in the history list anyway).
+        if (message.includes('لا توجد غرفة')) {
+          setHistory((prev) =>
+            prev.filter((e) => e.password.trim() !== password),
+          );
+          void removeRoomFromHistory(password);
+        }
       } finally {
         setBusy(false);
       }

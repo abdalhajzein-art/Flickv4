@@ -28,6 +28,7 @@ import {
   getActiveRoom,
   saveActiveRoom,
 } from '@/src/party/activeRoom';
+import { removeRoomFromHistoryByCode } from '@/src/party/roomHistory';
 import {
   deviceDisplayName,
   getPartyDisplayName,
@@ -251,6 +252,10 @@ export const WatchPartyProvider = ({ children }: { children: React.ReactNode }) 
           setChat([]);
           clientRef.current = null;
           void clearActiveRoom();
+          // A dead ephemeral room leaves no trace — erase the Rooms tab
+          // history entry too (host ended for everyone / last member
+          // out / node gone). Live rooms keep their entry for re-entry.
+          if (msg.code) void removeRoomFromHistoryByCode(msg.code);
         }
         if (msg.type === 'error') setError(msg.message);
         for (const listener of listenersRef.current) listener(msg);

@@ -92,6 +92,18 @@ export const removeRoomFromHistory = async (password: string): Promise<void> => 
   await writeAll(entries.filter((e) => e.code !== code));
 };
 
+/** Removes a room from history by its password-derived KEY — used when a
+ *  room dies (host ended it for everyone / last member out / node gone)
+ *  so a dead ephemeral room leaves no trace, not even in the Rooms list.
+ *  Live rooms (host left via transfer) keep their entry for re-entry. */
+export const removeRoomFromHistoryByCode = async (
+  code: string,
+): Promise<void> => {
+  if (!code) return;
+  const entries = await readAll();
+  await writeAll(entries.filter((e) => e.code !== code));
+};
+
 export const clearRoomHistory = async (): Promise<void> => {
   await AsyncStorage.removeItem(STORAGE_KEY).catch(() => {});
 };

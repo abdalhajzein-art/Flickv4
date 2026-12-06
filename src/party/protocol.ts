@@ -253,7 +253,10 @@ export type ServerMessage =
   /** The host granted (or revoked) my playback control. */
   | { type: 'granted'; canControl: boolean }
   | { type: 'error'; message: string }
-  | { type: 'ended'; reason: string };
+  /** The room died (host ended it / last member out / node gone).
+   *  `code` lets every listener erase its local history trace — a dead
+   *  ephemeral room must leave no trace, not even in the Rooms list. */
+  | { type: 'ended'; reason: string; code?: string };
 
 export const predictedHostTime = (clock: PartyClock, now = Date.now()): number => {
   if (clock.paused) return clock.positionSeconds;
