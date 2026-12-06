@@ -167,13 +167,18 @@ export const PlayerScreen = ({
 
   // Orientation: hard-force landscape for the player; restore on leave.
   // Also hide the Android navigation bar for immersive playback.
+  // `cancelled` kills the force's retry loop on unmount — backing out
+  // before the stream resolves used to let a late retry re-lock the
+  // whole app landscape after the restore already ran.
   useEffect(() => {
-    forceLandscape();
+    let cancelled = false;
+    void forceLandscape(() => cancelled);
     if (Platform.OS === 'android') {
       NavigationBar.setHidden(true);
     }
     return () => {
-      restoreOrientation();
+      cancelled = true;
+      void restoreOrientation();
       if (Platform.OS === 'android') {
         NavigationBar.setHidden(false);
       }

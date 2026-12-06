@@ -415,10 +415,13 @@ export const RoomScreen = ({
   // Expanding rotates the video to landscape right away; collapsing locks
   // the vertical room back to portrait. Both transitions are deterministic —
   // no free-rotation drift in between. Cleanup also covers unmounting while
-  // expanded.
+  // expanded, and `cancelled` stops any in-flight force retry from
+  // re-locking landscape AFTER the collapse/unmount lock ran.
   useEffect(() => {
     if (!fullscreen) return undefined;
-    void forceLandscape();
+    let cancelled = false;
+    const isCancelled = () => cancelled;
+    void forceLandscape(isCancelled);
     // SELF-HEAL: a few Android OEM layers re-apply a portrait orientation
     // some moments after our lock (ROM rotation services, PiP transition
     // bookkeeping, saved-state restore), which made the expanded player
@@ -431,10 +434,11 @@ export const RoomScreen = ({
         o === ScreenOrientation.Orientation.PORTRAIT_UP ||
         o === ScreenOrientation.Orientation.PORTRAIT_DOWN
       ) {
-        void forceLandscape();
+        void forceLandscape(isCancelled);
       }
     });
     return () => {
+      cancelled = true;
       sub.remove();
       void lockPortrait();
     };

@@ -23,6 +23,7 @@ import { TabNavigator } from './TabNavigator';
 import { PartyLinkHandler } from '@/src/components/party/PartyLinkHandler';
 import { PartySessionBar } from '@/src/components/party/PartySessionBar';
 import { isTablet } from '@/src/utils/responsive';
+import { restoreOrientation } from '@/src/utils/orientation';
 import type { RootStackParamList } from './types';
 
 const Stack = createNativeStackNavigator<RootStackParamList>();
@@ -52,7 +53,18 @@ export const AppNavigator = () => {
   const [routeName, setRouteName] = useState<string | undefined>();
   const syncRoute = () => {
     if (!navigationRef.isReady()) return;
-    setRouteName(navigationRef.getCurrentRoute()?.name);
+    const current = navigationRef.getCurrentRoute()?.name;
+    setRouteName(current);
+    // ORIENTATION WATCHDOG: the player's landscape lock is app-global,
+    // and a late force-retry could land AFTER the unmount restore (the
+    // user backed out during startup), leaving the WHOLE app sideways
+    // with no way to recover. Every navigation to a non-playback screen
+    // re-asserts the app's default orientation — the stuck state heals
+    // on the very first back-navigation. The Room screen manages its own
+    // portrait/landscape (vertical room + fullscreen toggle).
+    if (current !== 'Player' && current !== 'Room') {
+      void restoreOrientation();
+    }
   };
 
   return (

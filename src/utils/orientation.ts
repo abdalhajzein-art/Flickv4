@@ -44,14 +44,35 @@ const isLandscapeOrientation = (
  * relayouts the whole screen), which left the player portrait or made it
  * flip landscape→portrait. Re-checking after the dust settles keeps the
  * outcome deterministic.
+ *
+ * CANCELLATION: the retry loop outlives the screen that started it —
+ * backing out DURING the player's startup used to cancel the unmount
+ * restore and then re-lock landscape app-wide, leaving the whole app
+ * stuck sideways. `isCancelled` is checked between awaits and right
+ * after each lock: a cancelled caller stops retrying, and a late lock
+ * that landed after the unmount restore is immediately undone.
  */
-export const forceLandscape = async (): Promise<void> => {
+export const forceLandscape = async (
+  isCancelled?: () => boolean,
+): Promise<void> => {
   for (let attempt = 0; attempt < 3; attempt++) {
+    if (isCancelled?.()) return;
     try {
       await ScreenOrientation.lockAsync(
         ScreenOrientation.OrientationLock.LANDSCAPE,
       );
+      // Cancellation arrived while the lock was in flight: the unmount
+      // cleanup may have restored portrait BEFORE this lock landed —
+      // undo it so a dead screen can't leave the whole app landscape.
+      if (isCancelled?.()) {
+        await restoreOrientation();
+        return;
+      }
       const orientation = await ScreenOrientation.getOrientationAsync();
+      if (isCancelled?.()) {
+        await restoreOrientation();
+        return;
+      }
       if (isLandscapeOrientation(orientation)) return;
     } catch {
       // Ignore — some environments (simulators) reject locks.
