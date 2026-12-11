@@ -25,6 +25,7 @@ import {
   parseTitleHints,
   seasonDigitAfterName,
 } from '../tmdbBridge';
+import { isArabicOriginContent } from '../strategy';
 import type {
   ExtractorLink,
   ProviderLoadResponse,
@@ -51,6 +52,48 @@ const MAX_MOVIE_SEC = 12600;
 /** Titles that mean "this is a clip/song/promo", not a full episode. */
 const CLIP_NOISE =
   /شارة|أغنيه|اغنيه|أغنية|استعراض|مقتطف|لقطات|تقرير|مقابلة|بودكاست|رأي|تحليل|إعلان|اعلان|مقطع|كليب/i;
+
+/**
+ * v3.1.0 — the DUB GATE (بوابة المدبلج). An ARABIC-ORIGINAL show is
+ * never a dub: an upload or channel carrying مدبلج for an Arabic-origin
+ * request is, by definition, OTHER content. The ليل field report
+ * (live-audited from this sandbox): a Turkish-dubbed series' channel
+ * («مسلسل فضيلة وبناتها الجزء الثاني مدبلج عربي», owner x2dabzs) titles
+ * EVERY episode «مسلسل ليل الحلقه (N» — the title passes every
+ * name/episode/duration gate because the uploader SEO-farms the wanted
+ * show's name — and the only surviving tell was مدبلج in the CHANNEL
+ * name. Foreign-origin shows keep their مدبلج uploads: dubbed-to-Arabic
+ * IS their product (فضيلة وبناتها itself resolves fine when wanted).
+ */
+const DUBBED_RE = /مدبلج/i;
+
+/** v3.1.0 — exported for the v3.1.0 regression suite. */
+export const isWrongContentDub = (
+  title: string,
+  channel: string,
+  meta: TmdbMeta,
+): boolean =>
+  isArabicOriginContent(meta) &&
+  (DUBBED_RE.test(title) || DUBBED_RE.test(channel));
+
+/**
+ * v3.1.0 — the YEAR GATE. A title carrying a 19xx/20xx year that
+ * conflicts with TMDB's year (±1, the same tolerance the site lane's
+ * scorer uses) is a different-era upload of a same-named show. Uploads
+ * rarely carry years, so this only fires on the conflicting minority —
+ * the ليل البنفسج look-alike class that DOES carry years in titles.
+ * Exported for the regression suite.
+ */
+const YEAR_TOKEN_RE = /\b((?:19|20)\d{2})\b/;
+
+export const yearConflicts = (
+  title: string,
+  meta: TmdbMeta,
+): boolean => {
+  if (!meta.year) return false;
+  const m = YEAR_TOKEN_RE.exec(title);
+  return m != null && Math.abs(Number(m[1]) - meta.year) > 1;
+};
 
 interface DmApiVideo {
   id: string;
@@ -243,6 +286,12 @@ export const dailymotionProvider: TmdbDirectProvider = {
         // part marker when it is 1-5 and NOT the start of a longer number
         // ("الحلقة 1 1080p" / "الحلقة 12 2024" stay legal titles).
         if (SPLIT_PART_RE.test(video.title)) continue;
+        // v3.1.0 — the DUB + YEAR gates (see their docs above): an
+        // Arabic-origin request never accepts a مدبلج upload, and a
+        // title carrying a conflicting production year is another era's
+        // same-named show.
+        if (isWrongContentDub(video.title, video.channel, meta)) continue;
+        if (yearConflicts(video.title, meta)) continue;
         // v2.6.38 — STRICT containment (fallbackTitleMatches): a
         // DIFFERENT show whose name merely CONTAINS ours ("ليل البنفسج"
         // for "ليل") must never match again.
@@ -379,6 +428,11 @@ const sweepChannelCatalogs = async (
   // channels with a single clip are exactly that, clips).
   const hitsByOwner = new Map<string, { channel: string; verified: boolean; hits: number }>();
   for (const v of broad) {
+    // v3.1.0 — the dub gate first (see isWrongContentDub): a مدبلج farm
+    // channel must not even COUNT as a hit owner — the ليل spam channel
+    // carried 20 «مسلسل ليل الحلقه (N» titles and would otherwise win the
+    // ≥2-hits filter, then waste the catalog request on guaranteed rejects.
+    if (isWrongContentDub(v.title, v.channel, meta)) continue;
     if (
       !fallbackTitleMatches(v.title, showName, {
         mediaType: 'tv',
@@ -420,6 +474,9 @@ const sweepChannelCatalogs = async (
       if (video.duration < minSec || video.duration > maxSec) continue;
       if (CLIP_NOISE.test(video.title)) continue;
       if (SPLIT_PART_RE.test(video.title)) continue;
+      // v3.1.0 — the dub + year gates, same law as the episode-query pass.
+      if (isWrongContentDub(video.title, video.channel, meta)) continue;
+      if (yearConflicts(video.title, meta)) continue;
       if (
         !fallbackTitleMatches(video.title, showName, {
           mediaType: 'tv',

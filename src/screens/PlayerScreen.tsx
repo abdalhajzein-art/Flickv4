@@ -32,6 +32,12 @@ import {
 import { useProviderLinks, providerLinkId } from '@/src/hooks/useProviderLinks';
 import { probeFirstHealthy, markLinkDead } from '@/src/providers/linkHealth';
 import {
+  getPinnedSource,
+  pinPreferredOrder,
+  pinSource,
+  shouldHoldForPinnedSource,
+} from '@/src/providers/sourceMemory';
+import {
   linkHeaders,
   type ExtractorLink,
   type TmdbMeta,
@@ -342,6 +348,13 @@ export const PlayerScreen = ({
     (pick: SourcePick) => {
       const uri = pick.variant?.uri ?? pick.link.url;
       setActiveLinkId(providerLinkId(pick.link));
+      // v3.1.0 — STICKY SOURCE MEMORY: this is the single choke point
+      // every pick flows through (auto-play, failover walk, manual chip /
+      // source-sheet / quality picks), so it is where the show's chain
+      // is recorded: the source that just started serving THIS series is
+      // the series' source — the next episode's auto-play prefers it
+      // instead of re-rolling the provider dice (the ليل report).
+      pinSource(item.id, pick.link.source);
       const isHls = pick.link.type === 'hls' || !!pick.variant;
       // Allow (re)play even if a previous cycle gave up (noSource) or a
       // different source already played — manual picks always win.
@@ -360,7 +373,7 @@ export const PlayerScreen = ({
       );
       publishHostSource(uri, isHls ? 'hls' : 'file', pick.link.source);
     },
-    [finish, publishHostSource],
+    [finish, publishHostSource, item.id],
   );
 
   // Auto-play the best provider link as soon as the first one lands,
@@ -384,12 +397,33 @@ export const PlayerScreen = ({
     if (resolvedRef.current || source) return;
     if (providerAutoPlayedRef.current) return;
     if (!providerLinksState.links.length) return;
+    // v3.1.0 — STICKY SOURCE: the show's pinned source leads the probe
+    // order. The ليل report: E1 played from عرب سيد, then E8's auto-play
+    // re-rolled the provider dice and flipped to a higher-quality
+    // Dailymotion upload (another show's SEO-farmed titles) — because
+    // nothing remembered which source was already serving this series.
+    // While the pinned provider is still searching and has delivered no
+    // links, HOLD: its links are one wave away and the dice stay down.
+    const pinnedSource = getPinnedSource(item.id);
+    if (
+      shouldHoldForPinnedSource(
+        providerLinksState.links,
+        pinnedSource,
+        providerLinksState.progress,
+      )
+    ) {
+      return;
+    }
+    const orderedLinks = pinPreferredOrder(
+      providerLinksState.links,
+      pinnedSource,
+    );
     // Re-arm while the probe found nothing healthy: mark the attempt as
     // pending (not played) so a later links update retries. Cap the
     // wait at ~3 rounds so a fully-dead resolve still surfaces an
     // actionable state instead of spinning forever.
     const attempt = ++autoPlayAttemptRef.current;
-    void probeFirstHealthy(providerLinksState.links, 4)
+    void probeFirstHealthy(orderedLinks, 4)
       .catch(() => null)
       .then((healthy) => {
         if (resolvedRef.current || source) return;
@@ -411,8 +445,8 @@ export const PlayerScreen = ({
           // Last chance: probe the WHOLE list, not just the top 4 — a
           // deep-ranked live link must not be buried by 4 dead 720p ones.
           void probeFirstHealthy(
-            providerLinksState.links,
-            providerLinksState.links.length,
+            orderedLinks,
+            orderedLinks.length,
           )
             .catch(() => null)
             .then((deep) => {
@@ -433,7 +467,7 @@ export const PlayerScreen = ({
         // else: stay pending — the next links update re-probes.
       });
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [providerLinksState.links, playingDownloaded]);
+  }, [providerLinksState.links, providerLinksState.progress, playingDownloaded]);
 
   // Every provider finished with zero playable links (and nothing ever
   // played) — surface the empty state with a retry.
@@ -570,10 +604,13 @@ export const PlayerScreen = ({
       if (source && typeof source.uri === 'string') {
         markLinkDead(source.uri);
       }
-      const remaining = [
-        ...providerLinksState.links,
-        ...rescuedLinksRef.current,
-      ].filter(
+      // v3.1.0 — STICKY SOURCE in the walk too: the pinned source's
+      // remaining candidates (other qualities of the same upload) lead
+      // the hunt before any other provider's links.
+      const remaining = pinPreferredOrder(
+        [...providerLinksState.links, ...rescuedLinksRef.current],
+        getPinnedSource(item.id),
+      ).filter(
         (link) => !failedLinkIdsRef.current.has(providerLinkId(link)),
       );
       if (!remaining.length) {
@@ -601,10 +638,10 @@ export const PlayerScreen = ({
           probed.forEach((l) =>
             failedLinkIdsRef.current.add(providerLinkId(l)),
           );
-          const stillLeft = [
-            ...providerLinksState.links,
-            ...rescuedLinksRef.current,
-          ].filter(
+          const stillLeft = pinPreferredOrder(
+            [...providerLinksState.links, ...rescuedLinksRef.current],
+            getPinnedSource(item.id),
+          ).filter(
             (link) => !failedLinkIdsRef.current.has(providerLinkId(link)),
           );
           if (stillLeft.length) {
@@ -615,7 +652,7 @@ export const PlayerScreen = ({
           runYoutubeRescue(resumeFromSeconds);
         });
     },
-    [activeLinkId, providerLinksState.links, playProviderLink, runYoutubeRescue],
+    [activeLinkId, providerLinksState.links, playProviderLink, runYoutubeRescue, item.id],
   );
 
   /** Distinct quality options for the in-player drawer: one entry per
