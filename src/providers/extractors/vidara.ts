@@ -29,9 +29,15 @@ interface VidaraStreamResponse {
   subtitles?: { label?: string; url?: string; lang?: string }[] | null;
 }
 
-/** `https://vidara.to/e/ABC123` (also matches the rotating mirror hosts —
- *  the page embeds MIRROR_ORIGIN of the same /api/stream contract). */
-const VIDARA_PATH_RE = /\/(?:e|embed-)([A-Za-z0-9]{6,20})/;
+/** `https://vidara.to/e/ABC123` — v3.2.0: the LIVE shape carries a SLASH
+ *  between `e` and the code (`/e/dfrkIWehbx9eb`); the pre-3.2.0 pattern
+ *  expected `/e<code>` glued, so `VIDARA_PATH_RE.exec(path)` matched
+ *  NOTHING, `extract()` returned before the API call, and MySeed's
+ *  «سيرفر 1» never emitted — the app was left with the single native
+ *  cdn.makeup link as a one-point-of-failure (the بخمس ارواح
+ *  «يبدأ ثم يفشل فوراً» report: no alternate server to fail over to).
+ *  Both the old glued form and the embed- form stay legal. */
+const VIDARA_PATH_RE = /\/(?:e|embed-)\/?([A-Za-z0-9]{6,20})/;
 
 export const vidaraExtractor: HostExtractor = {
   matches: (url) =>

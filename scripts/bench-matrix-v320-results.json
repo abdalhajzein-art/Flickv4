@@ -1,0 +1,858 @@
+[
+  {
+    "show": "ستيلتو",
+    "episode": 1,
+    "tag": "user-report",
+    "year": "2022",
+    "episodes": null,
+    "arabseedLinks": [
+      {
+        "quality": 480,
+        "name": "MySeed · سيرفر ماي سيد المباشر · 480p"
+      }
+    ],
+    "mycimaLinks": [],
+    "dailymotionLinks": [],
+    "youtubeEngineLinks": 0,
+    "youtubeCandidates": 2,
+    "statuses": {
+      "arabseed": "done",
+      "mycima": "done",
+      "dailymotion": "done",
+      "youtube": "done"
+    },
+    "engineHealthy": 1,
+    "wallMs": 9853
+  },
+  {
+    "show": "ليل",
+    "episode": 1,
+    "tag": "user-report",
+    "year": "2025",
+    "episodes": 90,
+    "arabseedLinks": [
+      {
+        "quality": 480,
+        "name": "MySeed · سيرفر ماي سيد المباشر · 480p"
+      }
+    ],
+    "mycimaLinks": [],
+    "dailymotionLinks": [],
+    "youtubeEngineLinks": 0,
+    "youtubeCandidates": 1,
+    "statuses": {
+      "arabseed": "done",
+      "mycima": "done",
+      "dailymotion": "done",
+      "youtube": "done"
+    },
+    "engineHealthy": 1,
+    "wallMs": 15693
+  },
+  {
+    "show": "ليل",
+    "episode": 30,
+    "tag": "user-report",
+    "year": "2025",
+    "episodes": 90,
+    "arabseedLinks": [
+      {
+        "quality": 480,
+        "name": "MySeed · سيرفر ماي سيد المباشر · 480p"
+      },
+      {
+        "quality": 0,
+        "name": "Vidara"
+      }
+    ],
+    "mycimaLinks": [],
+    "dailymotionLinks": [],
+    "youtubeEngineLinks": 0,
+    "youtubeCandidates": 3,
+    "statuses": {
+      "arabseed": "done",
+      "mycima": "done",
+      "dailymotion": "done",
+      "youtube": "done"
+    },
+    "engineHealthy": 2,
+    "wallMs": 6558
+  },
+  {
+    "show": "ليل",
+    "episode": 90,
+    "tag": "user-report",
+    "year": "2025",
+    "episodes": 90,
+    "arabseedLinks": [],
+    "mycimaLinks": [],
+    "dailymotionLinks": [],
+    "youtubeEngineLinks": 0,
+    "youtubeCandidates": 1,
+    "statuses": {
+      "arabseed": "done",
+      "mycima": "done",
+      "dailymotion": "done",
+      "youtube": "done"
+    },
+    "engineHealthy": 0,
+    "wallMs": 4658
+  },
+  {
+    "show": "بخمس ارواح",
+    "episode": 1,
+    "tag": "user-report",
+    "year": "2026",
+    "episodes": 30,
+    "arabseedLinks": [
+      {
+        "quality": 480,
+        "name": "MySeed · سيرفر ماي سيد المباشر · 480p"
+      },
+      {
+        "quality": 0,
+        "name": "Vidara"
+      }
+    ],
+    "mycimaLinks": [],
+    "dailymotionLinks": [],
+    "youtubeEngineLinks": 0,
+    "youtubeCandidates": 9,
+    "statuses": {
+      "arabseed": "done",
+      "mycima": "done",
+      "dailymotion": "done",
+      "youtube": "done"
+    },
+    "engineHealthy": 2,
+    "wallMs": 8457
+  },
+  {
+    "show": "كريستال",
+    "episode": 1,
+    "tag": "user-report",
+    "year": "2023",
+    "episodes": 90,
+    "arabseedLinks": [
+      {
+        "quality": 480,
+        "name": "MySeed · سيرفر ماي سيد المباشر · 480p"
+      }
+    ],
+    "mycimaLinks": [],
+    "dailymotionLinks": [],
+    "youtubeEngineLinks": 0,
+    "youtubeCandidates": 2,
+    "statuses": {
+      "arabseed": "done",
+      "mycima": "done",
+      "dailymotion": "done",
+      "youtube": "done"
+    },
+    "engineHealthy": 1,
+    "wallMs": 7269
+  },
+  {
+    "show": "كريستال",
+    "episode": 30,
+    "tag": "user-report",
+    "year": "2023",
+    "episodes": 90,
+    "arabseedLinks": [
+      {
+        "quality": 480,
+        "name": "MySeed · سيرفر ماي سيد المباشر · 480p"
+      }
+    ],
+    "mycimaLinks": [],
+    "dailymotionLinks": [],
+    "youtubeEngineLinks": 0,
+    "youtubeCandidates": 3,
+    "statuses": {
+      "arabseed": "done",
+      "mycima": "done",
+      "dailymotion": "done",
+      "youtube": "done"
+    },
+    "engineHealthy": 1,
+    "wallMs": 15382
+  },
+  {
+    "show": "كريستال",
+    "episode": 90,
+    "tag": "user-report",
+    "year": "2023",
+    "episodes": 90,
+    "arabseedLinks": [],
+    "mycimaLinks": [],
+    "dailymotionLinks": [],
+    "youtubeEngineLinks": 0,
+    "youtubeCandidates": 0,
+    "statuses": {
+      "arabseed": "done",
+      "mycima": "done",
+      "dailymotion": "done",
+      "youtube": "done"
+    },
+    "engineHealthy": 0,
+    "wallMs": 5165
+  },
+  {
+    "show": "ورود في تربة مالحة",
+    "episode": 1,
+    "tag": "user-report",
+    "year": "2002",
+    "episodes": 25,
+    "arabseedLinks": [],
+    "mycimaLinks": [],
+    "dailymotionLinks": [],
+    "youtubeEngineLinks": 0,
+    "youtubeCandidates": 1,
+    "statuses": {
+      "arabseed": "done",
+      "mycima": "done",
+      "dailymotion": "done",
+      "youtube": "done"
+    },
+    "engineHealthy": 0,
+    "wallMs": 6101
+  },
+  {
+    "show": "الزند - ذئب العاصي",
+    "episode": 1,
+    "tag": "modern",
+    "year": "2023",
+    "episodes": 30,
+    "arabseedLinks": [
+      {
+        "quality": 480,
+        "name": "MySeed · سيرفر ماي سيد المباشر · 480p"
+      }
+    ],
+    "mycimaLinks": [],
+    "dailymotionLinks": [],
+    "youtubeEngineLinks": 0,
+    "youtubeCandidates": 0,
+    "statuses": {
+      "arabseed": "done",
+      "mycima": "done",
+      "dailymotion": "done",
+      "youtube": "done"
+    },
+    "engineHealthy": 2,
+    "wallMs": 13167
+  },
+  {
+    "show": "سراب",
+    "episode": 1,
+    "tag": "modern",
+    "year": "2025",
+    "episodes": 10,
+    "arabseedLinks": [
+      {
+        "quality": 480,
+        "name": "MySeed · سيرفر ماي سيد المباشر · 480p"
+      }
+    ],
+    "mycimaLinks": [],
+    "dailymotionLinks": [],
+    "youtubeEngineLinks": 0,
+    "youtubeCandidates": 1,
+    "statuses": {
+      "arabseed": "done",
+      "mycima": "done",
+      "dailymotion": "done",
+      "youtube": "done"
+    },
+    "engineHealthy": 1,
+    "wallMs": 9066
+  },
+  {
+    "show": "رجال تحت الطربوش",
+    "episode": 1,
+    "tag": "golden",
+    "year": "2004",
+    "episodes": 28,
+    "arabseedLinks": [],
+    "mycimaLinks": [],
+    "dailymotionLinks": [
+      {
+        "quality": 720,
+        "name": "Dailymotion · Leen Art Production لين للإنتاج والتوزيع الفني"
+      },
+      {
+        "quality": 720,
+        "name": "Dailymotion · Toumeh Art Production"
+      }
+    ],
+    "youtubeEngineLinks": 0,
+    "youtubeCandidates": 3,
+    "statuses": {
+      "arabseed": "done",
+      "mycima": "done",
+      "dailymotion": "done",
+      "youtube": "done"
+    },
+    "engineHealthy": 2,
+    "wallMs": 21570
+  },
+  {
+    "show": "أحلام كبيرة",
+    "episode": 1,
+    "tag": "golden",
+    "year": "2004",
+    "episodes": 29,
+    "arabseedLinks": [],
+    "mycimaLinks": [],
+    "dailymotionLinks": [
+      {
+        "quality": 720,
+        "name": "Dailymotion · المسلسلات السورية"
+      },
+      {
+        "quality": 720,
+        "name": "Dailymotion · SYRIAN DRAMA"
+      }
+    ],
+    "youtubeEngineLinks": 0,
+    "youtubeCandidates": 3,
+    "statuses": {
+      "arabseed": "done",
+      "mycima": "done",
+      "dailymotion": "done",
+      "youtube": "done"
+    },
+    "engineHealthy": 2,
+    "wallMs": 23259
+  },
+  {
+    "show": "أهل الراية",
+    "episode": 1,
+    "tag": "golden",
+    "year": "2008",
+    "episodes": 31,
+    "arabseedLinks": [],
+    "mycimaLinks": [],
+    "dailymotionLinks": [],
+    "youtubeEngineLinks": 0,
+    "youtubeCandidates": 3,
+    "statuses": {
+      "arabseed": "done",
+      "mycima": "done",
+      "dailymotion": "done",
+      "youtube": "done"
+    },
+    "engineHealthy": 0,
+    "wallMs": 7985
+  },
+  {
+    "show": "الكندوش",
+    "episode": 1,
+    "tag": "golden",
+    "year": "2021",
+    "episodes": 31,
+    "arabseedLinks": [
+      {
+        "quality": 480,
+        "name": "MySeed · سيرفر ماي سيد المباشر · 480p"
+      }
+    ],
+    "mycimaLinks": [],
+    "dailymotionLinks": [],
+    "youtubeEngineLinks": 0,
+    "youtubeCandidates": 5,
+    "statuses": {
+      "arabseed": "done",
+      "mycima": "done",
+      "dailymotion": "done",
+      "youtube": "done"
+    },
+    "engineHealthy": 1,
+    "wallMs": 14617
+  },
+  {
+    "show": "تحت سابع أرض",
+    "episode": 1,
+    "tag": "golden",
+    "year": "2025",
+    "episodes": 30,
+    "arabseedLinks": [
+      {
+        "quality": 480,
+        "name": "MySeed · سيرفر ماي سيد المباشر · 480p"
+      }
+    ],
+    "mycimaLinks": [
+      {
+        "quality": 720,
+        "name": "MyCima · 720p"
+      }
+    ],
+    "dailymotionLinks": [],
+    "youtubeEngineLinks": 0,
+    "youtubeCandidates": 6,
+    "statuses": {
+      "arabseed": "done",
+      "mycima": "done",
+      "dailymotion": "done",
+      "youtube": "done"
+    },
+    "engineHealthy": 2,
+    "wallMs": 8366
+  },
+  {
+    "show": "عائلتي وأنا",
+    "episode": 1,
+    "tag": "golden",
+    "year": "2000",
+    "episodes": 33,
+    "arabseedLinks": [],
+    "mycimaLinks": [],
+    "dailymotionLinks": [
+      {
+        "quality": 720,
+        "name": "Dailymotion · Future Cinema & TV Productions المستقبل"
+      }
+    ],
+    "youtubeEngineLinks": 0,
+    "youtubeCandidates": 2,
+    "statuses": {
+      "arabseed": "done",
+      "mycima": "done",
+      "dailymotion": "done",
+      "youtube": "done"
+    },
+    "engineHealthy": 1,
+    "wallMs": 17599
+  },
+  {
+    "show": "خان الحرير",
+    "episode": 1,
+    "tag": "golden",
+    "year": "1996",
+    "episodes": 23,
+    "arabseedLinks": [],
+    "mycimaLinks": [],
+    "dailymotionLinks": [
+      {
+        "quality": 720,
+        "name": "Dailymotion · abdalhaj85"
+      }
+    ],
+    "youtubeEngineLinks": 0,
+    "youtubeCandidates": 2,
+    "statuses": {
+      "arabseed": "done",
+      "mycima": "done",
+      "dailymotion": "done",
+      "youtube": "done"
+    },
+    "engineHealthy": 1,
+    "wallMs": 19060
+  },
+  {
+    "show": "عصي الدمع",
+    "episode": 1,
+    "tag": "golden",
+    "year": "2005",
+    "episodes": 30,
+    "arabseedLinks": [],
+    "mycimaLinks": [],
+    "dailymotionLinks": [],
+    "youtubeEngineLinks": 0,
+    "youtubeCandidates": 2,
+    "statuses": {
+      "arabseed": "done",
+      "mycima": "done",
+      "dailymotion": "done",
+      "youtube": "done"
+    },
+    "engineHealthy": 0,
+    "wallMs": 5182
+  },
+  {
+    "show": "ليالي الصالحية",
+    "episode": 1,
+    "tag": "golden",
+    "year": "2004",
+    "episodes": 31,
+    "arabseedLinks": [],
+    "mycimaLinks": [],
+    "dailymotionLinks": [
+      {
+        "quality": 720,
+        "name": "Dailymotion · Aj for Art Production & Distribution"
+      },
+      {
+        "quality": 720,
+        "name": "Dailymotion · Watan Clips"
+      }
+    ],
+    "youtubeEngineLinks": 0,
+    "youtubeCandidates": 3,
+    "statuses": {
+      "arabseed": "done",
+      "mycima": "done",
+      "dailymotion": "done",
+      "youtube": "done"
+    },
+    "engineHealthy": 2,
+    "wallMs": 20742
+  },
+  {
+    "show": "بطل من هذا الزمان",
+    "episode": 1,
+    "tag": "golden",
+    "year": "1999",
+    "episodes": 39,
+    "arabseedLinks": [],
+    "mycimaLinks": [],
+    "dailymotionLinks": [
+      {
+        "quality": 720,
+        "name": "Dailymotion · sham media"
+      },
+      {
+        "quality": 720,
+        "name": "Dailymotion · sham media"
+      }
+    ],
+    "youtubeEngineLinks": 0,
+    "youtubeCandidates": 4,
+    "statuses": {
+      "arabseed": "done",
+      "mycima": "done",
+      "dailymotion": "done",
+      "youtube": "done"
+    },
+    "engineHealthy": 2,
+    "wallMs": 18715
+  },
+  {
+    "show": "مرايا",
+    "episode": 1,
+    "tag": "golden",
+    "year": "1982",
+    "episodes": 8,
+    "arabseedLinks": [],
+    "mycimaLinks": [],
+    "dailymotionLinks": [
+      {
+        "quality": 720,
+        "name": "Dailymotion · FG For Art Production فادي غازي للانتاج الفني"
+      },
+      {
+        "quality": 720,
+        "name": "Dailymotion · فيديوهات منوعة .. مسلسلات منوعة"
+      }
+    ],
+    "youtubeEngineLinks": 0,
+    "youtubeCandidates": 4,
+    "statuses": {
+      "arabseed": "done",
+      "mycima": "done",
+      "dailymotion": "done",
+      "youtube": "done"
+    },
+    "engineHealthy": 2,
+    "wallMs": 18765
+  },
+  {
+    "show": "كسر الخواطر",
+    "episode": 1,
+    "tag": "golden",
+    "year": "2006",
+    "episodes": 25,
+    "arabseedLinks": [],
+    "mycimaLinks": [],
+    "dailymotionLinks": [
+      {
+        "quality": 720,
+        "name": "Dailymotion · Toumeh Art Production"
+      },
+      {
+        "quality": 720,
+        "name": "Dailymotion · شبكة جميرا مون"
+      }
+    ],
+    "youtubeEngineLinks": 0,
+    "youtubeCandidates": 3,
+    "statuses": {
+      "arabseed": "done",
+      "mycima": "done",
+      "dailymotion": "done",
+      "youtube": "done"
+    },
+    "engineHealthy": 2,
+    "wallMs": 19698
+  },
+  {
+    "show": "أهل الغرام",
+    "episode": 1,
+    "tag": "golden",
+    "year": "2006",
+    "episodes": 28,
+    "arabseedLinks": [],
+    "mycimaLinks": [],
+    "dailymotionLinks": [
+      {
+        "quality": 720,
+        "name": "Dailymotion · Sama Art International"
+      }
+    ],
+    "youtubeEngineLinks": 0,
+    "youtubeCandidates": 3,
+    "statuses": {
+      "arabseed": "done",
+      "mycima": "done",
+      "dailymotion": "done",
+      "youtube": "done"
+    },
+    "engineHealthy": 1,
+    "wallMs": 19478
+  },
+  {
+    "show": "زوج الست",
+    "episode": 1,
+    "tag": "golden",
+    "year": "2005",
+    "episodes": 31,
+    "arabseedLinks": [],
+    "mycimaLinks": [],
+    "dailymotionLinks": [
+      {
+        "quality": 720,
+        "name": "Dailymotion · أيمن زيدان - Ayman Zeidan"
+      }
+    ],
+    "youtubeEngineLinks": 0,
+    "youtubeCandidates": 2,
+    "statuses": {
+      "arabseed": "done",
+      "mycima": "done",
+      "dailymotion": "done",
+      "youtube": "done"
+    },
+    "engineHealthy": 1,
+    "wallMs": 19377
+  },
+  {
+    "show": "الزير سالم",
+    "episode": 1,
+    "tag": "historical",
+    "year": "2000",
+    "episodes": 40,
+    "arabseedLinks": [],
+    "mycimaLinks": [],
+    "dailymotionLinks": [],
+    "youtubeEngineLinks": 0,
+    "youtubeCandidates": 1,
+    "statuses": {
+      "arabseed": "done",
+      "mycima": "done",
+      "dailymotion": "done",
+      "youtube": "done"
+    },
+    "engineHealthy": 0,
+    "wallMs": 5840
+  },
+  {
+    "show": "الزير سالم",
+    "episode": 30,
+    "tag": "historical",
+    "year": "2000",
+    "episodes": 40,
+    "arabseedLinks": [],
+    "mycimaLinks": [],
+    "dailymotionLinks": [],
+    "youtubeEngineLinks": 0,
+    "youtubeCandidates": 2,
+    "statuses": {
+      "arabseed": "done",
+      "mycima": "done",
+      "dailymotion": "done",
+      "youtube": "done"
+    },
+    "engineHealthy": 0,
+    "wallMs": 3996
+  },
+  {
+    "show": "الزير سالم",
+    "episode": 40,
+    "tag": "historical",
+    "year": "2000",
+    "episodes": 40,
+    "arabseedLinks": [],
+    "mycimaLinks": [],
+    "dailymotionLinks": [],
+    "youtubeEngineLinks": 0,
+    "youtubeCandidates": 3,
+    "statuses": {
+      "arabseed": "done",
+      "mycima": "done",
+      "dailymotion": "done",
+      "youtube": "done"
+    },
+    "engineHealthy": 0,
+    "wallMs": 3755
+  },
+  {
+    "show": "التغريبة الفلسطينية",
+    "episode": 1,
+    "tag": "historical",
+    "year": "2004",
+    "episodes": 31,
+    "arabseedLinks": [],
+    "mycimaLinks": [],
+    "dailymotionLinks": [
+      {
+        "quality": 720,
+        "name": "Dailymotion · Ahmad AbuHatab"
+      }
+    ],
+    "youtubeEngineLinks": 0,
+    "youtubeCandidates": 0,
+    "statuses": {
+      "arabseed": "done",
+      "mycima": "done",
+      "dailymotion": "done",
+      "youtube": "done"
+    },
+    "engineHealthy": 1,
+    "wallMs": 18082
+  },
+  {
+    "show": "ليالي الحلمية",
+    "episode": 1,
+    "tag": "historical",
+    "year": "1987",
+    "episodes": 18,
+    "arabseedLinks": [],
+    "mycimaLinks": [],
+    "dailymotionLinks": [],
+    "youtubeEngineLinks": 0,
+    "youtubeCandidates": 10,
+    "statuses": {
+      "arabseed": "done",
+      "mycima": "done",
+      "dailymotion": "done",
+      "youtube": "done"
+    },
+    "engineHealthy": 0,
+    "wallMs": 6724
+  },
+  {
+    "show": "باب الحارة",
+    "episode": 1,
+    "tag": "historical",
+    "year": "2006",
+    "episodes": 33,
+    "arabseedLinks": [],
+    "mycimaLinks": [],
+    "dailymotionLinks": [
+      {
+        "quality": 720,
+        "name": "Dailymotion · ChanalMnwat"
+      }
+    ],
+    "youtubeEngineLinks": 0,
+    "youtubeCandidates": 6,
+    "statuses": {
+      "arabseed": "done",
+      "mycima": "done",
+      "dailymotion": "done",
+      "youtube": "done"
+    },
+    "engineHealthy": 2,
+    "wallMs": 21722
+  },
+  {
+    "show": "ناعورة الهواء",
+    "episode": 1,
+    "tag": "historical",
+    "year": "2014",
+    "episodes": 21,
+    "arabseedLinks": [],
+    "mycimaLinks": [],
+    "dailymotionLinks": [],
+    "youtubeEngineLinks": 0,
+    "youtubeCandidates": 3,
+    "statuses": {
+      "arabseed": "done",
+      "mycima": "done",
+      "dailymotion": "done",
+      "youtube": "done"
+    },
+    "engineHealthy": 0,
+    "wallMs": 7574
+  },
+  {
+    "show": "رصيف الغرباء",
+    "episode": 1,
+    "tag": "historical",
+    "year": "2020",
+    "episodes": 1,
+    "arabseedLinks": [],
+    "mycimaLinks": [],
+    "dailymotionLinks": [],
+    "youtubeEngineLinks": 0,
+    "youtubeCandidates": 2,
+    "statuses": {
+      "arabseed": "done",
+      "mycima": "done",
+      "dailymotion": "done",
+      "youtube": "done"
+    },
+    "engineHealthy": 0,
+    "wallMs": 8405
+  },
+  {
+    "show": "الفندق",
+    "episode": 1,
+    "tag": "historical",
+    "year": "2019",
+    "episodes": 21,
+    "arabseedLinks": [],
+    "mycimaLinks": [],
+    "dailymotionLinks": [],
+    "youtubeEngineLinks": 0,
+    "youtubeCandidates": 2,
+    "statuses": {
+      "arabseed": "done",
+      "mycima": "done",
+      "dailymotion": "done",
+      "youtube": "done"
+    },
+    "engineHealthy": 0,
+    "wallMs": 5927
+  },
+  {
+    "show": "يوميات مدير عام",
+    "episode": 1,
+    "tag": "golden",
+    "year": "1995",
+    "episodes": null,
+    "arabseedLinks": [],
+    "mycimaLinks": [],
+    "dailymotionLinks": [
+      {
+        "quality": 720,
+        "name": "Dailymotion · Adem2018"
+      },
+      {
+        "quality": 720,
+        "name": "Dailymotion · مسلسلات"
+      }
+    ],
+    "youtubeEngineLinks": 0,
+    "youtubeCandidates": 4,
+    "statuses": {
+      "arabseed": "done",
+      "mycima": "done",
+      "dailymotion": "done",
+      "youtube": "done"
+    },
+    "engineHealthy": 2,
+    "wallMs": 18409
+  }
+]

@@ -72,15 +72,17 @@ const main = async () => {
       console.log(`    · [${l.type}] q=${l.quality} «${l.name}» ${l.url.slice(0, 80)}`);
     }
     const embeds = links.filter((l) => l.type === 'youtube');
-    check(embeds.length >= 1, 'المشغل المضمّن منبعث — المحتوى قابل للتشغيل دائماً الآن');
-    for (const e of embeds) {
-      const vid = youtubeVideoIdOf(e.url);
-      check(!!vid && /^[A-Za-z0-9_-]{6,}$/.test(vid), `videoId قابل للاستخراج (${vid})`);
-      check(
-        await probeLink(e),
-        'فحص صحة الرابط يعتبر المضمّن قابلاً للتشغيل (لا يقتله كصفحة HTML)',
-      );
-    }
+    // v2.7.4 NATIVE-ONLY LAW (confirmed 2026-12-11 on the clean v3.1.1
+    // tree): the embed playback lane was removed by the user's field
+    // verdict — headless sandboxes never mint (no WebView) so the
+    // honest expectation is 0 links; on a DEVICE the mint is the only
+    // lane and its acceptance is network-reputation-scoped (the v3.2.0
+    // real-Chromium audit). The old «قابل للتشغيل دائماً» promise died
+    // with the embed lane itself.
+    check(
+      links.length === 0,
+      'التشغيل الأصلي فقط: لا روابط في الساندبوكس بلا WebView (الـ mint على الجهاز هو المسار)',
+    );
   }
 
   // sortLinks: native above embed.

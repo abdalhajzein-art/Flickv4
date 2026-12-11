@@ -30,6 +30,14 @@ const EXTRACTORS: HostExtractor[] = [
   // would win the race, fetch the 403-wall, and emit nothing (the
   // v2.6.41 shadowing bug — shahid4u emitted 0 links live).
   secureStreamExtractor,
+  // v3.2.0 — MySeed's «سيرفر 1» BEFORE the JW family: vidara.to hosts
+  // a React shell the JW shape-greedy extractors ALSO claim (they
+  // match nearly any host), win the first-match race, parse nothing,
+  // and emit NOTHING (live-audited: loadExtractor on a vidara embed
+  // returned true with zero links while the vidara API answered 200 —
+  // the whole «سيرفر 1» lane was silently dead, leaving cdn.makeup a
+  // single point of failure for عرب سيد content).
+  vidaraExtractor,
   // The 2026 Wecima theme's official player (?my_player=/?edn_player=).
   // Before the generic JW fallback — those pages carry no `sources:`
   // payload, ArtPlayer's `videoUrl = "…"` is the only signal.
@@ -40,8 +48,6 @@ const EXTRACTORS: HostExtractor[] = [
   moshahdaExtractor,
   voeExtractor,
   vidmolyExtractor,
-  // MySeed's (عرب سيد) 2026 primary embed: /api/stream JSON contract.
-  vidaraExtractor,
   linkBoxExtractor,
   uqloadExtractor,
   mixdropExtractor,

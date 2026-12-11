@@ -376,41 +376,72 @@ export const potPlayerJs = (videoId: string): string => `
     clientVersion = (minterEntry.cfg && minterEntry.cfg.INNERTUBE_CONTEXT &&
       minterEntry.cfg.INNERTUBE_CONTEXT.client && minterEntry.cfg.INNERTUBE_CONTEXT.client.clientVersion) || clientVersion;
   } catch (e) {}
-  var playerBody = {
-    videoId: VIDEO_ID,
-    contentCheckOk: true,
-    racyCheckOk: true,
-    context: {
-      client: {
-        clientName: 'WEB',
-        clientVersion: clientVersion,
-        hl: 'ar'
-      }
+  // v3.2.0 — the CLIENT-VARIANT CHAIN. Live-audited in a real Chromium
+  // (2026-12): the mint itself is healthy (ytcfg → BotGuard → snapshot →
+  // GenerateIT → PO token all pass) but the /player call's ACCEPTANCE is
+  // network-reputation-scoped — a datacenter IP gets LOGIN_REQUIRED
+  // («يُرجى تسجيل الدخول لتأكيد أنّك لست روبوت دردشة») even with a valid
+  // token, on every client; residential/mobile networks pass at least one.
+  // So one refusal no longer ends the resolution: the same PO token and
+  // visitor identity are replayed through the OTHER innertube clients
+  // (the yt-dlp client ladder) before the extraction gives up.
+  var CLIENTS = [
+    { clientName: 'WEB', clientVersion: clientVersion, thirdParty: null },
+    {
+      clientName: 'TVHTML5_SIMPLY_EMBEDDED_PLAYER',
+      clientVersion: '2.0',
+      thirdParty: { embedUrl: 'https://www.google.com/' }
     },
-    serviceIntegrityDimensions: { poToken: poToken }
-  };
-  if (visitorData) playerBody.context.client.visitorData = visitorData;
-  var playerResp = await fetch('/youtubei/v1/player?prettyPrint=false', {
-    method: 'POST',
-    credentials: 'include',
-    headers: {
-      'content-type': 'application/json',
-      // v2.7.3 — the visitor header yt-dlp/bgutils always send alongside
-      // the poToken for the WEB client; without it YouTube's GVS checks
-      // treat the call as a bare datacenter-style request on some
-      // networks and the playability verdict degrades.
-      ...(visitorData ? { 'x-goog-visitor-id': visitorData } : {})
-    },
-    body: JSON.stringify(playerBody)
-  }).then(function (r) { return r.json(); });
+    { clientName: 'MWEB', clientVersion: clientVersion, thirdParty: null }
+  ];
+  var playerResp = null;
   var out = {
     visitorData: visitorData,
     poToken: poToken,
-    playability: (playerResp && playerResp.playabilityStatus && playerResp.playabilityStatus.status) || null,
-    reason: (playerResp && playerResp.playabilityStatus && playerResp.playabilityStatus.reason) || null,
+    playability: null,
+    reason: null,
     hls: null,
     formats: []
   };
+  for (var ci = 0; ci < CLIENTS.length; ci++) {
+    var cl = CLIENTS[ci];
+    var playerBody = {
+      videoId: VIDEO_ID,
+      contentCheckOk: true,
+      racyCheckOk: true,
+      context: {
+        client: {
+          clientName: cl.clientName,
+          clientVersion: cl.clientVersion,
+          hl: 'ar'
+        }
+      },
+      serviceIntegrityDimensions: { poToken: poToken }
+    };
+    if (visitorData) playerBody.context.client.visitorData = visitorData;
+    if (cl.thirdParty) playerBody.context.thirdParty = cl.thirdParty;
+    var resp = await fetch('/youtubei/v1/player?prettyPrint=false', {
+      method: 'POST',
+      credentials: 'include',
+      headers: {
+        'content-type': 'application/json',
+        // v2.7.3 — the visitor header yt-dlp/bgutils always send alongside
+        // the poToken for the WEB client; without it YouTube's GVS checks
+        // treat the call as a bare datacenter-style request on some
+        // networks and the playability verdict degrades.
+        ...(visitorData ? { 'x-goog-visitor-id': visitorData } : {})
+      },
+      body: JSON.stringify(playerBody)
+    }).then(function (r) { return r.json(); }).catch(function () { return null; });
+    var status = (resp && resp.playabilityStatus && resp.playabilityStatus.status) || null;
+    out.playability = status;
+    out.reason = (resp && resp.playabilityStatus && resp.playabilityStatus.reason) || null;
+    if (resp && resp.streamingData && (resp.streamingData.hlsManifestUrl ||
+        (resp.streamingData.formats || []).some(function (f) { return f && f.url; }))) {
+      playerResp = resp;
+      break;
+    }
+  }
   var sd = playerResp && playerResp.streamingData;
   if (sd) {
     if (sd.hlsManifestUrl) out.hls = sd.hlsManifestUrl;
