@@ -5,24 +5,27 @@
  *
  * v3.2.0 — the ROTATING MIRROR DOMAINS. Voe serves the same page through
  * dozens of throwaway hosts; the pre-3.2.0 `matches` knew only voe.sx
- * and voe-unblock.*, so a «سيرفر 3» pointing at bysezejatas.com (the
- * live host behind MySeed pages, observed 2026-12) never even routed to
- * this extractor. The list below is the observed set — the real guard
- * against wrong domains stays CONTENT-shaped (`sources` + `'hls'`
- * markers, line 17): a false-positive domain simply emits nothing.
+ * and voe-unblock.*, so mirrors like audaciousdefaulthouse.com never
+ * even routed to this extractor. The list below is the observed set —
+ * the real guard against wrong domains stays CONTENT-shaped (`sources`
+ * + `'hls'` markers, line 17): a false-positive domain simply emits
+ * nothing.
+ *
+ * v3.2.1 — the bysezejataos/bysezejatas hosts REMOVED: they are not
+ * classic Voe pages but a React/Vite SPA ("Byse Frontend") with no
+ * sources in the raw HTML; `byse.ts` owns them now.
  */
 
 import type { ExtractorLink, HostExtractor } from '../types';
 import { httpGet } from '../http';
 
-/** Observed live Voe-family hosts (2026-12, MySeed «سيرفر 3» and the
- *  public CloudStream arabic pack's domain lists). Both observed
- *  spellings of the same rotating mirror are listed. */
+/** Observed live Voe-family hosts (2026-12) — CLASSIC server-rendered
+ *  Voe pages only. The bysezejataos/bysezejatas hosts ship a React/Vite
+ *  SPA whose raw HTML carries no sources at all; they belong to the
+ *  dedicated `byse.ts` extractor (v3.2.1), NOT here. */
 const VOE_DOMAINS = [
   'voe\\.sx',
   'voe-unblock\\.[a-z]{2,}', // covers voe-unblock.com/net/… TLD rotation
-  'bysezejatas\\.com', // live behind m.myseed.tv watch pages (2026-12)
-  'bysezejataos\\.com', // same family, second live spelling (2026-12)
   'audaciousdefaulthouse\\.com',
   'thomaset\\.al',
   'tinylink\\.tv',

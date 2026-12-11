@@ -108,6 +108,7 @@ require.cache[asPath] = {
 const { findExtractor } = require('../src/providers/extractors') as typeof import('../src/providers/extractors');
 const { vidaraExtractor } = require('../src/providers/extractors/vidara') as typeof import('../src/providers/extractors/vidara');
 const { voeExtractor } = require('../src/providers/extractors/voe') as typeof import('../src/providers/extractors/voe');
+const { byseExtractor } = require('../src/providers/extractors/byse') as typeof import('../src/providers/extractors/byse');
 const { arabseedProvider } = require('../src/providers/arabic/arabseed');
 const { potPlayerJs } = require('../src/providers/arabic/youtubePot');
 
@@ -131,13 +132,14 @@ async function main(): Promise<void> {
     'findExtractor(vidara.to) يرجع مستخرج vidara نفسه (كان يرجع JW جشع ينبعث منه صفر روابط)',
   );
   check(
-    findExtractor('https://bysezejataos.com/e/ckzkyw6vj82d') === voeExtractor,
-    'findExtractor(bysezejataos.com) يرجع مستخرج voe (كان لا يعرف المرآة أصلاً)',
+    findExtractor('https://bysezejataos.com/e/ckzkyw6vj82d') === byseExtractor,
+    'findExtractor(bysezejataos.com) يرجع مستخرج byse (v3.2.1 — ملكية نطاقات الـ SPA)',
   );
 
   console.log('▶ مرايا voe الحية');
-  check(voeExtractor.matches('https://bysezejataos.com/e/abc123defg'), 'bysezejataos.com (المرآة الحية الأولى)');
-  check(voeExtractor.matches('https://bysezejatas.com/e/abc123defg'), 'bysezejatas.com (التهجئة الثانية)');
+  check(!voeExtractor.matches('https://bysezejataos.com/e/abc123defg'), 'bysezejataos.com لم يعد من voe (SPA — يملكه byse)');
+  check(byseExtractor.matches('https://bysezejataos.com/e/abc123defg'), 'bysezejataos.com يطابق byse (المرآة الحية)');
+  check(byseExtractor.matches('https://bysezejatas.com/e/abc123defg'), 'bysezejatas.com يطابق byse (التهجئة الثانية)');
   check(voeExtractor.matches('https://voe.sx/e/abc123defg'), 'voe.sx كما قبل');
   check(voeExtractor.matches('https://voe-unblock.com/e/abc123defg'), 'voe-unblock كما قبل');
   check(!voeExtractor.matches('https://example.com/e/abc123defg'), 'نطاق أجنبي لا يطابق');

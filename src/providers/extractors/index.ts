@@ -16,6 +16,7 @@ import { moshahdaExtractor } from './moshahda';
 import { voeExtractor } from './voe';
 import { vidmolyExtractor } from './vidmoly';
 import { vidaraExtractor } from './vidara';
+import { byseExtractor } from './byse';
 import { secureStreamExtractor } from './secureStream';
 import { linkBoxExtractor } from './linkbox';
 import { uqloadExtractor } from './uqload';
@@ -46,6 +47,12 @@ const EXTRACTORS: HostExtractor[] = [
   goStreamExtractor,
   myVidExtractor,
   moshahdaExtractor,
+  // v3.2.1 — MySeed's «سيرفر 3» SPA hosts (bysezejataos/bysezejatas):
+  // host-specific, so BEFORE the shape-greedy JW family AND before voe
+  // (the classic-Voe marker scan emits nothing on the SPA's raw HTML —
+  // live-audited: ليل E1's third server was silently dead while its
+  // /api/videos/<code>/ endpoint served the playback config publicly).
+  byseExtractor,
   voeExtractor,
   vidmolyExtractor,
   linkBoxExtractor,
