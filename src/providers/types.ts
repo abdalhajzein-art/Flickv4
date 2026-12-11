@@ -132,6 +132,14 @@ export interface TmdbMeta {
    * so matching a TMDB season to a site entry needs it (v2.6.29).
    */
   seasonName?: string | null;
+  /**
+   * v3.4.1 — alternative titles from TMDB (Arabic-script first). Official
+   * uploads on YouTube/Dailymotion often use a regional or older spelling
+   * of the show that the primary title never matches; the providers walk
+   * these as extra search names and accept a candidate matching any one
+   * of them.
+   */
+  altTitles?: string[] | null;
 }
 
 /**

@@ -1,0 +1,129 @@
+import { useMemo } from 'react';
+import { Share } from 'react-native';
+import { Box } from '@/components/ui/box';
+import { HStack } from '@/components/ui/hstack';
+import { VStack } from '@/components/ui/vstack';
+import { Text } from '@/components/ui/text';
+import { Pressable } from '@/components/ui/pressable';
+import { t } from '@/src/i18n';
+import { providerDisplayName } from '@/src/providers/strategy';
+import { getYoutubeTrace } from '@/src/providers/arabic/youtube';
+import type { ProviderProgress } from '@/src/providers/registry';
+
+interface SourceDiagnosticsProps {
+  progress: ProviderProgress[];
+  /** Context line (title / S+E) so a pasted report is self-describing. */
+  context?: string;
+}
+
+/**
+ * v3.4.1 — "why did nothing play?" in one muted block under the no-source
+ * message.
+ *
+ * Every empty result used to look identical (search blocked, title not
+ * matched, extraction refused) and each field report cost a round-trip of
+ * guessing. The engine already knows the answers — this renders them:
+ *   • which providers ran and how many links each produced;
+ *   • for YouTube: how many videos the searches returned, how many passed
+ *     the title/episode gates, and how many extractions succeeded;
+ *   • the exact names the resolver searched with (the "Arabic vs English
+ *     title" question answered directly).
+ * "Share" copies the whole report, so a user can paste it in one tap.
+ */
+export const SourceDiagnostics = ({
+  progress,
+  context,
+}: SourceDiagnosticsProps) => {
+  const trace = getYoutubeTrace();
+
+  const providerLine = useMemo(
+    () =>
+      progress
+        .map(
+          (entry) =>
+            `${providerDisplayName(entry.providerId)}: ${
+              entry.status === 'error'
+                ? t('src.diag.statusError')
+                : String(entry.linkCount)
+            }`,
+        )
+        .join(' · '),
+    [progress],
+  );
+
+  const youtubeLine = useMemo(() => {
+    if (!trace) return t('src.diag.youtubeless');
+    if (trace.results === 0) return t('src.diag.empty');
+    if (trace.matched > 0 && trace.extractOk === 0) {
+      return t('src.diag.zeroExtract');
+    }
+    return t('src.diag.youtube', {
+      results: trace.results,
+      matched: trace.matched,
+      ok: trace.extractOk,
+      tried: trace.extractTried,
+    });
+  }, [trace]);
+
+  const report = useMemo(() => {
+    const lines = [
+      `Flick source report`,
+      context ? `title: ${context}` : null,
+      `providers: ${providerLine || '-'}`,
+      trace
+        ? `youtube.names: ${trace.names.join(' | ')}`
+        : 'youtube: not run',
+      trace ? `youtube.queries: ${trace.queries.join(' | ')}` : null,
+      trace
+        ? `youtube.results=${trace.results} matched=${trace.matched} extracted=${trace.extractOk}/${trace.extractTried} inPage=${trace.inPageSearches}/${trace.inPageResults}`
+        : null,
+    ].filter(Boolean);
+    return lines.join('\n');
+  }, [context, providerLine, trace]);
+
+  const share = () => {
+    void Share.share({ message: report }).catch(() => {});
+  };
+
+  return (
+    <Box className="mt-6 w-full max-w-md rounded-lg bg-card/60 p-3">
+      <Text size="xs" className="mb-2 text-muted-foreground">
+        {t('src.diag.title')}
+      </Text>
+      <VStack space="xs">
+        <Text size="xs" className="text-muted-foreground">
+          {t('src.diag.providers')}: {providerLine || '—'}
+        </Text>
+        <Text size="xs" className="text-muted-foreground">
+          {youtubeLine}
+        </Text>
+        {trace ? (
+          <>
+            <Text size="xs" className="text-muted-foreground">
+              {t('src.diag.names', { names: trace.names.join(' · ') })}
+            </Text>
+            {trace.inPageSearches > 0 ? (
+              <Text size="xs" className="text-muted-foreground">
+                {t('src.diag.inpage', {
+                  searches: trace.inPageSearches,
+                  results: trace.inPageResults,
+                })}
+              </Text>
+            ) : null}
+          </>
+        ) : null}
+      </VStack>
+      <HStack className="mt-2 justify-end">
+        <Pressable
+          onPress={share}
+          accessibilityRole="button"
+          accessibilityLabel={t('src.diag.copy')}
+        >
+          <Text size="xs" className="text-primary">
+            {t('src.diag.copy')}
+          </Text>
+        </Pressable>
+      </HStack>
+    </Box>
+  );
+};

@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
-import { FlatList, Pressable, useWindowDimensions } from 'react-native';
+import { FlatList, Keyboard, Pressable, useWindowDimensions } from 'react-native';
 import { useNavigation } from '@react-navigation/native';
 import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import { useLanguage } from '@/src/i18n';
@@ -151,6 +151,7 @@ export const SearchScreen = () => {
           autoCorrect={false}
           autoCapitalize="none"
           returnKeyType="search"
+          onSubmitEditing={() => Keyboard.dismiss()}
           accessibilityLabel={tt('search.fieldLabel')}
           className="text-foreground"
         />

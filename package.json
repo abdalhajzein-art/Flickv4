@@ -1,6 +1,6 @@
 {
   "name": "flickv4",
-  "version": "3.3.0",
+  "version": "3.4.1",
   "main": "index.ts",
   "dependencies": {
     "@expo/html-elements": "^0.12.5",

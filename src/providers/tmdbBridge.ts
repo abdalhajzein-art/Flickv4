@@ -1089,6 +1089,19 @@ export interface TmdbTitles {
   originalLanguage: string | null;
   /** TMDB's own name for the wanted season ("جبل" for الهيبة S5). */
   seasonName: string | null;
+  /**
+   * v3.4.1 — EVERY alternative title TMDB knows, Arabic-script first.
+   *
+   * Field report: shows that are demonstrably on YouTube with an Arabic
+   * upload title failed the official-source lane while the app displayed
+   * an English name ("Roses in salty soil" / "أهل الراية" → "Ahl Alraya").
+   * A single `arabic` string is fragile: TMDB's `language=ar` response
+   * can come back as the original (Latin-transliterated) name when no
+   * Arabic translation row exists, and a show can be uploaded under any
+   * of its regional aliases. The alternative-titles endpoint carries all
+   * of them, so the search ladder gets real Arabic spellings to try.
+   */
+  alternatives: string[];
 }
 
 /** Session cache: (tmdbId|mediaType|season) → fetched titles. */
@@ -1110,9 +1123,21 @@ interface TmdbSeasonDetails {
   name?: string;
 }
 
+interface TmdbAlternatives {
+  /** /movie/{id}/alternative_titles */
+  titles?: Array<{ iso_3166_1?: string; title?: string; type?: string }>;
+  /** /tv/{id}/alternative_titles */
+  results?: Array<{ iso_3166_1?: string; title?: string; type?: string }>;
+}
+
 const tmdbDetailsUrl = (meta: TmdbMeta, language: string): string => {
   const path = meta.mediaType === 'tv' ? 'tv' : 'movie';
   return `${TMDB_CONFIG.BASE_URL}/${path}/${meta.tmdbId}?api_key=${TMDB_CONFIG.API_KEY}&language=${language}`;
+};
+
+const tmdbAlternativeUrl = (meta: TmdbMeta): string => {
+  const path = meta.mediaType === 'tv' ? 'tv' : 'movie';
+  return `${TMDB_CONFIG.BASE_URL}/${path}/${meta.tmdbId}/alternative_titles?api_key=${TMDB_CONFIG.API_KEY}`;
 };
 
 const tmdbSeasonUrl = (meta: TmdbMeta, season: number): string =>
@@ -1143,6 +1168,7 @@ export const fetchTmdbTitles = async (
     original: null,
     originalLanguage: null,
     seasonName: null,
+    alternatives: [],
   };
   if (!TMDB_CONFIG.API_KEY || !TMDB_CONFIG.BASE_URL) return empty;
   const season = meta.mediaType === 'tv' ? meta.season ?? 1 : null;
@@ -1157,12 +1183,14 @@ export const fetchTmdbTitles = async (
     return httpJson<T>(url).catch(() => null);
   };
 
-  const [arJson, enJson, seasonJson] = await Promise.all([
+  const [arJson, enJson, seasonJson, altJson] = await Promise.all([
     get<TmdbDetails>(tmdbDetailsUrl(meta, 'ar')),
     get<TmdbDetails>(tmdbDetailsUrl(meta, 'en')),
     season != null
       ? get<TmdbSeasonDetails>(tmdbSeasonUrl(meta, season))
       : Promise.resolve(null),
+    // Best-effort: a failure here must never cost us the titles above.
+    get<TmdbAlternatives>(tmdbAlternativeUrl(meta)).catch(() => null),
   ]);
 
   const result: TmdbTitles = {
@@ -1171,7 +1199,32 @@ export const fetchTmdbTitles = async (
     original: arJson?.original_title || arJson?.original_name || null,
     originalLanguage: arJson?.original_language ?? enJson?.original_language ?? null,
     seasonName: null,
+    alternatives: [],
   };
+
+  // v3.4.1 — collect the alternative titles (movie: `titles`, tv: `results`),
+  // dedupe, and put Arabic-script spellings first: those are the ones the
+  // Arabic sites and YouTube uploads actually use.
+  const altRows = [
+    ...(altJson?.titles ?? []),
+    ...(altJson?.results ?? []),
+  ];
+  const seenAlt = new Set<string>();
+  const alternatives: string[] = [];
+  for (const row of altRows) {
+    const title = String(row?.title ?? '').trim();
+    if (!title || title.length < 2) continue;
+    const key = normalizeTitle(title);
+    if (!key || seenAlt.has(key)) continue;
+    seenAlt.add(key);
+    alternatives.push(title);
+  }
+  alternatives.sort((a, b) => {
+    const aAr = /[\u0600-\u06FF]/.test(a) ? 0 : 1;
+    const bAr = /[\u0600-\u06FF]/.test(b) ? 0 : 1;
+    return aAr - bAr;
+  });
+  result.alternatives = alternatives.slice(0, 12);
 
   // Season name — generic ones ("الموسم 5", "Season 5", "Specials") prove
   // nothing about a site entry; only a DISTINCT name participates in the
@@ -1230,12 +1283,48 @@ const englishQueryAllowed = (meta: TmdbMeta): boolean =>
  * titles carry full subtitles ("مدرسة ماكستون هول - العالم يحول بيننا")
  * while sites usually index only the leading part.
  */
+/**
+ * v3.4.1 — the ordered list of names a show may be uploaded under:
+ * Arabic-script TMDB title → Arabic-script original title → Arabic-script
+ * alternative titles → (only when no Arabic name exists) the Latin ones.
+ *
+ * Why it is shared: YouTube and Dailymotion both search by NAME, and a
+ * single `arabicTitle` string is fragile (TMDB's `language=ar` response
+ * can be the Latin original, and uploads use regional spellings).
+ */
+export const nameCandidates = (meta: TmdbMeta): string[] => {
+  const isArabicScript = (value: string): boolean =>
+    /[\u0600-\u06FF]/.test(value);
+  const raw = [
+    meta.arabicTitle,
+    meta.originalTitle,
+    ...(meta.altTitles ?? []),
+    meta.englishTitle,
+    meta.title,
+  ].filter((value): value is string => !!value && value.trim().length > 1);
+  const seen = new Set<string>();
+  const arabic: string[] = [];
+  const other: string[] = [];
+  for (const value of raw) {
+    const trimmed = value.trim();
+    const key = trimmed.replace(/\s+/g, ' ').toLowerCase();
+    if (seen.has(key)) continue;
+    seen.add(key);
+    (isArabicScript(trimmed) ? arabic : other).push(trimmed);
+  }
+  return [...arabic, ...other].slice(0, 5);
+};
+
 export const queriesFor = (meta: TmdbMeta): string[] => {
   const bases = [
     meta.arabicTitle,
     meta.englishTitle,
     meta.title,
     meta.originalTitle,
+    // v3.4.1 — TMDB's alternative titles (Arabic-script first): sites
+    // index older/regional spellings too, and a failed primary query used
+    // to end the search with those spellings never tried.
+    ...(meta.altTitles ?? []),
   ].filter((q): q is string => !!q);
   if (!englishQueryAllowed(meta)) {
     // Keep the ORIGINAL title for ar-origin shows (it's the Arabic name)
