@@ -18,6 +18,10 @@ interface FocusableProps {
   onFocusChange?: (focused: boolean) => void;
   /** Spoken label for screen readers (passed through to the Pressable). */
   accessibilityLabel?: string;
+  /** Spoken role ("button", "tab"…). Defaults to the Pressable's own. */
+  accessibilityRole?: 'button' | 'link' | 'tab' | 'menuitem' | 'none';
+  /** Extra spoken guidance ("Opens the details page"). */
+  accessibilityHint?: string;
 }
 
 /**
@@ -39,6 +43,8 @@ export const Focusable = forwardRef<
     style,
     onFocusChange,
     accessibilityLabel,
+    accessibilityRole,
+    accessibilityHint,
   },
   ref,
 ) {
@@ -53,6 +59,8 @@ export const Focusable = forwardRef<
       onPress={onPress}
       onLongPress={onLongPress}
       accessibilityLabel={accessibilityLabel}
+      accessibilityRole={accessibilityRole ?? 'button'}
+      accessibilityHint={accessibilityHint}
       onFocus={() => {
         setFocused(true);
         onFocusChange?.(true);

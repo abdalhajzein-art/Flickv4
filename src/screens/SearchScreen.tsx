@@ -1,13 +1,15 @@
-import { useEffect, useState } from 'react';
-import { FlatList, useWindowDimensions } from 'react-native';
+import { useCallback, useEffect, useState } from 'react';
+import { FlatList, Pressable, useWindowDimensions } from 'react-native';
 import { useNavigation } from '@react-navigation/native';
 import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import { useLanguage } from '@/src/i18n';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { Search as SearchIcon } from 'lucide-react-native';
+import { Search as SearchIcon, X as XIcon } from 'lucide-react-native';
 import { Box } from '@/components/ui/box';
+import { Button, ButtonText } from '@/components/ui/button';
 import { Center } from '@/components/ui/center';
 import { Heading } from '@/components/ui/heading';
+import { Icon } from '@/components/ui/icon';
 import { Spinner } from '@/components/ui/spinner';
 import { Text } from '@/components/ui/text';
 import { Input, InputField, InputSlot, InputIcon } from '@/components/ui/input';
@@ -48,6 +50,7 @@ export const SearchScreen = () => {
   const [trendingLoading, setTrendingLoading] = useState(true);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [attempt, setAttempt] = useState(0);
   const debouncedQuery = useDebounce(query, 300);
 
   // Load trending movies + TV once for the empty-query state.
@@ -83,6 +86,7 @@ export const SearchScreen = () => {
     if (!term) {
       setResults([]);
       setError(null);
+      setLoading(false);
       return;
     }
     let cancelled = false;
@@ -92,9 +96,11 @@ export const SearchScreen = () => {
       .then((res) => {
         if (!cancelled) setResults(res.results);
       })
-      .catch((err) => {
-        if (!cancelled)
-          setError(err instanceof Error ? err.message : 'Search failed.');
+      .catch(() => {
+        // The raw transport error ("Network request failed", an HTTP code)
+        // is developer noise in a user-facing screen — surface the friendly
+        // catalog message instead and offer a retry.
+        if (!cancelled) setError(tt('search.error'));
       })
       .finally(() => {
         if (!cancelled) setLoading(false);
@@ -102,7 +108,19 @@ export const SearchScreen = () => {
     return () => {
       cancelled = true;
     };
-  }, [debouncedQuery]);
+    // `attempt` is the retry trigger: bumping it re-runs the same query.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [debouncedQuery, attempt]);
+
+  const retry = useCallback(() => {
+    setAttempt((n) => n + 1);
+  }, []);
+
+  const clear = useCallback(() => {
+    setQuery('');
+    setResults([]);
+    setError(null);
+  }, []);
 
   const hasQuery = debouncedQuery.trim().length > 0;
   const showTrending = !hasQuery;
@@ -113,6 +131,10 @@ export const SearchScreen = () => {
   const gap = 12;
   const cardWidth = (width - padding * 2 - gap * (columns - 1)) / columns;
 
+  const showSpinner = loading || (showTrending && trendingLoading);
+  const showError = !loading && hasQuery && error != null;
+  const showList = !showSpinner && !showError;
+
   return (
     <Box
       className="flex-1 bg-background"
@@ -120,31 +142,50 @@ export const SearchScreen = () => {
     >
       <Input className="mb-4 h-12 rounded-full bg-card">
         <InputSlot className="pl-3">
-          <InputIcon as={SearchIcon} />
+          <InputIcon as={SearchIcon} className="text-muted-foreground" />
         </InputSlot>
         <InputField
           placeholder={tt('search.placeholder')}
           value={query}
           onChangeText={setQuery}
           autoCorrect={false}
+          autoCapitalize="none"
           returnKeyType="search"
+          accessibilityLabel={tt('search.fieldLabel')}
           className="text-foreground"
         />
+        {query.length > 0 ? (
+          <InputSlot className="pr-3">
+            <Pressable
+              onPress={clear}
+              hitSlop={10}
+              accessibilityRole="button"
+              accessibilityLabel={tt('search.clear')}
+            >
+              <Icon as={XIcon} size="sm" className="text-muted-foreground" />
+            </Pressable>
+          </InputSlot>
+        ) : null}
       </Input>
 
-      {(loading || (showTrending && trendingLoading)) && (
+      {showSpinner ? (
         <Center className="flex-1">
           <Spinner size="large" color="#E50914" />
         </Center>
-      )}
+      ) : null}
 
-      {!loading && hasQuery && error && (
-        <Center className="flex-1">
-          <Text className="text-center text-muted-foreground">{error}</Text>
+      {showError ? (
+        <Center className="flex-1 px-6">
+          <Text className="mb-4 text-center text-muted-foreground">
+            {tt('search.error')}
+          </Text>
+          <Button onPress={retry} accessibilityLabel={tt('search.retry')}>
+            <ButtonText>{tt('search.retry')}</ButtonText>
+          </Button>
         </Center>
-      )}
+      ) : null}
 
-      {!loading && !(showTrending && trendingLoading) && !(hasQuery && error) && (
+      {showList ? (
         <FlatList
           data={data}
           key={columns}
@@ -154,6 +195,7 @@ export const SearchScreen = () => {
           contentContainerStyle={{ gap, paddingBottom: insets.bottom + 16 }}
           showsVerticalScrollIndicator={false}
           keyboardShouldPersistTaps="handled"
+          keyboardDismissMode="on-drag"
           ListHeaderComponent={
             showTrending && data.length ? (
               <Heading size="lg" className="mb-3 text-foreground">
@@ -170,21 +212,24 @@ export const SearchScreen = () => {
           )}
           ListEmptyComponent={
             hasQuery ? (
-              <Center className="mt-20">
-                <Text className="text-muted-foreground">
-                  No results for “{debouncedQuery.trim()}”.
+              <Center className="mt-20 px-6">
+                <Text className="mb-2 text-center text-foreground">
+                  {tt('search.noResults', { query: debouncedQuery.trim() })}
+                </Text>
+                <Text className="text-center text-sm text-muted-foreground">
+                  {tt('search.noResultsHint')}
                 </Text>
               </Center>
             ) : (
-              <Center className="mt-20">
-                <Text className="text-muted-foreground">
-                  Find something to watch.
+              <Center className="mt-20 px-6">
+                <Text className="text-center text-muted-foreground">
+                  {tt('search.hint')}
                 </Text>
               </Center>
             )
           }
         />
-      )}
+      ) : null}
     </Box>
   );
 };

@@ -12,6 +12,7 @@ import { TMDBService } from '@/src/services/TMDBService';
 import { getTitle, type MediaItem } from '@/src/types';
 import { POSTER_ASPECT_RATIO } from '@/src/utils/responsive';
 import { TV_FOCUS_BORDER_CLASSNAME } from '@/src/utils/tv';
+import { t } from '@/src/i18n';
 
 interface ContentCardProps {
   item: MediaItem;
@@ -70,6 +71,10 @@ export const ContentCard = memo(function ContentCard({
       hasTVPreferredFocus={hasTVPreferredFocus}
       className="rounded-md"
       focusedClassName={TV_FOCUS_BORDER_CLASSNAME}
+      accessibilityLabel={[getTitle(item), caption].filter(Boolean).join('، ')}
+      accessibilityHint={
+        selectable ? undefined : t('a11y.openDetails')
+      }
     >
       <VStack space="xs" style={{ width }}>
         <Box
@@ -94,16 +99,6 @@ export const ContentCard = memo(function ContentCard({
               </Text>
             </Center>
           )}
-          {caption ? (<Box
-                className="absolute bottom-0 left-0 right-0 h-1 bg-muted/60 justify-center px-1"
-                style={{ width, height: 20 }}
-              >
-              <Text size="xs" className="text-muted-foreground" numberOfLines={1}>
-                {caption}
-              </Text>
-            </Box>
-          ) : null}
-
           {progress != null && progress > 0 && (
             <Box className="absolute bottom-0 left-0 right-0 h-1 bg-muted">
               <Box
@@ -117,6 +112,8 @@ export const ContentCard = memo(function ContentCard({
             <Pressable
               onPress={() => onRequestDelete(item)}
               hitSlop={12}
+              accessibilityRole="button"
+              accessibilityLabel={t('a11y.removeFromRow')}
               style={{ position: 'absolute', top: 4, right: 4, zIndex: 20 }}
             >
               <Box className="rounded-full bg-black/80 p-1.5">
@@ -125,6 +122,11 @@ export const ContentCard = memo(function ContentCard({
             </Pressable>
           ) : null}
         </Box>
+        {caption ? (
+          <Text size="xs" className="text-muted-foreground" numberOfLines={1}>
+            {caption}
+          </Text>
+        ) : null}
         {showTitle ? (
           <Text
             size="xs"

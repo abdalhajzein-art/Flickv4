@@ -24,7 +24,12 @@ import { Focusable } from '@/src/components/Focusable';
 import { useWatchParty } from '@/src/hooks/useWatchParty';
 import { PARTY_DISPLAY_NAME_MAX } from '@/src/party/displayName';
 import type { PartyClock, PartyContent } from '@/src/party/protocol';
-import { roomNameError, ROOM_NAME_MAX } from '@/src/party/protocol';
+import {
+  roomNameError,
+  roomPasswordError,
+  ROOM_NAME_MAX,
+} from '@/src/party/protocol';
+import { useLanguage } from '@/src/i18n';
 import { TV_FOCUS_BORDER_CLASSNAME } from '@/src/utils/tv';
 
 interface PartyLobbyModalProps {
@@ -85,6 +90,7 @@ export const PartyLobbyModal = ({
     displayName,
     setDisplayName,
   } = useWatchParty();
+  const { tt } = useLanguage();
   const { height } = useWindowDimensions();
   const [busy, setBusy] = useState(false);
   const [localError, setLocalError] = useState<string | null>(null);
@@ -121,8 +127,9 @@ export const PartyLobbyModal = ({
     }
     // Every room has a password — it's how guests enter.
     const nextPassword = password.trim();
-    if (!nextPassword) {
-      setLocalError('A password is required — guests use it to enter.');
+    const passwordInvalid = roomPasswordError(nextPassword);
+    if (passwordInvalid) {
+      setLocalError(passwordInvalid);
       return;
     }
     setBusy(true);
@@ -148,7 +155,11 @@ export const PartyLobbyModal = ({
       // (see PlayerScreen's onEnterRoom + partyStateRef).
       onPlayTogether();
     } catch (e) {
-      setLocalError(e instanceof Error ? e.message : 'Could not create room');
+      // Provider errors carry their own (already localized) message;
+      // anything else is transport noise, so show the friendly one.
+      setLocalError(
+        e instanceof Error && e.message ? e.message : tt('party.err.createFailed'),
+      );
     } finally {
       setBusy(false);
     }
@@ -180,7 +191,7 @@ export const PartyLobbyModal = ({
               <HStack space="sm" className="items-center">
                 <Icon as={Users} className="text-primary" />
                 <Heading size="md" bold className="text-foreground">
-                  Watch party
+                  {tt('party.title')}
                 </Heading>
               </HStack>
               <Focusable
@@ -195,25 +206,24 @@ export const PartyLobbyModal = ({
             <ScrollView className="shrink" showsVerticalScrollIndicator={false}>
               {!enabled ? (
                 <Text size="sm" className="text-muted-foreground">
-                  Set EXPO_PUBLIC_WATCH_PARTY_URL to your Firebase Realtime
-                  Database URL to enable watch party.
+                  {tt('party.disabled')}
                 </Text>
               ) : !room ? (
                 <VStack space="md">
                   <Text size="sm" className="text-muted-foreground">
                     {content?.title
-                      ? `Create a room for ${content.title}. Friends can join from Flick or the web.`
-                      : 'Create a room. Friends can join from Flick or the web.'}
+                      ? tt('party.createWithTitle', { title: content.title })
+                      : tt('party.createNoTitle')}
                   </Text>
                   <VStack space="xs">
                     <Text size="sm" className="text-muted-foreground">
-                      Your name
+                      {tt('party.yourName')}
                     </Text>
                     <Input>
                       <InputField
                         value={nameDraft}
                         onChangeText={setNameDraft}
-                        placeholder="Shown to others in the room"
+                        placeholder={tt('party.namePlaceholder')}
                         autoCorrect={false}
                         maxLength={PARTY_DISPLAY_NAME_MAX}
                         editable={!busy}
@@ -224,14 +234,14 @@ export const PartyLobbyModal = ({
                   </VStack>
                   <VStack space="xs">
                     <Text size="sm" className="text-muted-foreground">
-                      Room name
+                      {tt('party.roomName')}
                     </Text>
                     <Input>
                       <InputField
                         ref={roomNameRef}
                         value={roomName}
                         onChangeText={setRoomName}
-                        placeholder="e.g. Friday Movie Night"
+                        placeholder={tt('party.roomNamePlaceholder')}
                         autoCorrect={false}
                         maxLength={ROOM_NAME_MAX}
                         editable={!busy}
@@ -240,19 +250,19 @@ export const PartyLobbyModal = ({
                       />
                     </Input>
                     <Text size="xs" className="text-muted-foreground">
-                      Friends join with this name (plus the password, if any).
+                      {tt('party.roomNameHint')}
                     </Text>
                   </VStack>
                   <VStack space="xs">
                     <Text size="sm" className="text-muted-foreground">
-                      Password (required)
+                      {tt('party.passwordRequired')}
                     </Text>
                     <Input>
                       <InputField
                         ref={passwordRef}
                         value={password}
                         onChangeText={setPassword}
-                        placeholder="Guests use it to enter"
+                        placeholder={tt('party.passwordPlaceholder')}
                         secureTextEntry
                         autoCorrect={false}
                         maxLength={64}
@@ -274,7 +284,7 @@ export const PartyLobbyModal = ({
                     >
                       {busy ? <ButtonSpinner /> : null}
                       <ButtonText>
-                        {busy ? 'Creating…' : 'Create room'}
+                        {busy ? tt('party.creating') : tt('party.createRoom')}
                       </ButtonText>
                     </Button>
                   </HStack>

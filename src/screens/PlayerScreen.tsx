@@ -1048,10 +1048,10 @@ export const PlayerScreen = ({
         <Center className="flex-1 px-8">
           <Spinner size="large" color="#E50914" />
           <Text size="lg" bold className="mt-4 text-center text-foreground">
-            Host is picking something else…
+            {tt('player.hostPicking')}
           </Text>
           <Text size="sm" className="mt-2 text-center text-muted-foreground">
-            Stay in the room. Playback starts when they choose a title.
+            {tt('player.hostPickingBody')}
           </Text>
         </Center>
         <Pressable
