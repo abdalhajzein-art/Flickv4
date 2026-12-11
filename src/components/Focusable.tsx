@@ -1,0 +1,70 @@
+import { forwardRef, useState, type ReactNode } from 'react';
+import type { Insets, StyleProp, ViewStyle } from 'react-native';
+import { Pressable } from '@/components/ui/pressable';
+
+interface FocusableProps {
+  children: ReactNode | ((focused: boolean) => ReactNode);
+  onPress?: () => void;
+  onLongPress?: () => void;
+  className?: string;
+  /** Applied only while the element holds keyboard/D-pad focus. */
+  focusedClassName?: string;
+  hasTVPreferredFocus?: boolean;
+  /** Expands the touch/press target without affecting layout. */
+  hitSlop?: Insets | number;
+  /** Escape hatch for layout that can't be expressed via className (e.g. dynamic safe-area offsets). */
+  style?: StyleProp<ViewStyle>;
+  /** Fires whenever this element gains/loses focus. Useful for parents that need to react (e.g. a collapsible rail expanding while one of its rows is focused). */
+  onFocusChange?: (focused: boolean) => void;
+  /** Spoken label for screen readers (passed through to the Pressable). */
+  accessibilityLabel?: string;
+}
+
+/**
+ * Pressable wrapper that exposes focus state so callers can render a
+ * Netflix-style focus ring / scale. On touch devices it behaves like a
+ * Pressable; the ring only shows under keyboard/D-pad navigation.
+ */
+export const Focusable = forwardRef<
+  React.ComponentRef<typeof Pressable>,
+  FocusableProps
+>(function Focusable(
+  {
+    children,
+    onPress,
+    onLongPress,
+    className,
+    focusedClassName,
+    hitSlop,
+    style,
+    onFocusChange,
+    accessibilityLabel,
+  },
+  ref,
+) {
+  const [focused, setFocused] = useState(false);
+
+  return (
+    <Pressable
+      ref={ref}
+      focusable
+      hitSlop={hitSlop}
+      style={style}
+      onPress={onPress}
+      onLongPress={onLongPress}
+      accessibilityLabel={accessibilityLabel}
+      onFocus={() => {
+        setFocused(true);
+        onFocusChange?.(true);
+      }}
+      onBlur={() => {
+        setFocused(false);
+        onFocusChange?.(false);
+      }}
+      className={`${className ?? ''} ${focused ? (focusedClassName ?? '') : ''}`}
+    >
+      {typeof children === 'function' ? children(focused) : children}
+    </Pressable>
+  );
+});
+

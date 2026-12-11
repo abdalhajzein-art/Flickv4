@@ -1,0 +1,47 @@
+{
+  "expo": {
+    "name": "Flick",
+    "slug": "flick",
+    "version": "3.0.0",
+    "orientation": "default",
+    "icon": "./assets/applogo/ic_launcher.png",
+    "userInterfaceStyle": "dark",
+    "backgroundColor": "#000000",
+    "scheme": "flick",
+    "android": {
+      "adaptiveIcon": {
+        "backgroundColor": "#000000",
+        "foregroundImage": "./assets/applogo/ic_launcher_foreground.png",
+        "backgroundImage": "./assets/applogo/ic_launcher_background.png",
+        "monochromeImage": "./assets/applogo/ic_launcher_monochrome.png"
+      },
+      "cleartextTrafficPermitted": true,
+      "permissions": [
+        "android.permission.INTERNET",
+        "android.permission.ACCESS_NETWORK_STATE",
+        "android.permission.ACCESS_WIFI_STATE",
+        "android.permission.REQUEST_INSTALL_PACKAGES"
+      ],
+      "package": "com.flickv4",
+      "versionCode": 1
+    },
+    "plugins": [
+      [
+        "react-native-video",
+        {
+          "enableBackgroundAudio": true,
+          "enableAndroidPictureInPicture": true
+        }
+      ],
+      [
+        "expo-notifications",
+        {
+          "color": "#E50914"
+        }
+      ],
+      "@kesha-antonov/react-native-background-downloader",
+      "expo-screen-orientation",
+      "./plugins/withNotifeeAndroidMaven"
+    ]
+  }
+}

@@ -1,0 +1,100 @@
+name: Setup Flick
+description: Install Node, dependencies, and write the build-time .env
+inputs:
+  app_version:
+    description: APP_VERSION written into .env
+    required: true
+  android_version_code:
+    description: ANDROID_VERSION_CODE written into .env
+    required: true
+  tmdb_api_key:
+    description: TMDB API key
+    required: false
+    default: '10116fa302c8fe0c2cbc38be17aa65a5'
+  wyzie_api_key:
+    description: Wyzie subtitles API key (empty = subtitle search off)
+    required: false
+    default: ''
+  watch_party_url:
+    description: Firebase Realtime Database URL backing watch party
+    required: false
+    default: 'https://watchtogether-a41ce-default-rtdb.firebaseio.com'
+  tmdb_base_url:
+    required: false
+    default: https://api.themoviedb.org/3
+  tmdb_image_base_url:
+    required: false
+    default: https://image.tmdb.org/t/p/w500
+  wyzie_base_url:
+    required: false
+    default: https://sub.wyzie.io
+
+runs:
+  using: composite
+  steps:
+    - name: Setup Node
+      uses: actions/setup-node@v4
+      with:
+        node-version: '20'
+        cache: npm
+
+    - name: Install JS dependencies
+      shell: bash
+      run: npm ci
+
+    - name: Write .env
+      shell: bash
+      env:
+        APP_VERSION: ${{ inputs.app_version }}
+        ANDROID_VERSION_CODE: ${{ inputs.android_version_code }}
+        TMDB_KEY: ${{ inputs.tmdb_api_key }}
+        TMDB_BASE: ${{ inputs.tmdb_base_url }}
+        TMDB_IMG: ${{ inputs.tmdb_image_base_url }}
+        WYZ_KEY: ${{ inputs.wyzie_api_key }}
+        WYZ_BASE: ${{ inputs.wyzie_base_url }}
+        WP_URL: ${{ inputs.watch_party_url }}
+      run: |
+        set -euo pipefail
+        umask 077
+        # v2.8.2 — .env left the repository (its committed copies leaked
+        # API keys into git history). The checkout no longer carries one,
+        # so this step WRITES the complete build-time .env from this
+        # action's inputs — every value is a baked-in default, no repo
+        # secrets are involved. The old in-place `sed -i` update would
+        # now die on the missing file.
+        cat > .env <<EOF
+        # Build-time .env — written by .github/actions/setup-flick.
+        # Untracked since v2.8.2; rotate every key that ever lived in git history.
+
+        # TMDB API — https://www.themoviedb.org/settings/api
+        EXPO_PUBLIC_TMDB_API_KEY=$TMDB_KEY
+        EXPO_PUBLIC_TMDB_BASE_URL=$TMDB_BASE
+        EXPO_PUBLIC_TMDB_IMAGE_BASE_URL=$TMDB_IMG
+
+        # Wyzie subtitles — https://store.wyzie.io/redeem
+        EXPO_PUBLIC_WYZIE_BASE_URL=$WYZ_BASE
+        EXPO_PUBLIC_WYZIE_API_KEY=$WYZ_KEY
+
+        # Sample playback source used by the video player
+        EXPO_PUBLIC_SAMPLE_VIDEO_URL=https://media.w3.org/2010/05/sintel/trailer.mp4
+
+        # Watch party backend: Firebase Realtime Database (rules must allow
+        # public read/write). Empty hides the feature.
+        EXPO_PUBLIC_WATCH_PARTY_URL=$WP_URL
+
+        # FlixQuest scraper API (VOD providers + Live TV). Leave empty to hide
+        # VOD FlixQuest servers; Live TV still shows the default PH M3U playlist.
+        EXPO_PUBLIC_FLIXQUEST_API_URL=
+
+        # App versioning — used by app.config.js, android/app/build.gradle.
+        # ANDROID_VERSION_CODE must always increase with each APK.
+        APP_VERSION=$APP_VERSION
+        ANDROID_VERSION_CODE=$ANDROID_VERSION_CODE
+
+        # In-app updater: GitHub releases checked for new APKs.
+        EXPO_PUBLIC_UPDATE_REPO_OWNER=abdalhajzein-art
+        EXPO_PUBLIC_UPDATE_REPO_NAME=Flickv4
+        EOF
+        # Legacy unprefixed alias some local tooling still reads.
+        echo "TMDB_API_KEY=$TMDB_KEY" >> .env
+        grep -E '^(APP_VERSION|ANDROID_VERSION_CODE|EXPO_PUBLIC_UPDATE_REPO)' .env

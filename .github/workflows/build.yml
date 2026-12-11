@@ -1,0 +1,260 @@
+# Android APK release build — no repository secrets required:
+#   * signing uses the committed android/app/debug.keystore, so every
+#     build is installable over the previous one
+#   * v2.8.2: .env is UNTRACKED (its committed copies leaked API keys
+#     into git history — rotate every key that ever lived there). The
+#     build-time .env is written from scratch by the setup-flick
+#     action from its baked-in inputs (TMDB key, Firebase watch-party
+#     URL, updater repo) — nothing .env-ish is read from the checkout.
+#
+# Every push to main (and manual runs) builds the APK. A RELEASE is
+# published only when the push bumps version.txt (the TRACKED source
+# of truth since v2.8.2 — the old .env APP_VERSION read killed run#70
+# the moment .env left the repo) past the latest tag — chore/docs
+# pushes build + upload the artifact for CI verification but create NO
+# tag and NO Release entry (v2.7.0 release gating — stops the "a
+# release per push" noise). Bump version.txt in the SAME push as any
+# user-facing fix and the release publishes at exactly that number
+# (the standing rule since the v2.6.46 drift).
+
+name: Build Android
+
+on:
+  push:
+    branches:
+      - main
+  workflow_dispatch:
+    inputs:
+      app_version:
+        description: APP_VERSION (e.g. 2.3.0). Empty bumps the patch of the latest tag.
+        required: false
+        type: string
+      create_release:
+        description: Publish a GitHub Release with the APK.
+        required: false
+        type: boolean
+        default: true
+
+concurrency:
+  group: build-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: false
+
+permissions:
+  contents: write
+
+env:
+  APP_VERSION_INPUT: ${{ github.event.inputs.app_version || '' }}
+
+jobs:
+  version:
+    name: Resolve version
+    runs-on: ubuntu-latest
+    outputs:
+      app_version: ${{ steps.resolve.outputs.app_version }}
+      android_version_code: ${{ steps.resolve.outputs.android_version_code }}
+      create_release: ${{ steps.resolve.outputs.create_release }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - id: resolve
+        shell: bash
+        run: |
+          set -euo pipefail
+          git fetch --tags --force origin || true
+
+          bump_patch() {
+            local raw="${1#v}"
+            local major=0 minor=0 patch=0
+            IFS='.' read -r major minor patch _ <<< "${raw}.0.0"
+            echo "${major}.${minor}.$((patch + 1))"
+          }
+
+          # True when $1 > $2 (both bare x.y.z, no leading v).
+          newer_than() {
+            local top
+            top="$(printf '%s\n' "${1#v}" "${2#v}" | sort -V | tail -n 1)"
+            [ "$top" = "${1#v}" ] && [ "${1#v}" != "${2#v}" ]
+          }
+
+          version_code() {
+            # Installed 2.x builds carry codes up to 208xx and the app's
+            # updater refuses to "downgrade" (compareVersions is
+            # numeric), so every release from 3.0.0 on must stay above
+            # the whole 2.x lineage. Base 20,000 keeps 3.0.0 → 50000 and
+            # every later bump monotonic.
+            local raw="${1#v}"
+            local major=0 minor=0 patch=0
+            IFS='.' read -r major minor patch _ <<< "${raw}.0.0"
+            echo $((20000 + major * 10000 + minor * 100 + patch))
+          }
+
+          VERSION="${APP_VERSION_INPUT}"
+          # v2.8.2 — .env is untracked now (run#70 died right here:
+          # `grep .env` on a missing file under set -euo pipefail). The
+          # intended version lives in the one-line tracked version.txt;
+          # a stale .env still wins if some fork ships one, and a
+          # missing file is tolerated instead of fatal.
+          FILE_VERSION=$(grep -E '^[0-9]+(\.[0-9]+){0,2}[[:space:]]*$' version.txt 2>/dev/null | head -n 1 | tr -d '[:space:]' || true)
+          ENV_VERSION=$(grep -E '^APP_VERSION=' .env 2>/dev/null | cut -d= -f2- | tr -d '[:space:]' || true)
+          INTENDED_VERSION="${FILE_VERSION:-${ENV_VERSION}}"
+          LATEST_TAG=$(git tag -l 'v*' --sort=-v:refname | head -n 1 || true)
+
+          # v2.6.46 incident note: the release tag CONTENT and the version
+          # the user installs drifted apart (tag v2.6.45 carried commit
+          # bcc8a1c, whose .env still said 2.6.44 — the in-app updater
+          # showed "up to date" while the player fixes sat one push later).
+          # Root cause: .env APP_VERSION was left at the PREVIOUS push's
+          # number, so the resolver fell to the patch-bump branch and named
+          # the release a number the .env inside the APK contradicted.
+          # Standing rule going forward (enforced here): if the .env
+          # version is NOT newer than the latest tag, bump it in the SAME
+          # push as the fix it describes so tag == .env == installed.
+          NO_BUMP_CHORE_PUSH=false
+          if [ -z "$VERSION" ]; then
+            # A bumped version.txt (newer than every tag) wins — a
+            # release is then built at exactly that version.
+            if [ -n "$INTENDED_VERSION" ] && { [ -z "$LATEST_TAG" ] || newer_than "$INTENDED_VERSION" "$LATEST_TAG"; }; then
+              VERSION="$INTENDED_VERSION"
+            elif [ -n "$INTENDED_VERSION" ] && [ -n "$LATEST_TAG" ]; then
+              # v2.7.0 — RELEASE GATING: this push did NOT bump the
+              # version, so it is a chore/docs push: build + upload the
+              # artifact (CI verification) at that version, but create NO
+              # tag and NO Release entry. A release is reserved for real
+              # version bumps.
+              VERSION="$INTENDED_VERSION"
+              NO_BUMP_CHORE_PUSH=true
+            elif [ -n "$LATEST_TAG" ]; then
+              VERSION="$(bump_patch "$LATEST_TAG")"
+            else
+              VERSION="$(bump_patch "${INTENDED_VERSION:-2.2.0}")"
+            fi
+          fi
+
+          CODE="$(version_code "$VERSION")"
+
+          CREATE_RELEASE=true
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ] && [ "${{ github.event.inputs.create_release || 'true' }}" != "true" ]; then
+            CREATE_RELEASE=false
+          fi
+          if [ "$NO_BUMP_CHORE_PUSH" = "true" ]; then
+            CREATE_RELEASE=false
+          fi
+
+          echo "app_version=${VERSION}" >> "$GITHUB_OUTPUT"
+          echo "android_version_code=${CODE}" >> "$GITHUB_OUTPUT"
+          echo "create_release=${CREATE_RELEASE}" >> "$GITHUB_OUTPUT"
+          echo "Building Flick ${VERSION} (${CODE}), release=${CREATE_RELEASE}, previous_tag=${LATEST_TAG:-none}"
+
+  android:
+    name: Android APK
+    needs: version
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Setup Flick
+        uses: ./.github/actions/setup-flick
+        with:
+          app_version: ${{ needs.version.outputs.app_version }}
+          android_version_code: ${{ needs.version.outputs.android_version_code }}
+
+      - name: Setup Java
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Setup Gradle (build cache)
+        uses: gradle/actions/setup-gradle@v4
+
+      # No android-actions/setup-android here: it installs the legacy
+      # "tools" package, which Google removed from the SDK repository
+      # (the action then exits 1). ubuntu-latest runners already ship
+      # the Android SDK with licenses pre-accepted, and AGP installs
+      # any missing components itself.
+
+      - name: Assemble release APK
+        working-directory: android
+        env:
+          # armv7 + arm64: every phone from ~2013 onward. 32-bit devices
+          # install the v7 libs, 64-bit devices pick arm64 at install time —
+          # shipping both never gets rejected anywhere. x86/x86_64 stay out
+          # (emulator-only, and they would roughly double the APK again).
+          ORG_GRADLE_PROJECT_reactNativeArchitectures: armeabi-v7a,arm64-v8a
+        run: |
+          chmod +x gradlew
+          ./gradlew assembleRelease --no-daemon
+
+      - name: Rename APKs
+        env:
+          APP_VERSION: ${{ needs.version.outputs.app_version }}
+        run: |
+          cp android/app/build/outputs/apk/release/app-armeabi-v7a-release.apk "Flick-${APP_VERSION}-armeabi-v7a.apk"
+          cp android/app/build/outputs/apk/release/app-arm64-v8a-release.apk "Flick-${APP_VERSION}-arm64-v8a.apk"
+          cp android/app/build/outputs/apk/release/app-universal-release.apk "Flick-${APP_VERSION}-universal.apk" 2>/dev/null || \
+          cp android/app/build/outputs/apk/release/app-release.apk "Flick-${APP_VERSION}-universal.apk"
+          ls -la Flick-*.apk
+
+      - name: Upload APK artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: Flick-${{ needs.version.outputs.app_version }}-android
+          path: |
+            Flick-${{ needs.version.outputs.app_version }}-armeabi-v7a.apk
+            Flick-${{ needs.version.outputs.app_version }}-arm64-v8a.apk
+            Flick-${{ needs.version.outputs.app_version }}-universal.apk
+          if-no-files-found: error
+
+  release:
+    name: GitHub Release
+    needs: [version, android]
+    if: needs.version.outputs.create_release == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Download build artifacts
+        uses: actions/download-artifact@v4
+        with:
+          pattern: Flick-*
+          path: dist
+          merge-multiple: true
+
+      - name: Create GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ needs.version.outputs.app_version }}
+        run: |
+          set -euo pipefail
+          ls -la dist
+          # Release notes come from CHANGELOG.md — the section for THIS
+          # version, nothing else. A hard-coded note block here once
+          # published v2.8.3's story under every later release.
+          NOTES_FILE="$(mktemp)"
+          awk -v ver="$VERSION" '
+            BEGIN { insec = 0 }
+            /^## / {
+              insec = ($0 ~ "^## " ver "([ —-]|$)")
+              next
+            }
+            insec { print }
+          ' CHANGELOG.md > "$NOTES_FILE"
+          if [ ! -s "$NOTES_FILE" ]; then
+            echo "Flick ${VERSION}. See CHANGELOG.md for details." > "$NOTES_FILE"
+          fi
+          # Exactly THREE APK assets per release (arm64 / v7 / universal,
+          # versioned names). The smart download page (GitHub Pages) resolves
+          # these live via the GitHub API, so no duplicated no-version
+          # copies are needed anymore.
+          gh release create "v${VERSION}" \
+            dist/Flick-"${VERSION}"-arm64-v8a.apk \
+            dist/Flick-"${VERSION}"-armeabi-v7a.apk \
+            dist/Flick-"${VERSION}"-universal.apk \
+            --title "Flick ${VERSION}" \
+            --notes-file "$NOTES_FILE" \
+            --target "${{ github.sha }}"

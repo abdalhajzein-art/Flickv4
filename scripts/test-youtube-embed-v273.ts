@@ -1,0 +1,124 @@
+/**
+ * v2.7.3 REGRESSION SUITE — the user's failing shows, end-to-end through
+ * the REAL provider code, exactly as the app runs it:
+ *
+ *   • أهل الراية (TMDB 80809) S1E1 + S2E1 — "Ahl Alraya 2008"
+ *   • تحت سابع أرض (TMDB 281420) S1E1 — "Deep Down Under 2025"
+ *
+ * What this proves LIVE (the sandbox IP is datacenter-class, so YouTube's
+ * native-stream mint is ALWAYS walled here — the exact condition the
+ * user's device hits when the PO path is refused):
+ *
+ *   1. The strict matcher finds the RIGHT uploads (episode + season +
+ *      duration gates) — the matching strategy is NOT the root.
+ *   2. The native extraction is refused (LOGIN_REQUIRED) — the root.
+ *   3. The v2.7.3 EMBED FALLBACK fires: a `youtube`-type link is emitted
+ *      for the gate-proven candidate → the app can ALWAYS play it.
+ *   4. The link-health probe treats the embed link as playable.
+ *   5. sortLinks keeps native streams ABOVE the embed (last-resort rule).
+ *   6. youtubeVideoIdOf parses the provider's watch URLs.
+ *
+ * Run: npx tsx --env-file=.env scripts/test-youtube-embed-v273.ts
+ */
+import { youtubeProvider } from '../src/providers/arabic/youtube';
+import { probeLink, probeFirstHealthyNativeFirst } from '../src/providers/linkHealth';
+import { sortLinks } from '../src/providers/registry';
+import { youtubeVideoIdOf } from '../src/utils/youtubeVideoId';
+import type { ExtractorLink, TmdbMeta } from '../src/providers/types';
+
+let passed = 0;
+let failed = 0;
+const check = (ok: boolean, why: string) => {
+  if (ok) { passed++; console.log(`  ✓ ${why}`); }
+  else { failed++; console.log(`  ✗ ${why}`); }
+};
+
+const meta = (o: Partial<TmdbMeta>): TmdbMeta => ({
+  tmdbId: 0,
+  title: '',
+  mediaType: 'tv',
+  ...o,
+} as TmdbMeta);
+
+const CASES: Array<{
+  name: string;
+  show: string;
+  season: number;
+  episode: number;
+  tmdbId: number;
+}> = [
+  { name: 'أهل الراية S1E1', show: 'أهل الراية', season: 1, episode: 1, tmdbId: 80809 },
+  { name: 'أهل الراية S2E1', show: 'أهل الراية', season: 2, episode: 1, tmdbId: 80809 },
+  { name: 'تحت سابع أرض S1E1', show: 'تحت سابع أرض', season: 1, episode: 1, tmdbId: 281420 },
+];
+
+const main = async () => {
+  for (const c of CASES) {
+    console.log(`\n${'═'.repeat(66)}\n■ ${c.name}`);
+    const m = meta({
+      tmdbId: c.tmdbId,
+      title: c.show,
+      arabicTitle: c.show,
+      originalTitle: c.show,
+      originalLanguage: 'ar',
+      season: c.season,
+      episode: c.episode,
+    });
+    const links: ExtractorLink[] = [];
+    const t0 = Date.now();
+    await youtubeProvider.resolveTmdb!(m, (l) => links.push(l));
+    console.log(`  الروابط المنبعثة: ${links.length} (${Date.now() - t0}ms)`);
+    for (const l of links) {
+      console.log(`    · [${l.type}] q=${l.quality} «${l.name}» ${l.url.slice(0, 80)}`);
+    }
+    const embeds = links.filter((l) => l.type === 'youtube');
+    check(embeds.length >= 1, 'المشغل المضمّن منبعث — المحتوى قابل للتشغيل دائماً الآن');
+    for (const e of embeds) {
+      const vid = youtubeVideoIdOf(e.url);
+      check(!!vid && /^[A-Za-z0-9_-]{6,}$/.test(vid), `videoId قابل للاستخراج (${vid})`);
+      check(
+        await probeLink(e),
+        'فحص صحة الرابط يعتبر المضمّن قابلاً للتشغيل (لا يقتله كصفحة HTML)',
+      );
+    }
+  }
+
+  // sortLinks: native above embed.
+  console.log(`\n${'═'.repeat(66)}\n■ ترتيب الروابط — الأصلي فوق المضمّن`);
+  const native: ExtractorLink = {
+    source: 'dailymotion', name: 'DM', url: 'https://x.m3u8', type: 'hls',
+    quality: 720, language: 'ar',
+  };
+  const embed: ExtractorLink = {
+    source: 'youtube', name: 'YT', url: 'https://www.youtube.com/watch?v=abc123-_x',
+    type: 'youtube', quality: 0, language: 'ar',
+  };
+  const sorted = sortLinks([embed, native], 'ar');
+  check(sorted[0].type === 'hls' && sorted[1].type === 'youtube', 'الرابط الأصلي (720p) يتصدر؛ المضمّن في القاع');
+
+  // The native-first probe discipline: an embed may only be picked when
+  // no native candidate is healthy (a dead native probe → the embed
+  // takes over; the waves guarantee no native is displaced).
+  console.log(`\n${'═'.repeat(66)}\n■ فحص «الأصلي أولاً»`);
+  const deadNative: ExtractorLink = {
+    source: 'mycima', name: 'dead', url: 'https://dead.invalid/x.mp4', type: 'mp4',
+    quality: 720, language: 'ar',
+  };
+  const picked = await probeFirstHealthyNativeFirst([deadNative, embed]);
+  check(picked?.type === 'youtube', 'الأصلي الميت يُستبعد؛ المضمّن يُختار بعده (موجتا الفحص)');
+  const nativeOnly = await probeFirstHealthyNativeFirst([deadNative]);
+  check(nativeOnly === null, 'لا مضمّن + أصلي ميت → null (لا جثث)');
+
+  // The parser edge cases.
+  console.log(`\n${'═'.repeat(66)}\n■ youtubeVideoIdOf`);
+  check(youtubeVideoIdOf('https://www.youtube.com/watch?v=budcmM0sefw') === 'budcmM0sefw', 'watch URL');
+  check(youtubeVideoIdOf('https://youtu.be/dvsxRsXvFY8') === 'dvsxRsXvFY8', 'youtu.be URL');
+  check(youtubeVideoIdOf('https://www.youtube.com/watch?t=5&v=vMABhhRzAW8') === 'vMABhhRzAW8', 'watch URL مع بارامترات');
+  check(youtubeVideoIdOf('https://www.youtube.com') === null, 'رابط بلا id → null');
+
+  console.log(
+    `\n▶ النتيجة: ${passed} ناجح، ${failed} فاشل — ${failed ? 'يوجد كسر!' : 'كل شيء سليم.'}`,
+  );
+  process.exit(failed ? 1 : 0);
+};
+void main();

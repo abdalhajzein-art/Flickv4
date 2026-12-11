@@ -1,0 +1,171 @@
+import { useCallback, useEffect, useState } from 'react';
+import { pickTrailerKey, TMDBService } from '@/src/services/TMDBService';
+import { t } from '@/src/i18n';
+import {
+  isMovie,
+  type CastMember,
+  type CrewMember,
+  type Episode,
+  type MediaItem,
+  type MovieDetails,
+  type Season,
+  type TVShowDetails,
+  type VideoResult,
+} from '@/src/types';
+
+interface DetailState {
+  loading: boolean;
+  error: string | null;
+  details: MovieDetails | TVShowDetails | null;
+  trailerKey: string | null;
+  videos: VideoResult[];
+  similar: MediaItem[];
+  seasons: Season[];
+  cast: CastMember[];
+  crew: CrewMember[];
+  certification: string | null;
+  logoPath: string | null;
+}
+
+/**
+ * @param transitionSettled Gate supplied by the screen (see
+ * `useTransitionSettled`): false while the slide_from_bottom push is still
+ * animating. All six TMDB requests wait for it — `runAfterInteractions`
+ * was a NO-OP here (native-stack transitions register no JS interactions,
+ * verified in the packages' sources), so the fetches used to fire mid-slide
+ * and a fast response re-rendered the whole detail tree during the
+ * animation — the intermittent "slide hesitates then continues".
+ */
+export const useDetailData = (
+  item: MediaItem,
+  transitionSettled = true,
+) => {
+  const movie = isMovie(item);
+  const [state, setState] = useState<DetailState>({
+    loading: true,
+    error: null,
+    details: null,
+    trailerKey: null,
+    videos: [],
+    similar: [],
+    seasons: [],
+    cast: [],
+    crew: [],
+    certification: null,
+    logoPath: null,
+  });
+
+  useEffect(() => {
+    // DEFERRED FETCH (the reported mid-slide stutter): this hook mounts
+    // WHILE the slide_from_bottom push animation is still running, and the
+    // six parallel TMDB requests must not fire until the transition
+    // actually settled. `InteractionManager.runAfterInteractions` did NOT
+    // defer anything here (native-stack transitions run on the UI thread
+    // and register no JS interactions — the callback fired on the very
+    // next tick, mid-slide), which is why the stutter survived the first
+    // fix: whenever a fast response landed inside the ~350 ms window, its
+    // setState re-rendered the whole detail tree DURING the slide. The
+    // screen now gates us on the real `transitionEnd` event, so the slide
+    // animates over the featherweight skeleton at full frame rate and the
+    // data lands in one commit right after the transition settles.
+    if (!transitionSettled) return;
+    let cancelled = false;
+    const run = async () => {
+      try {
+        if (movie) {
+          const [details, videos, similar, credits, certification, images] =
+            await Promise.all([
+              TMDBService.getMovieDetails(item.id),
+              TMDBService.getMovieVideos(item.id),
+              TMDBService.getSimilarMovies(item.id),
+              TMDBService.getMovieCredits(item.id),
+              TMDBService.getCertification(item.id, 'movie'),
+              TMDBService.getMovieImages(item.id),
+            ]);
+          if (cancelled) return;
+          setState({
+            loading: false,
+            error: null,
+            details,
+            trailerKey: pickTrailerKey(videos),
+            videos: videos.results ?? [],
+            similar: similar.results.map((m) => ({
+              ...m,
+              media_type: 'movie',
+            })),
+            seasons: [],
+            cast: credits.cast ?? [],
+            crew: credits.crew ?? [],
+            certification,
+            logoPath: TMDBService.pickLogoPath(images.logos),
+          });
+        } else {
+          const [details, videos, similar, credits, certification, images] =
+            await Promise.all([
+              TMDBService.getTVShowDetails(item.id),
+              TMDBService.getTVShowVideos(item.id),
+              TMDBService.getSimilarTVShows(item.id),
+              TMDBService.getTVShowCredits(item.id),
+              TMDBService.getCertification(item.id, 'tv'),
+              TMDBService.getTVImages(item.id),
+            ]);
+          if (cancelled) return;
+          const seasons = (details.seasons ?? []).filter(
+            (s) => s.season_number > 0,
+          );
+          setState({
+            loading: false,
+            error: null,
+            details,
+            trailerKey: pickTrailerKey(videos),
+            videos: videos.results ?? [],
+            similar: similar.results.map((t) => ({ ...t, media_type: 'tv' })),
+            seasons,
+            cast: credits.cast ?? [],
+            crew: credits.crew ?? [],
+            certification,
+            logoPath: TMDBService.pickLogoPath(images.logos),
+          });
+        }
+      } catch (err) {
+        if (!cancelled)
+          setState((s) => ({
+            ...s,
+            loading: false,
+            error: err instanceof Error ? err.message : t('detail.loadFailed'),
+          }));
+      }
+    };
+    run();
+    return () => {
+      cancelled = true;
+    };
+  }, [item.id, movie, transitionSettled]);
+
+  return state;
+};
+
+/** Loads episodes for a given TV season on demand. */
+export const useSeasonEpisodes = (tvId: number, seasonNumber: number | null) => {
+  const [episodes, setEpisodes] = useState<Episode[]>([]);
+  const [loading, setLoading] = useState(false);
+
+  const load = useCallback(async () => {
+    if (seasonNumber == null) return;
+    setLoading(true);
+    try {
+      const data = await TMDBService.getSeasonDetails(tvId, seasonNumber);
+      setEpisodes(data.episodes ?? []);
+    } catch {
+      setEpisodes([]);
+    } finally {
+      setLoading(false);
+    }
+  }, [tvId, seasonNumber]);
+
+  useEffect(() => {
+    load();
+  }, [load]);
+
+  return { episodes, loading };
+};

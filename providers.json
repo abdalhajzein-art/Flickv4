@@ -1,0 +1,78 @@
+[
+  {
+    "id": "arabseed",
+    "enabled": true,
+    "mainUrl": "https://m.myseed.tv",
+    "priority": 9
+  },
+  {
+    "id": "mycima",
+    "enabled": true,
+    "mainUrl": "https://wecima.energy",
+    "priority": 6
+  },
+  {
+    "id": "shahid4u",
+    "enabled": false
+  },
+  {
+    "id": "vidrock",
+    "enabled": true,
+    "priority": 9
+  },
+  {
+    "id": "embed:rive",
+    "enabled": true,
+    "priority": 10
+  },
+  {
+    "id": "embed:vidlink",
+    "enabled": true,
+    "priority": 10
+  },
+  {
+    "id": "embed:vidsrc",
+    "enabled": true,
+    "mainUrl": "https://vidsrc.to",
+    "priority": 9
+  },
+  {
+    "id": "embed:vidfast",
+    "enabled": true,
+    "priority": 9
+  },
+  {
+    "id": "embed:cinejoy",
+    "enabled": true,
+    "mainUrl": "https://cinejoy.pk",
+    "priority": 8
+  },
+  {
+    "id": "embed:cinesrc",
+    "enabled": true,
+    "priority": 7
+  },
+  {
+    "id": "embed:videasy",
+    "enabled": true,
+    "mainUrl": "https://player.videasy.net",
+    "priority": 6
+  },
+  {
+    "id": "embed:screenscape",
+    "enabled": true,
+    "priority": 5
+  },
+  {
+    "id": "embed:cineplay",
+    "enabled": false
+  },
+  {
+    "id": "youtube",
+    "enabled": true
+  },
+  {
+    "id": "dailymotion",
+    "enabled": true
+  }
+]
