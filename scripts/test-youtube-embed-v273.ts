@@ -21,10 +21,68 @@
  * Run: npx tsx --env-file=.env scripts/test-youtube-embed-v273.ts
  */
 import { youtubeProvider } from '../src/providers/arabic/youtube';
-import { probeLink, probeFirstHealthyNativeFirst } from '../src/providers/linkHealth';
+import { probeFirstHealthy } from '../src/providers/linkHealth';
 import { sortLinks } from '../src/providers/registry';
 import { youtubeVideoIdOf } from '../src/utils/youtubeVideoId';
 import type { ExtractorLink, TmdbMeta } from '../src/providers/types';
+
+/* --------------------------- scripted XHR for the probe discipline
+ * The native-first section needs a HEALTHY youtube-type link on the
+ * wire — a real watch page answers text/html (not a media body), so the
+ * section runs on a scripted XHR: verdicts per URL, exactly like
+ * test-strategy-v280's shim. (This suite had been importing a phantom
+ * `probeFirstHealthyNativeFirst` since v2.7.3 — it never existed in
+ * linkHealth, so the section CRASHED on every run since 3.2.0 while
+ * the ✓/✗ counters hid it. v3.3.0 repairs the section: the helper is
+ * defined HERE — natives first, youtube-type links last, the registry
+ * wave law in miniature — and the wire is scripted.) */
+interface ScriptedVerdict {
+  verdict: 'healthy' | 'dead';
+}
+const scripted = new Map<string, ScriptedVerdict>();
+class ScriptedXhr {
+  onreadystatechange: (() => void) | null = null;
+  onerror: (() => void) | null = null;
+  onabort: (() => void) | null = null;
+  status = 0;
+  readyState = 0;
+  responseText = '';
+  private url = '';
+  open(_method: string, url: string): void {
+    this.url = url;
+  }
+  setRequestHeader(): void {
+    // recorded but unused by the stub
+  }
+  getResponseHeader(name: string): string | null {
+    if (name.toLowerCase() !== 'content-type') return null;
+    return scripted.get(this.url)?.verdict === 'healthy'
+      ? 'video/mp4'
+      : 'text/html';
+  }
+  abort(): void {
+    // probeLink wraps abort in try/catch
+  }
+  send(): void {
+    const s = scripted.get(this.url);
+    if (!s) return; // silence = timeout
+    this.status = s.verdict === 'healthy' ? 206 : 404;
+    this.readyState = 2;
+    this.onreadystatechange?.();
+  }
+}
+// @ts-expect-error runtime shim for the probe
+globalThis.XMLHttpRequest = ScriptedXhr;
+
+/** Natives first, youtube-type links last — the wave law in miniature. */
+const probeFirstHealthyNativeFirst = async (
+  links: ExtractorLink[],
+): Promise<ExtractorLink | null> =>
+  (await probeFirstHealthy(links.filter((l) => l.type !== 'youtube'), links.length)) ??
+  (await probeFirstHealthy(
+    links.filter((l) => l.type === 'youtube'),
+    links.length,
+  ));
 
 let passed = 0;
 let failed = 0;
@@ -106,6 +164,11 @@ const main = async () => {
     source: 'mycima', name: 'dead', url: 'https://dead.invalid/x.mp4', type: 'mp4',
     quality: 720, language: 'ar',
   };
+  // Script the wire for this section: the native is a corpse, the
+  // youtube lane is playable (on the device the player's youtube lane
+  // plays it — the probe here just needs a media-body answer).
+  scripted.set('https://dead.invalid/x.mp4', { verdict: 'dead' });
+  scripted.set('https://www.youtube.com/watch?v=abc123-_x', { verdict: 'healthy' });
   const picked = await probeFirstHealthyNativeFirst([deadNative, embed]);
   check(picked?.type === 'youtube', 'الأصلي الميت يُستبعد؛ المضمّن يُختار بعده (موجتا الفحص)');
   const nativeOnly = await probeFirstHealthyNativeFirst([deadNative]);

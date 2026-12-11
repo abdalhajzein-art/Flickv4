@@ -8,12 +8,16 @@
  *     a healthy gate is exactly what should end the walk.
  *     Scenario B (forced corpse tier — the user's report): arabseed and
  *     dailymotion are forced dead (the sandbox wraps their fetches), so
- *     tier 2 (mycima) yields ONE link — the link.cddn.space hash that
- *     answers 502 live — and the gate must NOT stop the walk on that
- *     corpse: tier 3 (YouTube) MUST run. Pre-2.7.4 the walk stopped at
- *     the corpse tier, YouTube never fired, and the user dead-ended at
+ *     wave 1 yields NOTHING and the gate must NOT stop the walk there:
+ *     tier 3 (YouTube) MUST run. Pre-2.7.4 the walk stopped at a corpse
+ *     tier, YouTube never fired, and the user dead-ended at
  *     "No qualities available" while the official full-episode uploads
  *     sat one tier away (the exact screenshot report).
+ *
+ *     v3.3.0 FOCUS note: mycima left the Arabic fleet (the user's
+ *     three-lane directive — arabseed + dailymotion + youtube only), so
+ *     the old cddn-corpse assertions are gone; the roster check below
+ *     pins the focused fleet instead.
  *
  *   LAW 1 (native-only playback) — every link the engine can ever emit
  *     is a DIRECT media URL: the `youtube` ProviderLinkType member is
@@ -214,7 +218,7 @@ const main = async () => {
   }
 
   // THE root assertion: the YouTube tier RAN. Pre-v2.7.4 the walk stopped
-  // at mycima's corpse link and youtube stayed 'idle' forever.
+  // at a corpse tier and youtube stayed 'idle' forever.
   const yt = forced.progress.find((p) => p.providerId === 'youtube');
   ok(
     'tier 3 (YouTube) ran past the dead tier — the تحت سابع أرض root',
@@ -222,19 +226,17 @@ const main = async () => {
     `youtube status = ${yt?.status ?? 'absent'}`,
   );
 
-  // The corpse link is still SURFACED (dead links stay pickable manually).
-  const cddn = forced.links.find((l) => l.url.includes('cddn.space'));
+  // v3.3.0 FOCUS — mycima is no longer in the Arabic fleet (the user's
+  // three-lane directive), so the old cddn-corpse assertion is obsolete:
+  // the corpse that used to surface was mycima's. What the law MEANT
+  // survives: the focused roster is EXACTLY arabseed + dailymotion +
+  // youtube for an Arabic original, and the walk completed.
+  const roster = forced.progress.map((p) => p.providerId).sort().join(',');
   ok(
-    'mycima dead link still surfaced (manual picks keep it)',
-    !!cddn,
-    cddn ? cddn.url.slice(0, 64) : 'no cddn link in the list',
+    'v3.3.0 focus: Arabic roster is exactly arabseed+dailymotion+youtube (mycima gone by design)',
+    roster === 'arabseed,dailymotion,youtube',
+    `roster = ${roster}`,
   );
-
-  // The corpse really is dead on the wire (mirrors the app's probe).
-  if (cddn) {
-    const verdict = await probeLink(cddn).catch(() => false);
-    ok('the cddn corpse probes DEAD (the gate was right to walk on)', verdict === false);
-  }
 
   const anyProviderPending = forced.progress.some(
     (p) => p.status !== 'done' && p.status !== 'error',

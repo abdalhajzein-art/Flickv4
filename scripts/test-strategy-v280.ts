@@ -137,31 +137,40 @@ async function main() {
   clearProbeVerdicts();
 
   /* ------------------------------------------------ 1. wave routing */
-  console.log('\n--- 1. WAVE ROUTING ---');
+  console.log('\n--- 1. WAVE ROUTING (v3.3.0 FOCUS) ---');
   const arabseed = providerForTest('arabseed', 'site', 'ar');
   const dailymotion = providerForTest('dailymotion', 'official', 'ar');
   const mycima = providerForTest('mycima', 'site', 'ar');
   const youtube = providerForTest('youtube', 'official', 'ar');
   const embed = providerForTest('embed:rive', 'embed-server', 'en');
   const vidrock = providerForTest('vidrock', 'direct-api', 'en');
+  const flixquest = providerForTest('fq:rive', 'direct-api', 'en');
+  const unknown = providerForTest('someFutureSite', 'site', 'ar');
+  // Arabic: EXACTLY the three proven-stable lanes.
   expect('arabic: arabseed wave 1', strategyWaveFor(arabseed, true), 1);
   expect('arabic: dailymotion wave 1', strategyWaveFor(dailymotion, true), 1);
-  expect('arabic: mycima wave 1', strategyWaveFor(mycima, true), 1);
-  expect('arabic: youtube wave 2', strategyWaveFor(youtube, true), 2);
+  expect('arabic: youtube wave 2 (جسر يوتيوب أخيراً)', strategyWaveFor(youtube, true), 2);
+  expect('arabic: mycima SKIPPED (focus)', strategyWaveFor(mycima, true), null);
   expect('arabic: embed skipped', strategyWaveFor(embed, true), null);
   expect('arabic: vidrock skipped', strategyWaveFor(vidrock, true), null);
-  expect('foreign: arabseed wave 1', strategyWaveFor(arabseed, false), 1);
-  expect('foreign: dailymotion wave 1', strategyWaveFor(dailymotion, false), 1);
-  expect('foreign: mycima wave 1', strategyWaveFor(mycima, false), 1);
-  expect('foreign: embed wave 1', strategyWaveFor(embed, false), 1);
+  expect('arabic: flixquest skipped', strategyWaveFor(flixquest, true), null);
+  // Foreign: vidrock ONLY — the whole swarm sits out.
   expect('foreign: vidrock wave 1', strategyWaveFor(vidrock, false), 1);
-  expect('foreign: youtube wave 2', strategyWaveFor(youtube, false), 2);
+  expect('foreign: arabseed SKIPPED (focus)', strategyWaveFor(arabseed, false), null);
+  expect('foreign: dailymotion SKIPPED (focus)', strategyWaveFor(dailymotion, false), null);
+  expect('foreign: mycima SKIPPED', strategyWaveFor(mycima, false), null);
+  expect('foreign: embed-server SKIPPED', strategyWaveFor(embed, false), null);
+  expect('foreign: flixquest SKIPPED', strategyWaveFor(flixquest, false), null);
+  expect('foreign: youtube SKIPPED (vidrock فقط)', strategyWaveFor(youtube, false), null);
+  // Unknown/future providers join NOTHING by default under focus.
+  expect('unknown: arabic null', strategyWaveFor(unknown, true), null);
+  expect('unknown: foreign null', strategyWaveFor(unknown, false), null);
   expect('youtube budget 120s', providerTimeoutMs(youtube), 120_000);
   expect('dailymotion budget 60s', providerTimeoutMs(dailymotion), 60_000);
   expect('arabseed budget 45s', providerTimeoutMs(arabseed), 45_000);
   const arMeta = { tmdbId: 1, title: 'x', originalLanguage: 'ar', mediaType: 'tv' as const };
   expect('isArabicOrigin(ar)', isArabicOriginContent(arMeta), true);
-  expect('isArabicOrigin(missing)', isArabicOriginContent({ ...arMeta, originalLanguage: null }), false);
+  expect('isArabicOrigin(missing) → false (registry routes it to the Arabic fleet)', isArabicOriginContent({ ...arMeta, originalLanguage: null }), false);
 
   /* --------------------------------- 2. verdict-cache honesty */
   console.log('\n--- 2. VERDICT-CACHE HONESTY (the retry-trap fix) ---');

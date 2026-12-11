@@ -270,12 +270,19 @@ export const resolveAllLinks = async (
     }
   }
 
-  // v2.8.0 — the WAVE strategy (src/providers/strategy.ts): the content's
-  // ORIGIN language routes the walk. Arabic originals skip the
-  // external-servers lane entirely (embed servers/APIs carry no Arabic
-  // originals); foreign content runs it at wave 1. YouTube is wave 2,
-  // the last resort behind every wall-free source.
-  const isArabic = isArabicOriginContent(meta);
+  // v3.3.0 — the FOCUS strategy (src/providers/strategy.ts): the
+  // content's ORIGIN language routes the walk. Arabic originals run the
+  // three proven-stable lanes (arabseed + Dailymotion, YouTube as the
+  // last resort); foreign content runs vidrock ALONE.
+  //
+  // The un-enriched fallback (v3.3.0): when TMDB enrichment failed and
+  // originalLanguage is MISSING, route to the ARABIC fleet — its lanes
+  // are a coverage superset (arabseed indexes translated foreign titles
+  // too), while the foreign lane's single provider would leave an
+  // Arabic original with literally nothing. Never-lost, restated for
+  // the focused era.
+  const isArabic =
+    isArabicOriginContent(meta) || !meta.originalLanguage;
   const waveOfProvider = (p: Provider): StrategyWave | null =>
     strategyWaveFor(p, isArabic);
   // Only participating providers surface in the progress list — a skipped

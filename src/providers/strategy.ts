@@ -1,74 +1,67 @@
 /**
- * The v2.8.0 resolution strategy — ONE place that decides which provider
- * runs, in which WAVE, for which content. This replaces the v2.7.x
- * four-tier ladder, whose sequential gates serialized the walk (an
- * Arabic-original show that arabseed did not carry waited up to 45s per
- * tier before Dailymotion/YouTube even STARTED — the live-audited
- * root of the "waits forever, then No qualities available" reports).
+ * The v3.3.0 FOCUS strategy — ONE place that decides which provider
+ * runs, in which WAVE, for which content.
  *
- * THE WAVE MODEL (field-audited 2026-12 against the user's failing
- * screenshots — تحت سابع أرض / الكندوش / أهل الراية):
+ * THE USER'S DIRECTIVE (2026-12-12, after the "the app is stuffed with
+ * providers" report — a foreign title walked up to 13 lanes, played a
+ * few seconds, died, then the failover walk cycled servers): stop
+ * breadth-first enumeration, bet on the PROVEN-STABLE lanes only, run
+ * them to their maximum, and gather clean observations.
  *
- *  WAVE 1 — every "wall-free" source, IN PARALLEL:
- *    • ARABIC-origin content (original language = ar — Syrian/Egyptian
- *      drama, Arabic movies): arabseed + Dailymotion + mycima together.
- *      The embed servers / English APIs are SKIPPED ENTIRELY — they do
- *      not carry Arabic originals and their hidden-WebView scrapes would
- *      burn tens of seconds before wave 1 could even settle.
- *    • FOREIGN content (western movies, anime, Turkish/Korean dramas…):
- *      the EXTERNAL SERVERS lane (Rive, VidLink, VidSrc, VidFast,
- *      CineJoy, CineSrc, Videasy, ScreenScape + custom servers + the
- *      direct-API sources Vidrock / FlixQuest) TOGETHER WITH the Arabic
- *      sites (they carry translated foreign titles too).
+ *  ARABIC-ORIGINAL content — exactly THREE lanes, the three the user's
+ *  field experience crowned most stable:
+ *    WAVE 1 (parallel): arabseed (عرب سيد وتفريعاته — its whole
+ *      extractor family: cdn.makeup native + byse + vidara + vidmoly +
+ *      the Dailymotion/YouTube embeds its watch pages carry) and
+ *      Dailymotion (the official-upload API lane).
+ *    WAVE 2 (only when wave 1 ends with zero HEALTHY links): the
+ *      YouTube bridge (جسر يوتيوب) — the PO-token mint lane, both as
+ *      the standalone provider and for the embeds the sites carry.
+ *    Everything else — mycima, the external/embed servers, custom
+ *      servers, FlixQuest, vidrock — is SKIPPED for Arabic originals.
  *
- *  WAVE 2 — YouTube, ALONE, the absolute last resort. It only runs when
- *    wave 1 settled with ZERO HEALTHY links (same gate law as v2.7.4,
- *    now between waves instead of between tiers). Rationale: the
- *    golden-age/official uploads (FLARE's أهل الراية, MBC/Viu/Al Haram's
- *    تحت سابع أرض, Kaband's الكندوش — all live-verified) live ONLY
- *    there, but its extraction needs the BotGuard PO-token mint, an
- *    expensive attestation that must not run for content the sites
- *    serve, and that needs a LARGER time budget than the fleet default.
+ *  FOREIGN content — vidrock ONLY (wave 1). The embed-server swarm
+ *  (Rive, VidLink, VidSrc, VidFast, CineJoy, CineSrc, Videasy,
+ *  ScreenScape), FlixQuest, the Arabic sites and YouTube are ALL
+ *  skipped: one lane, one quality ladder (vidrock's Atlas rungs),
+ *  zero flip-flop. If vidrock lacks a title the walk says so plainly —
+ *  that IS the observation the user wants.
  *
- *  THE GATE LAW (unchanged from v2.7.4, now per wave): a wave ends the
- *  walk ONLY with a link that answers actual media bytes (the shared
- *  health-probe verdict cache — registry.ts / linkHealth.ts). A wave
- *  whose every link is a corpse does NOT gate the next wave away; a
- *  worse-but-ALIVE source beats a dead best-tier corpse. The FIRST
- *  healthy link also releases the player's auto-play immediately — the
- *  walk's remaining providers keep finishing in the background and their
- *  links keep surfacing through the progressive onLink callback.
+ *  THE GATE LAW (unchanged): a wave ends the walk ONLY with a link that
+ *  answers actual media bytes (the shared health-probe verdict cache —
+ *  registry.ts / linkHealth.ts). A wave whose every link is a corpse
+ *  does NOT gate the next wave away; a worse-but-ALIVE source beats a
+ *  dead best-tier corpse.
+ *
+ *  THE PLAYER-RESCUE EXCEPTION (kept, deliberately): when the focused
+ *  fleet exhausts with nothing playable, the screens' direct YouTube
+ *  rescue (runYoutubeRescue) may still fire as the absolute last
+ *  resort — it never joins the normal walk, so the focused lanes stay
+ *  clean data, and its links carry the `youtube` source label so the
+ *  observation stays separable.
  *
  *  NATIVE-ONLY PLAYBACK (the v2.7.4 field law, kept): every link any
  *  provider emits is a direct media URL the app's OWN player plays —
- *  never a WebView surface (it desyncs watch-party rooms). A YouTube
- *  upload whose stream mint is refused is a dead link exactly like a
- *  dead site CDN.
+ *  never a WebView surface (it desyncs watch-party rooms).
  *
- *  WATCH-PARTY LAW (the user's explicit constraint): every participating
- *  device resolves its OWN links (RoomScreen runs the same engine for
- *  host and guests alike), so IP-bound tokens (Dailymotion's sec,
- *  googlevideo's pot) are minted per-device and rooms stay in sync.
- *  Because of that, providers must emit links that die honestly (probe
- *  verdicts TTL-bound — a transient timeout must not poison a session)
- *  so a guest's failover walk never dead-ends on a stale "dead" verdict.
+ *  WATCH-PARTY LAW (kept): every participating device resolves its OWN
+ *  links (RoomScreen runs the same engine for host and guests alike),
+ *  so IP-bound tokens (Dailymotion's sec, googlevideo's pot) are
+ *  minted per-device and rooms stay in sync.
  *
- *  `null` return = the provider is skipped for this content (the embed
- *  lane for Arabic content).
+ *  `null` return = the provider is skipped for this content.
  */
 
 import type { Provider, TmdbMeta } from './types';
 
-/** Resolution waves: 1 = the wall-free fleet, 2 = YouTube last resort. */
+/** Resolution waves: 1 = the focused fleet, 2 = the last resort. */
 export type StrategyWave = 1 | 2;
 
 /** `true` when the content itself is an Arabic ORIGINAL. Routing trusts
  * TMDB's `original_language` — never the displayed title, which is Arabic
  * for EVERY title when the app language is Arabic (the v2.6.31 lesson:
  * "ليل"/"كريستال" matched foreign shows through their English TMDB names).
- * Missing enrichment defaults to `false` (foreign lane): Arabic sites
- * still run at wave 1 there, so an un-enriched Arabic title only costs
- * the embed lane's seconds — it is never lost. */
+ * Missing enrichment defaults to `false` (foreign lane: vidrock). */
 export const isArabicOriginContent = (meta: TmdbMeta): boolean =>
   (meta.originalLanguage ?? '').slice(0, 2).toLowerCase() === 'ar';
 
@@ -81,36 +74,41 @@ export const isExternalServerProvider = (provider: Provider): boolean =>
 /**
  * The wave a provider runs in for this content — or `null` to skip it.
  * One table, the whole strategy, nothing hidden in provider files.
+ *
+ * v3.3.0 — the FOCUS strategy: Arabic = the three proven-stable lanes
+ * (arabseed + dailymotion, youtube last); foreign = vidrock alone.
+ * Unknown/future providers join NOTHING by default — the fleet stays
+ * exactly what the user directed until the strategy table says
+ * otherwise.
  */
 export const strategyWaveFor = (
   provider: Provider,
   isArabicContent: boolean,
 ): StrategyWave | null => {
-  // External servers/APIs only make sense for foreign content.
-  if (isExternalServerProvider(provider)) {
-    return isArabicContent ? null : 1;
+  if (isArabicContent) {
+    switch (provider.id) {
+      case 'arabseed':
+        // The stablest Arabic site + its whole extractor family (the
+        // native cdn.makeup files, byse, vidara, vidmoly and every
+        // Dailymotion/YouTube embed its watch pages carry).
+        return 1;
+      case 'dailymotion':
+        // Official uploads, zero walls — clean parallel leg.
+        return 1;
+      case 'youtube':
+        // جسر يوتيوب — WAVE 2, the last resort: the PO-token mint is
+        // too expensive to run for content the sites carry.
+        return 2;
+      default:
+        // mycima, the embed swarm, FlixQuest, custom servers… skipped
+        // for Arabic originals (the focus directive).
+        return null;
+    }
   }
 
-  switch (provider.id) {
-    case 'arabseed':
-      // The stablest Arabic site: leads the Arabic walk, backs up the
-      // foreign walk too (translated foreign titles live there).
-      return 1;
-    case 'dailymotion':
-      // Official uploads, zero walls — clean parallel leg everywhere.
-      return 1;
-    case 'mycima':
-      // The wecima family — fleet redundancy (سكر بنات lives only here).
-      return 1;
-    case 'youtube':
-      // WAVE 2, the ABSOLUTE last resort: its wrong-content risk may
-      // only touch a title NO wave-1 source serves, and its PO-token
-      // mint is too expensive to run for content the sites carry.
-      return 2;
-    default:
-      // Unknown/future providers: the wall-free wave.
-      return 1;
-  }
+  // Foreign content: vidrock ONLY (the user's stability pick) — its
+  // Atlas ladder is emitted in full (every quality rung).
+  return provider.id === 'vidrock' ? 1 : null;
 };
 
 /**

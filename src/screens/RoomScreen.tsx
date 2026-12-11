@@ -213,6 +213,10 @@ export const RoomScreen = ({
   const [draft, setDraft] = useState('');
   const [fullscreen, setFullscreen] = useState(false);
 
+  // Position to hand to the next PlayerCore mount (link failover or
+  // content change) so playback continues instead of restarting.
+  const resumeRef = useRef(0);
+
   // ---------------------------------------------------------------- content
 
   const resetPlayback = useCallback(() => {
@@ -226,6 +230,15 @@ export const RoomScreen = ({
     triedLinkIdsRef.current = new Set();
     rescuedLinksRef.current = [];
     youtubeRescueDoneRef.current = false;
+    // v3.3.0 — the new-episode position carry-over: `playerResumeFrom`
+    // is Math.max(resumeRef, roomClock), and the protocol already parks
+    // the room clock at 0 on an episode/title switch — but resumeRef
+    // survived every reset, so the FIRST mount of the NEW episode
+    // inherited the OLD episode's position exactly (the reported room
+    // bug: every new episode started where the previous one was). A
+    // fresh episode starts from ZERO; only link FAILOVER keeps position
+    // (tryNextLink re-populates resumeRef on failure).
+    resumeRef.current = 0;
   }, []);
 
   const applyContent = useCallback(
@@ -332,10 +345,6 @@ export const RoomScreen = ({
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [content, activeLinkId],
   );
-
-  // Position to hand to the next PlayerCore mount (link failover or
-  // content change) so playback continues instead of restarting.
-  const resumeRef = useRef(0);
 
   /** Play a specific engine link (auto-pick, failover, or drawer pick). */
   const playEngineLink = useCallback(
