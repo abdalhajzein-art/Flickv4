@@ -248,7 +248,8 @@ export const resolveAllLinks = async (
       !meta.englishTitle ||
       !meta.originalTitle ||
       !meta.originalLanguage ||
-      !meta.seasonName)
+      !meta.seasonName ||
+      !meta.altTitles?.length)
   ) {
     const titles = await fetchTmdbTitles(meta).catch(() => null);
     if (
@@ -257,7 +258,8 @@ export const resolveAllLinks = async (
         titles.english ||
         titles.original ||
         titles.originalLanguage ||
-        titles.seasonName)
+        titles.seasonName ||
+        titles.alternatives.length)
     ) {
       meta = {
         ...meta,
@@ -266,6 +268,8 @@ export const resolveAllLinks = async (
         originalTitle: meta.originalTitle ?? titles.original,
         originalLanguage: meta.originalLanguage ?? titles.originalLanguage,
         seasonName: meta.seasonName ?? titles.seasonName,
+        altTitles:
+          meta.altTitles?.length ? meta.altTitles : titles.alternatives,
       };
     }
   }

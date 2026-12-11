@@ -162,9 +162,18 @@ export const DetailScreen = ({
   const [resolvingEpisodeKey, setResolvingEpisodeKey] = useState<
     string | null
   >(null);
+  // v3.4.1 — the season's `episode_count` completes the list when TMDB's
+  // season payload is incomplete/empty (بقعة ضوء).
+  const selectedSeasonCount = useMemo(
+    () =>
+      seasons.find((season) => season.season_number === selectedSeason)
+        ?.episode_count ?? null,
+    [seasons, selectedSeason],
+  );
   const { episodes, loading: loadingEpisodes } = useSeasonEpisodes(
     item.id,
     selectedSeason,
+    selectedSeasonCount,
   );
 
   useEffect(() => {

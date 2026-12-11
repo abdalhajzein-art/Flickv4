@@ -1,5 +1,11 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
-import { Modal, Pressable, StyleSheet, useWindowDimensions } from 'react-native';
+import {
+  Keyboard,
+  Modal,
+  Pressable,
+  StyleSheet,
+  useWindowDimensions,
+} from 'react-native';
 import { Users, X } from 'lucide-react-native';
 import { Box } from '@/components/ui/box';
 import { VStack } from '@/components/ui/vstack';
@@ -166,6 +172,9 @@ export const PartyLobbyModal = ({
   };
 
   const handleClose = () => {
+    // v3.4.1 — a modal that closes while an input holds focus used to
+    // leave the keyboard floating over the player/room underneath.
+    Keyboard.dismiss();
     if (!room) leaveRoom();
     onClose();
   };

@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { Modal, Platform, StyleSheet } from 'react-native';
+import { Keyboard, Modal, Platform, StyleSheet } from 'react-native';
 import { Check, FlaskConical, Plus, X } from 'lucide-react-native';
 import { Box } from '@/components/ui/box';
 import { VStack } from '@/components/ui/vstack';
@@ -106,7 +106,11 @@ export const ServerFormModal = ({
   // Seed the form fresh every time the modal opens — either blank (add) or
   // from the server being edited.
   useEffect(() => {
-    if (!visible) return;
+    if (!visible) {
+      // v3.4.1 — never leave the keyboard over the list underneath.
+      Keyboard.dismiss();
+      return;
+    }
     setName(server?.name ?? '');
     setUrl(server?.url ?? '');
     setMovieUrlPattern(server?.movieUrlPattern ?? '');

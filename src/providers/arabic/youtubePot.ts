@@ -305,6 +305,15 @@ export const searchResultsJs = (query: string): string => `
 })()
 `;
 
+/** Session counters for the in-page lane (surfaced in the player trace). */
+let inPageSearches = 0;
+let inPageResults = 0;
+
+export const inPageSearchStats = (): {
+  searches: number;
+  results: number;
+} => ({ searches: inPageSearches, results: inPageResults });
+
 /** Search through the live page; [] whenever the page isn't loaded. */
 export const searchYouTubeInPage = async (
   query: string,
@@ -313,6 +322,7 @@ export const searchYouTubeInPage = async (
     () => null,
   );
   if (!Array.isArray(res)) return [];
+  inPageSearches += 1;
   const out: YtSearchVideo[] = [];
   for (const raw of res) {
     if (!raw || typeof raw !== 'object') continue;
@@ -327,6 +337,7 @@ export const searchYouTubeInPage = async (
       durationSec: Number.isFinite(duration) ? duration : 0,
     });
   }
+  inPageResults += out.length;
   return out;
 };
 

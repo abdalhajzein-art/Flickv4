@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import { pickTrailerKey, TMDBService } from '@/src/services/TMDBService';
 import { t } from '@/src/i18n';
+import { synthesizeEpisodes } from '@/src/utils/episodeFallback';
 import {
   isMovie,
   type CastMember,
@@ -145,8 +146,18 @@ export const useDetailData = (
   return state;
 };
 
-/** Loads episodes for a given TV season on demand. */
-export const useSeasonEpisodes = (tvId: number, seasonNumber: number | null) => {
+/**
+ * Loads episodes for a given TV season on demand.
+ *
+ * `expectedCount` is the season's `episode_count` from the show payload —
+ * when TMDB's season endpoint is incomplete (or empty), the list is
+ * completed up to that number so every episode stays reachable.
+ */
+export const useSeasonEpisodes = (
+  tvId: number,
+  seasonNumber: number | null,
+  expectedCount?: number | null,
+) => {
   const [episodes, setEpisodes] = useState<Episode[]>([]);
   const [loading, setLoading] = useState(false);
 
@@ -155,13 +166,23 @@ export const useSeasonEpisodes = (tvId: number, seasonNumber: number | null) => 
     setLoading(true);
     try {
       const data = await TMDBService.getSeasonDetails(tvId, seasonNumber);
-      setEpisodes(data.episodes ?? []);
+      setEpisodes(
+        synthesizeEpisodes(seasonNumber, expectedCount, data.episodes ?? [], (n) =>
+          t('episodes.fallbackName', { n }),
+        ),
+      );
     } catch {
-      setEpisodes([]);
+      // A failed request must not leave the season empty when we know how
+      // many episodes aired.
+      setEpisodes(
+        synthesizeEpisodes(seasonNumber, expectedCount, [], (n) =>
+          t('episodes.fallbackName', { n }),
+        ),
+      );
     } finally {
       setLoading(false);
     }
-  }, [tvId, seasonNumber]);
+  }, [tvId, seasonNumber, expectedCount]);
 
   useEffect(() => {
     load();

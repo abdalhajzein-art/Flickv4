@@ -22,6 +22,7 @@ import { httpJson } from '../http';
 import {
   episodeOrdinalAr,
   fallbackTitleMatches,
+  nameCandidates,
   parseTitleHints,
   seasonDigitAfterName,
   toAsciiDigits,
@@ -222,7 +223,11 @@ export const dailymotionProvider: TmdbDirectProvider = {
   },
 
   async resolveTmdb(meta: TmdbMeta, onLink) {
-    const showName = meta.arabicTitle || meta.originalTitle || meta.title;
+    // v3.4.1 — every known spelling (Arabic first): the DM uploads use
+    // the regional name, and one string was all the ladder used to have.
+    const names = nameCandidates(meta);
+    if (!names.length) return;
+    const showName = names[0];
     const isTv =
       meta.mediaType === 'tv' &&
       meta.season != null &&
@@ -245,6 +250,9 @@ export const dailymotionProvider: TmdbDirectProvider = {
       const ordinal = episode != null ? episodeOrdinalAr(episode) : null;
       if (ordinal) {
         queries.push(`مسلسل ${showName} الحلقة ${ordinal}`);
+      }
+      for (const alias of names.slice(1, 3)) {
+        queries.push(`مسلسل ${alias} الحلقة ${episode}`);
       }
     } else if (meta.mediaType === 'movie') {
       queries.push(`فيلم ${showName} كامل`);
@@ -297,16 +305,17 @@ export const dailymotionProvider: TmdbDirectProvider = {
         // v2.6.38 — STRICT containment (fallbackTitleMatches): a
         // DIFFERENT show whose name merely CONTAINS ours ("ليل البنفسج"
         // for "ليل") must never match again.
-        if (
-          !fallbackTitleMatches(video.title, showName, {
+        const matchedName = names.find((candidateName) =>
+          fallbackTitleMatches(video.title, candidateName, {
             mediaType: isTv ? 'tv' : 'movie',
             season: meta.season,
-          })
-        ) {
-          continue;
-        }
+          }),
+        );
+        if (!matchedName) continue;
         if (isTv) {
-          if (!episodeAndSeasonPass(video.title, showName, meta)) continue;
+          // The season gate reasons about the spelling that MATCHED (a
+          // sequel digit follows that name, not the primary one).
+          if (!episodeAndSeasonPass(video.title, matchedName, meta)) continue;
         }
         const stream = await extractDailymotionStream(video.id);
         if (!stream) continue;

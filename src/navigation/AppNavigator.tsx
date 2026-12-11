@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { Keyboard } from 'react-native';
 import {
   NavigationContainer,
   DarkTheme,
@@ -57,6 +58,12 @@ export const AppNavigator = () => {
   const [routeName, setRouteName] = useState<string | undefined>();
   const syncRoute = () => {
     if (!navigationRef.isReady()) return;
+    // v3.4.1 — the keyboard was sometimes left floating over the NEXT
+    // screen (a search/room-name field kept focus across a transition).
+    // Every navigation boundary is a hard dismissal: no screen owns a
+    // keyboard it did not open, and a modal that closes without
+    // navigating is handled by its own close handler.
+    Keyboard.dismiss();
     const current = navigationRef.getCurrentRoute()?.name;
     setRouteName(current);
     // ORIENTATION WATCHDOG (kept): a late force-retry could still land

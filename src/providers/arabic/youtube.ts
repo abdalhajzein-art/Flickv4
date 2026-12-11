@@ -42,6 +42,7 @@
 
 import { http, httpGet } from '../http';
 import {
+  inPageSearchStats,
   resolveYouTubeStreamOnDevice,
   resolveYouTubeStreamViaPotServer,
   searchYouTubeInPage,
@@ -50,6 +51,7 @@ import {
 import {
   episodeOrdinalAr,
   fallbackTitleMatches,
+  nameCandidates,
   parseTitleHints,
   seasonDigitAfterName,
 } from '../tmdbBridge';
@@ -608,6 +610,38 @@ const SPAM_HASHTAGS = (title: string): boolean => {
   return tags.filter((h) => BAIT_HASHTAG.test(h)).length >= 2;
 };
 
+/**
+ * v3.4.1 — the LAST resolution's trace, for the no-source screen.
+ *
+ * Twice now a field report ("this show is on YouTube, the app says no
+ * qualities") could not be acted on without knowing WHICH gate refused:
+ * a blocked search, an unmatched title, or a refused PO-token mint all
+ * end in the same empty list. The counters below are cheap (no I/O) and
+ * the player renders them as one muted line, so the next report carries
+ * the answer with it.
+ */
+export interface YoutubeTrace {
+  at: number;
+  names: string[];
+  queries: string[];
+  /** Videos returned by the search lanes for all queries combined. */
+  results: number;
+  /** Candidates that passed the title/episode/season gates. */
+  matched: number;
+  /** Stream extractions attempted (candidates that passed the gates). */
+  extractTried: number;
+  /** Extractions that produced a playable URL. */
+  extractOk: number;
+  /** In-page search lane outcomes (v3.4.0 lane). */
+  inPageSearches: number;
+  inPageResults: number;
+}
+
+let lastYoutubeTrace: YoutubeTrace | null = null;
+
+/** Read the last resolution's trace (debug UI). Never null mid-session. */
+export const getYoutubeTrace = (): YoutubeTrace | null => lastYoutubeTrace;
+
 export const youtubeProvider: TmdbDirectProvider = {
   id: 'youtube',
   name: 'YouTube',
@@ -632,7 +666,26 @@ export const youtubeProvider: TmdbDirectProvider = {
   },
 
   async resolveTmdb(meta: TmdbMeta, onLink) {
-    const showName = meta.arabicTitle || meta.originalTitle || meta.title;
+    // v3.4.1 — the NAMES the show is actually uploaded under, not one
+    // string. Arabic-script spellings lead (that is what YouTube titles
+    // carry); the display/original title is the last resort. `names[0]`
+    // drives the query ladder, the rest are tried as extra queries and
+    // accepted by the matcher.
+    const names = nameCandidates(meta);
+    if (!names.length) return;
+    const showName = names[0];
+    const trace: YoutubeTrace = {
+      at: Date.now(),
+      names,
+      queries: [],
+      results: 0,
+      matched: 0,
+      extractTried: 0,
+      extractOk: 0,
+      inPageSearches: 0,
+      inPageResults: 0,
+    };
+    lastYoutubeTrace = trace;
     const isTv =
       meta.mediaType === 'tv' &&
       meta.season != null &&
@@ -677,16 +730,27 @@ export const youtubeProvider: TmdbDirectProvider = {
       if (ordinal) {
         queries.push(`مسلسل ${showName} الحلقة ${ordinal}`);
       }
+      // v3.4.1 — the ALIAS ladder: a second Arabic spelling of the show
+      // (TMDB alternative titles) is a different query on YouTube, and
+      // uploads often use that older/regional spelling.
+      for (const alias of names.slice(1, 4)) {
+        queries.push(`مسلسل ${alias} الحلقة ${episode}`);
+        queries.push(`${alias} الحلقة ${episode}`);
+      }
     } else if (meta.mediaType === 'movie') {
       queries.push(`فيلم ${showName} كامل`);
       queries.push(`${showName} فيلم كامل`);
       if (meta.englishTitle && !/[\u0600-\u06FF]/.test(meta.englishTitle)) {
         queries.push(`${meta.englishTitle} full movie`);
       }
+      for (const alias of names.slice(1, 4)) {
+        queries.push(`فيلم ${alias} كامل`);
+      }
     } else {
       return;
     }
 
+    trace.queries = [...queries];
     const minSec = isTv ? MIN_EPISODE_SEC : MIN_MOVIE_SEC;
     const maxSec = isTv ? MAX_EPISODE_SEC : MAX_MOVIE_SEC;
 
@@ -729,14 +793,17 @@ export const youtubeProvider: TmdbDirectProvider = {
         // v2.6.38 — STRICT containment (fallbackTitleMatches): a
         // DIFFERENT show whose name merely CONTAINS ours must never
         // match (the "ليل البنفسج" class of wrong content).
-        if (
-          !fallbackTitleMatches(video.title, showName, {
+        // v3.4.1 — accept the candidate when it matches ANY known
+        // spelling; the matched spelling is the one the season gate must
+        // reason about (a sequel digit sits after THAT name).
+        const matchedName = names.find((candidateName) =>
+          fallbackTitleMatches(video.title, candidateName, {
             mediaType: isTv ? 'tv' : 'movie',
             season: meta.season,
-          })
-        ) {
-          continue;
-        }
+          }),
+        );
+        if (!matchedName) continue;
+        trace.matched += 1;
         if (isTv) {
           // Episode number must agree ("الحلقة 12" / "Episode 12" /
           // Arabic ordinals) — promos and reviews never carry it.
@@ -750,7 +817,7 @@ export const youtubeProvider: TmdbDirectProvider = {
           // itself was already validated against the wanted season by
           // fallbackTitleMatches (a mismatching digit rejects the
           // candidate outright), so agreement here PINS the season.
-          const digitSeason = seasonDigitAfterName(video.title, showName);
+          const digitSeason = seasonDigitAfterName(video.title, matchedName);
           const digitPinsSeason =
             digitSeason != null &&
             meta.season != null &&
@@ -769,6 +836,7 @@ export const youtubeProvider: TmdbDirectProvider = {
         // extraction is refused (attestation/bot wall) is skipped like
         // any dead site link — the next candidate gets its chance (with
         // the shared lane budget: only not-yet-failed lanes re-run).
+        trace.extractTried += 1;
         const stream = await extractYouTubeStream(video.videoId, lanes);
         if (!stream) {
           // v2.7.4 — the v2.7.3 embed fallback is REVERSED: the field
@@ -780,6 +848,7 @@ export const youtubeProvider: TmdbDirectProvider = {
           // youtubePot (fresh page) maximises the odds it lands.
           continue;
         }
+        trace.extractOk += 1;
         const name = `YouTube · ${video.channel}`.slice(0, 60);
         if (stream.hlsUrl) {
           emitted.push({

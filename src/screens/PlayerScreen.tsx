@@ -29,6 +29,7 @@ import {
   SourcePickerSheet,
   type SourcePick,
 } from '@/src/components/SourcePickerSheet';
+import { SourceDiagnostics } from '@/src/components/SourceDiagnostics';
 import { useProviderLinks, providerLinkId } from '@/src/hooks/useProviderLinks';
 import { probeFirstHealthy, markLinkDead } from '@/src/providers/linkHealth';
 import {
@@ -345,7 +346,18 @@ export const PlayerScreen = ({
   const providerAutoPlayedRef = useRef(false);
 
   const playProviderLink = useCallback(
-    (pick: SourcePick) => {
+    (
+      pick: SourcePick,
+      /**
+       * v3.4.1 — `silent: true` marks a change made for THIS device only
+       * (the quality drawer). The host used to publish every source swap
+       * to the room, so picking a sharper rung on the host's phone
+       * reloaded every guest's player — the reported "the guests get
+       * disturbed when I change quality". Synchronisation is about the
+       * CLOCK, not the bitrate: each device streams its own rung.
+       */
+      opts: { silent?: boolean } = {},
+    ) => {
       const uri = pick.variant?.uri ?? pick.link.url;
       setActiveLinkId(providerLinkId(pick.link));
       // v3.1.0 — STICKY SOURCE MEMORY: this is the single choke point
@@ -371,7 +383,9 @@ export const PlayerScreen = ({
           file: s.url,
         })),
       );
-      publishHostSource(uri, isHls ? 'hls' : 'file', pick.link.source);
+      if (!opts.silent) {
+        publishHostSource(uri, isHls ? 'hls' : 'file', pick.link.source);
+      }
     },
     [finish, publishHostSource, item.id],
   );
@@ -722,10 +736,13 @@ export const PlayerScreen = ({
       if (option.id === activeLinkId) return;
       setSourceSheetVisible(false);
       setEffectiveResumeFrom(resumeFromSeconds);
-      playProviderLink({
-        link: option.link,
-        headers: linkHeaders(option.link),
-      });
+      playProviderLink(
+        {
+          link: option.link,
+          headers: linkHeaders(option.link),
+        },
+        { silent: true },
+      );
     },
     [activeLinkId, playProviderLink],
   );
@@ -943,10 +960,12 @@ export const PlayerScreen = ({
         engineQualities={providerQualities}
         engineServers={engineServers}
         activeEngineLinkId={activeLinkId}
+        // v3.4.1 — QUALITY IS PER-VIEWER. Guests used to get no quality
+        // switch at all; every member of a room now picks their own rung
+        // on their own device (the room clock is untouched, so nobody
+        // else's stream moves). Downloads keep their fixed local file.
         onSelectEngineQuality={
-          playingDownloaded || role === 'guest'
-            ? undefined
-            : handleSelectEngineQuality
+          playingDownloaded ? undefined : handleSelectEngineQuality
         }
         extractorSubtitles={extractorSubtitles}
         onPlaybackFailed={playingDownloaded ? undefined : handlePlaybackFailed}
@@ -1081,6 +1100,10 @@ export const PlayerScreen = ({
           <Text size="sm" className="mt-2 text-center text-muted-foreground">
             {tt('src.noSourcesBody')}
           </Text>
+          <SourceDiagnostics
+            progress={providerLinksState.progress}
+            context={`${title}${subtitle ? ` — ${subtitle}` : ''}`}
+          />
           {!playingDownloaded && (
             <HStack space="sm" className="mt-6 items-center">
               <Pressable

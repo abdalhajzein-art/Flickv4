@@ -154,6 +154,8 @@ const STRINGS = {
     en: 'Watch {title} on Flick',
   },
   'detail.episodes': { ar: 'الحلقات', en: 'Episodes' },
+  // v3.4.1 — synthesized episode rows (TMDB season payload incomplete).
+  'episodes.fallbackName': { ar: 'الحلقة {n}', en: 'Episode {n}' },
   'detail.trailersMore': { ar: 'الإعلانات والمزيد', en: 'Trailers & More' },
   'detail.moreLikeThis': { ar: 'مشابه لهذا', en: 'More Like This' },
   'detail.starring': { ar: 'البطولة:', en: 'Starring:' },
@@ -346,6 +348,36 @@ const STRINGS = {
     ar: 'تعذّر إنشاء الغرفة. تحقّق من اتصالك وحاول مجدداً.',
     en: 'Could not create the room. Check your connection and try again.',
   },
+
+  // --------------------------------------------- source diagnostics (v3.4.1)
+  // One muted line under the "no qualities" title: WHICH lanes ran and
+  // what each one answered. Turns "it doesn't work" into a data point.
+  'src.diag.title': { ar: 'ما جرى في هذه المحاولة', en: 'What this attempt did' },
+  'src.diag.providers': { ar: 'المزوّدون', en: 'Providers' },
+  'src.diag.youtubeless': {
+    ar: 'يوتيوب لم يُشغَّل في هذه الجولة.',
+    en: 'YouTube did not run in this pass.',
+  },
+  'src.diag.youtube': {
+    ar: 'يوتيوب: {results} نتيجة، {matched} مطابقة، {ok}/{tried} استخراج ناجح.',
+    en: 'YouTube: {results} results, {matched} matched, {ok}/{tried} extracted.',
+  },
+  'src.diag.names': { ar: 'الأسماء المستخدمة: {names}', en: 'Names used: {names}' },
+  'src.diag.inpage': {
+    ar: 'بحث داخل الصفحة: {searches} محاولة، {results} نتيجة.',
+    en: 'In-page search: {searches} tries, {results} results.',
+  },
+  'src.diag.empty': {
+    ar: 'يوتيوب: لا نتائج بحث إطلاقاً — غالباً حجب شبكي أو اسم غير مطابق.',
+    en: 'YouTube: zero search results — usually a network block or an unmatched name.',
+  },
+  'src.diag.zeroExtract': {
+    ar: 'يوتيوب: وُجدت مطابقات لكن الاستخراج رُفض — عادةً سَّك PO-token.',
+    en: 'YouTube: uploads matched but extraction was refused — usually the PO-token mint.',
+  },
+  'src.diag.copy': { ar: 'نسخ التقرير', en: 'Copy report' },
+  'src.diag.copied': { ar: 'نُسخ التقرير', en: 'Report copied' },
+  'src.diag.statusError': { ar: 'خطأ', en: 'error' },
 
   // ------------------------------------------------- host hand-off (v3.4.0)
   'player.hostPicking': {

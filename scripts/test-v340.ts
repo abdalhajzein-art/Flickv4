@@ -1,6 +1,6 @@
 /**
- * v3.4.0 — OFFLINE REGRESSION SUITE for the Arabic title/matching layer and
- * the YouTube bridge's pure parts.
+ * v3.4.x — OFFLINE REGRESSION SUITE for the Arabic title/matching layer,
+ * the YouTube bridge's pure parts, and the TMDB episode fallback.
  *
  * Runs in plain Node (no device, no network) so GitHub Actions can gate
  * every push: `npm test`. Each block prints ✓/✗ and the process exits
@@ -19,14 +19,19 @@
  *      content routes to vidrock alone; per-provider budgets.
  *   4. The YouTube in-page search snippet: valid JS, query safely
  *      embedded (JSON-escaped), and no unescaped template leakage.
+ *   5. v3.4.1 — nameCandidates (Arabic-first alias ordering) and the
+ *      synthesizeEpisodes gap filler (بقعة ضوء's incomplete TMDB season).
  */
 
 import {
   fallbackTitleMatches,
   parseTitleHints,
   episodeOrdinalAr,
+  nameCandidates,
   seasonDigitAfterName,
 } from '../src/providers/tmdbBridge';
+import { synthesizeEpisodes } from '../src/utils/episodeFallback';
+import type { Episode } from '../src/types';
 import {
   isArabicOriginContent,
   providerDisplayName,
@@ -159,6 +164,85 @@ block('fallbackTitleMatches', () => {
       season: 1,
     }),
   );
+});
+
+// ------------------------------------------------- 2b. name candidates (aliases)
+block('nameCandidates', () => {
+  const meta = (over: Record<string, unknown>) =>
+    ({
+      tmdbId: 1,
+      mediaType: 'tv',
+      title: 'Roses in salty soil',
+      ...over,
+    }) as Parameters<typeof nameCandidates>[0];
+
+  // Arabic-script names lead; the Latin display title sinks last.
+  const names = nameCandidates(
+    meta({
+      arabicTitle: 'ورود في تربة مالحة',
+      englishTitle: 'Roses in salty soil',
+      originalTitle: 'ورود في تربة مالحة',
+      altTitles: ['ورود بتربة مالحة', 'Roses in Salty Soil'],
+    }),
+  );
+  ok('arabic primary first', names[0] === 'ورود في تربة مالحة');
+  ok('alias kept', names.includes('ورود بتربة مالحة'));
+  const firstLatin = names.findIndex((n) => !/[\u0600-\u06FF]/.test(n));
+  const lastArabic = names.reduce(
+    (last, n, i) => (/[\u0600-\u06FF]/.test(n) ? i : last),
+    -1,
+  );
+  ok(
+    'latin names sink below arabic',
+    firstLatin === -1 || firstLatin > lastArabic,
+  );
+  ok('deduped original', names.filter((n) => n === 'ورود في تربة مالحة').length === 1);
+  ok('capped', names.length <= 5);
+
+  // An alias spelling must satisfy the matcher on its own.
+  ok(
+    'alias matches upload',
+    fallbackTitleMatches('مسلسل ورود بتربة مالحة الحلقة 3', 'ورود بتربة مالحة', {
+      mediaType: 'tv',
+      season: 1,
+    }),
+  );
+
+  // Only Latin titles available (a western show): still searchable.
+  const western = nameCandidates(
+    meta({ title: 'Breaking Bad', arabicTitle: null, originalTitle: null }),
+  );
+  ok('western keeps latin', western[0] === 'Breaking Bad');
+});
+
+// -------------------------------------------- 2c. episode-list fallback (TMDB)
+block('synthesizeEpisodes', () => {
+  const real: Episode[] = [
+    {
+      id: 1,
+      episode_number: 1,
+      season_number: 2,
+      name: 'الحلقة الأولى',
+      overview: '',
+      still_path: null,
+    },
+  ];
+  // Empty season + known count → the whole season becomes reachable.
+  const filled = synthesizeEpisodes(2, 30, [], (n) => `Ep ${n}`);
+  ok('fills empty season', filled.length === 30);
+  ok('numbers are 1..30', filled[0].episode_number === 1 && filled[29].episode_number === 30);
+  ok('season stamped', filled.every((e) => e.season_number === 2));
+  ok('ids are negative (synthetic)', filled.every((e) => e.id < 0));
+
+  // Partial season → only the gap is added, real rows untouched.
+  const partial = synthesizeEpisodes(2, 3, real, (n) => `Ep ${n}`);
+  ok('gap filled', partial.length === 3);
+  ok('real row preserved', real[0].name === 'الحلقة الأولى' && partial[0].id === 1);
+  ok('sorted', partial[1].episode_number === 2);
+
+  // No count / count already covered → no change.
+  ok('no count no change', synthesizeEpisodes(2, null, real, (n) => `Ep ${n}`).length === 1);
+  ok('covered no change', synthesizeEpisodes(2, 1, real, (n) => `Ep ${n}`).length === 1);
 });
 
 // -------------------------------------------------------- 3. FOCUS strategy
