@@ -569,9 +569,16 @@ const longNameResiduePass = (
   if (wantedSq.length < 9) return { free: false, seasonAnchored: false };
   const candSq = squeeze(candidate);
   const idx = candSq.indexOf(wantedSq);
-  if (idx <= 0) return { free: false, seasonAnchored: false };
+  if (idx < 0) return { free: false, seasonAnchored: false };
   const prefix = candSq.slice(0, idx);
-  if (prefix !== 'مسلسل' && prefix !== 'فيلم') {
+  // v3.4.0 — a title that OPENS with the full show name is at least as
+  // strong a signal as one prefixed with «مسلسل»: uploads write
+  // «ورود في تربة مالحة | الحلقة 1 | الوردة» (episode subtitle after the
+  // marker), which the old guard rejected outright because the prefix
+  // was empty. Only empty/مسلسل/فيلم prefixes pass; anything else (a
+  // different phrase glued in front) still falls through to the strict
+  // passes.
+  if (prefix !== '' && prefix !== 'مسلسل' && prefix !== 'فيلم') {
     return { free: false, seasonAnchored: false };
   }
   const restSq = candSq.slice(idx + wantedSq.length);
@@ -933,10 +940,28 @@ export const parseTitleHints = (title: string, url?: string): TitleHints => {
   // channels write the episode as "الحلقة (23)" (يامو دراما style) and
   // the digit sat unreachable behind it, leaving episode null and the
   // episode gate rejecting the (otherwise matching) candidate.
-  const numEpisode = /الحلقة?[ةه]\s*(?:رقم\s*)?[(（]?\s*(\d{1,3})/.exec(t)?.[1];
+  // v3.4.0 — the marker is no longer "الحلقة" only. YouTube/Dailymotion
+  // uploads routinely drop the article ("… حلقة 5", "… حلقات 5") or use
+  // the «ح N» shorthand; the old pattern then read episode=null and the
+  // episode gate threw the upload away even though the title matched
+  // perfectly. Live-audited on ورود في تربة مالحة (the exact show of the
+  // field report): «مسلسل ورود في تربة مالحة حلقة 1» parsed as no
+  // episode at all while the same title with «الحلقة» parsed as 1.
+  // The marker must start a word (so "حلقتين" or a name ending in حلق
+  // can't trip it) and the digits must follow immediately.
+  const numEpisode =
+    /(?:^|[\s\-–—|:،.([{（])(?:ال)?حلق(?:ة|ه|ات)?\s*(?:رقم\s*)?[(（]?\s*(\d{1,3})/.exec(
+      t,
+    )?.[1] ??
+    // «ح 5» / «ح5» — the shorthand drama channels use in playlists.
+    /(?:^|[\s\-–—|:،.([{（])ح\s*\.?\s*(\d{1,3})(?!\d)/.exec(t)?.[1];
   if (numEpisode) episode = Number(numEpisode);
   if (episode == null) {
     episode =
+      // v3.4.0 — the compact «S2E5» form (word boundaries alone miss it:
+      // E5 is glued to the season digit). Uploads that carry it rarely
+      // carry anything else, so the lane would otherwise read episode=null.
+      Number(/\bS\d{1,2}\s*E(\d{1,3})\b/i.exec(t)?.[1] ?? NaN) ||
       Number(/-eps(\d+)/i.exec(u)?.[1] ?? NaN) ||
       Number(/\bE(\d{1,3})\b/i.exec(t)?.[1] ?? NaN) ||
       Number(/episode[\-_\/(](\d{1,3})/i.exec(u)?.[1] ?? NaN) ||

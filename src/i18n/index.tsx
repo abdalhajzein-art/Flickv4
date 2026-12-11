@@ -204,6 +204,24 @@ const STRINGS = {
   },
   'watchparty.continue': { ar: 'متابعة', en: 'Continue' },
 
+  // ---------------------------------------------------- accessibility (v3.4.0)
+  // Screen-reader strings for the shared building blocks (cards, sheets,
+  // the player chrome). Kept together so a new control can never ship
+  // without a spoken label — TalkBack is a first-class surface here.
+  'a11y.openDetails': {
+    ar: 'يفتح صفحة التفاصيل',
+    en: 'Opens the details page',
+  },
+  'a11y.removeFromRow': {
+    ar: 'إزالة من القائمة',
+    en: 'Remove from list',
+  },
+  'a11y.play': { ar: 'تشغيل', en: 'Play' },
+  'a11y.pause': { ar: 'إيقاف مؤقت', en: 'Pause' },
+  'a11y.back': { ar: 'رجوع', en: 'Go back' },
+  'a11y.close': { ar: 'إغلاق', en: 'Close' },
+  'a11y.retry': { ar: 'إعادة المحاولة', en: 'Retry' },
+
   // ------------------------------------------------------- media type labels
   'media.tvSeries': { ar: 'مسلسل', en: 'TV Series' },
   'media.limitedSeries': { ar: 'مسلسل محدود', en: 'Limited Series' },
@@ -214,6 +232,130 @@ const STRINGS = {
     en: 'Search movies & TV shows',
   },
   'search.trending': { ar: 'الأكثر رواجاً', en: 'Trending now' },
+  'search.hint': {
+    ar: 'ابحث بالاسم العربي أو الإنجليزي — النتائج تظهر أثناء الكتابة.',
+    en: 'Search by Arabic or English title — results appear as you type.',
+  },
+  'search.noResults': {
+    ar: 'لا توجد نتائج لـ «{query}».',
+    en: 'No results for “{query}”.',
+  },
+  'search.noResultsHint': {
+    ar: 'جرّب الاسم الأصلي، أو اكتب جزءاً من الاسم فقط.',
+    en: 'Try the original title, or just part of the name.',
+  },
+  'search.error': {
+    ar: 'تعذّر الوصول إلى قاعدة العناوين. تحقّق من اتصالك ثم أعد المحاولة.',
+    en: "Couldn't reach the title catalog. Check your connection and try again.",
+  },
+  'search.retry': { ar: 'إعادة المحاولة', en: 'Try again' },
+  'search.clear': { ar: 'مسح البحث', en: 'Clear search' },
+  'search.fieldLabel': { ar: 'حقل البحث', en: 'Search field' },
+
+  // -------------------------------------------------------------- updater
+  // v3.4.0 — the update dialog used to be hard-coded English in an
+  // Arabic-first app: it is the FIRST screen a user sees after every
+  // release, so it must speak their language.
+  'upd.title': { ar: 'تحديث التطبيق', en: 'App Update' },
+  'upd.checking': { ar: 'جارٍ التحقق من التحديثات…', en: 'Checking for updates…' },
+  'upd.currentVersionLine': {
+    ar: 'النسخة الحالية: {version}',
+    en: 'Current version: {version}',
+  },
+  'upd.upToDate': { ar: 'أنت على أحدث نسخة', en: "You're up to date" },
+  'upd.upToDateBody': {
+    ar: 'النسخة {version} هي الأحدث.',
+    en: 'Version {version} is the latest.',
+  },
+  'upd.released': { ar: 'تاريخ الإصدار: {date}', en: 'Released: {date}' },
+  'upd.changelog': { ar: 'ما الجديد', en: "What's new" },
+  'upd.noNotes': {
+    ar: 'لا توجد ملاحظات إصدار لهذه النسخة.',
+    en: 'No release notes available.',
+  },
+  'upd.openingInstaller': { ar: 'جارٍ فتح المثبّت…', en: 'Opening installer…' },
+  'upd.installerHint': {
+    ar: 'أكّد رسالة التثبيت لإكمال التحديث.',
+    en: 'Confirm the install prompt to finish updating.',
+  },
+  'upd.downloadedBody': {
+    ar: 'تم التنزيل — أُلغي التثبيت أو أُغلق. يمكنك المحاولة مجدداً دون إعادة التنزيل.',
+    en: 'Downloaded — install was cancelled or dismissed. You can try again without re-downloading.',
+  },
+  'upd.errorTitle': { ar: 'حدث خطأ ما', en: 'Something went wrong' },
+  'upd.errorBody': {
+    ar: 'حاول مجدداً بعد لحظات.',
+    en: 'Please try again in a moment.',
+  },
+  'upd.checkAgain': { ar: 'تحقّق مجدداً', en: 'Check again' },
+  'upd.downloadInstall': { ar: 'تنزيل وتثبيت', en: 'Download & install' },
+  'upd.releasePage': { ar: 'صفحة الإصدار', en: 'Release page' },
+  'upd.viewOnGithub': { ar: 'العرض على GitHub', en: 'View on GitHub' },
+  'upd.skipVersion': { ar: 'تجاوز هذه النسخة', en: 'Skip this version' },
+  'upd.downloading': { ar: 'جارٍ التنزيل…', en: 'Downloading…' },
+  'upd.cancel': { ar: 'إلغاء', en: 'Cancel' },
+  'upd.install': { ar: 'تثبيت', en: 'Install' },
+  'upd.openInBrowser': { ar: 'فتح في المتصفح بدلاً من ذلك', en: 'Open in browser instead' },
+  'upd.tryAgain': { ar: 'إعادة المحاولة', en: 'Try again' },
+  'upd.current': { ar: 'الحالية', en: 'Current' },
+  'upd.new': { ar: 'الجديدة', en: 'New' },
+  'upd.downloadSize': { ar: 'حجم التنزيل: {size}', en: 'Download size: {size}' },
+
+  // ---------------------------------------------------------- party (v3.4.0)
+  // The create-room sheet and the chat drawer shipped English labels.
+  'party.yourName': { ar: 'اسمك', en: 'Your name' },
+  'party.namePlaceholder': {
+    ar: 'يظهر للآخرين في الغرفة',
+    en: 'Shown to others in the room',
+  },
+  'party.roomName': { ar: 'اسم الغرفة', en: 'Room name' },
+  'party.roomNamePlaceholder': {
+    ar: 'مثال: ليلة فيلم الجمعة',
+    en: 'e.g. Friday Movie Night',
+  },
+  'party.roomNameHint': {
+    ar: 'ينضم أصدقاؤك بهذا الاسم (مع كلمة المرور إن وُجدت).',
+    en: 'Friends join with this name (plus the password, if any).',
+  },
+  'party.passwordRequired': { ar: 'كلمة المرور (مطلوبة)', en: 'Password (required)' },
+  'party.passwordPlaceholder': {
+    ar: 'يستخدمها الضيوف للدخول',
+    en: 'Guests use it to enter',
+  },
+  'party.chatPlaceholder': { ar: 'اكتب رسالة…', en: 'Say something' },
+  'party.title': { ar: 'المشاهدة الجماعية', en: 'Watch party' },
+  'party.disabled': {
+    ar: 'المشاهدة الجماعية غير مُفعّلة في هذا الإصدار (لا يوجد عنوان قاعدة بيانات).',
+    en: 'Watch party is disabled in this build (no database URL configured).',
+  },
+  'party.createWithTitle': {
+    ar: 'أنشئ غرفة لـ «{title}». يمكن لأصدقائك الانضمام من فليك أو من المتصفح.',
+    en: 'Create a room for “{title}”. Friends can join from Flick or the web.',
+  },
+  'party.createNoTitle': {
+    ar: 'أنشئ غرفة. يمكن لأصدقائك الانضمام من فليك أو من المتصفح.',
+    en: 'Create a room. Friends can join from Flick or the web.',
+  },
+  'party.creating': { ar: 'جارٍ الإنشاء…', en: 'Creating…' },
+  'party.createRoom': { ar: 'إنشاء غرفة', en: 'Create room' },
+  'party.err.passwordRequired': {
+    ar: 'كلمة المرور مطلوبة — بها يدخل الضيوف.',
+    en: 'A password is required — guests use it to enter.',
+  },
+  'party.err.createFailed': {
+    ar: 'تعذّر إنشاء الغرفة. تحقّق من اتصالك وحاول مجدداً.',
+    en: 'Could not create the room. Check your connection and try again.',
+  },
+
+  // ------------------------------------------------- host hand-off (v3.4.0)
+  'player.hostPicking': {
+    ar: 'المضيف يختار محتوى آخر…',
+    en: 'Host is picking something else…',
+  },
+  'player.hostPickingBody': {
+    ar: 'ابقَ في الغرفة — يبدأ العرض عندما يختار المضيف عنواناً.',
+    en: 'Stay in the room. Playback starts when they choose a title.',
+  },
 
   // ------------------------------------------------------------ downloads
   'downloads.heading': { ar: 'التنزيلات', en: 'Downloads' },

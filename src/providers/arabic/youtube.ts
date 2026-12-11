@@ -44,6 +44,8 @@ import { http, httpGet } from '../http';
 import {
   resolveYouTubeStreamOnDevice,
   resolveYouTubeStreamViaPotServer,
+  searchYouTubeInPage,
+  warmYoutubeWebView,
 } from './youtubePot';
 import {
   episodeOrdinalAr,
@@ -184,10 +186,25 @@ const ytHeaders = {
  * Both lanes parse into the same videoRenderer shape, so the matching
  * gates downstream are unchanged.
  */
-export const searchYouTube = async (query: string): Promise<YtVideo[]> => {
+export const searchYouTube = async (
+  query: string,
+  opts: { allowWebView?: boolean; warmWebView?: boolean } = {},
+): Promise<YtVideo[]> => {
   const viaInnertube = await searchYouTubeInnertube(query);
   if (viaInnertube.length) return viaInnertube;
-  return searchYouTubeHtml(query);
+  const viaHtml = await searchYouTubeHtml(query);
+  if (viaHtml.length) return viaHtml;
+  // v3.4.0 — the in-page lane: when the native client's searches came
+  // back empty, ask the same page that will mint the PO token.
+  if (!opts.allowWebView) return [];
+  // The page may never have been loaded (a blocked search means no
+  // candidate ever reaches the mint, so nothing warms it). `warmWebView`
+  // is set by the caller exactly once per resolution, with its own
+  // bounded budget; a failed warm just leaves the lane returning [].
+  if (opts.warmWebView) {
+    await warmYoutubeWebView();
+  }
+  return searchYouTubeInPage(query);
 };
 
 /** The innertube /search lane. Public API key + WEB client constants
@@ -628,6 +645,13 @@ export const youtubeProvider: TmdbDirectProvider = {
 
     // Queries: most specific first; old Syrian classics are uploaded as
     // "مسلسل X الحلقة N كاملة" by the production channels.
+    //
+    // v3.4.0 — the variant ladder, field-driven: the old list only ever
+    // asked «مسلسل X الحلقة N», so an upload titled «X | حلقة 1 | كاملة»
+    // (no «مسلسل», no «الحلقة») never entered the result window — and
+    // YouTube ranks queries by the exact words they carry. The list now
+    // walks from most-specific to most-plain, and each entry costs a
+    // search ONLY while every earlier one produced nothing.
     const queries: string[] = [];
     if (isTv) {
       const { season, episode } = meta;
@@ -635,6 +659,11 @@ export const youtubeProvider: TmdbDirectProvider = {
         queries.push(`مسلسل ${showName} الموسم ${season} الحلقة ${episode}`);
       }
       queries.push(`مسلسل ${showName} الحلقة ${episode}`);
+      // The show name alone (no «مسلسل»): some rights channels title
+      // uploads bare ("ورود في تربة مالحة الحلقة 1").
+      queries.push(`${showName} الحلقة ${episode}`);
+      // The «حلقة N» wording without the article.
+      queries.push(`${showName} حلقة ${episode}`);
       // Some channels title uploads with the English name.
       if (meta.englishTitle && !/[\u0600-\u06FF]/.test(meta.englishTitle)) {
         queries.push(`${meta.englishTitle} episode ${episode}`);
@@ -650,6 +679,7 @@ export const youtubeProvider: TmdbDirectProvider = {
       }
     } else if (meta.mediaType === 'movie') {
       queries.push(`فيلم ${showName} كامل`);
+      queries.push(`${showName} فيلم كامل`);
       if (meta.englishTitle && !/[\u0600-\u06FF]/.test(meta.englishTitle)) {
         queries.push(`${meta.englishTitle} full movie`);
       }
@@ -660,10 +690,31 @@ export const youtubeProvider: TmdbDirectProvider = {
     const minSec = isTv ? MIN_EPISODE_SEC : MIN_MOVIE_SEC;
     const maxSec = isTv ? MAX_EPISODE_SEC : MAX_MOVIE_SEC;
 
-    for (const query of queries) {
+    // The resolution's honest wall clock: the provider is capped at 120s
+    // (strategy.ts). Searching is cheap in the happy path but a walled
+    // network can burn 15s per search attempt — the ladder must yield to
+    // the extraction/mint lane instead of starving it.
+    const searchStartedAt = Date.now();
+    const SEARCH_BUDGET_MS = 45_000;
+
+    for (let qi = 0; qi < queries.length; qi++) {
+      // A walled network must not spend the whole lane on searches: after
+      // the budget the walk stops even though variants remain.
+      if (qi > 0 && Date.now() - searchStartedAt > SEARCH_BUDGET_MS) break;
+      const query = queries[qi];
       let videos: YtVideo[];
       try {
-        videos = await searchYouTube(query);
+        // The in-page lane only runs when a mint is still possible (it
+        // shares that page's warm-up, so it adds no cost of its own).
+        const allowWebView =
+          lanes.allowMint && Date.now() - searchStartedAt < SEARCH_BUDGET_MS;
+        videos = await searchYouTube(query, {
+          allowWebView,
+          // Warm the page ONCE per resolution (the first query whose native
+          // searches came back empty): a blocked search otherwise never
+          // loads the page, so the in-page lane could not rescue it.
+          warmWebView: allowWebView && qi === 0,
+        });
       } catch {
         continue;
       }

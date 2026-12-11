@@ -132,11 +132,13 @@ const MINT_RETRY_SOLVE_TIMEOUT_MS = 15_000;
  * and keep it alive as an eval/fetch proxy. Instant for a non-challenged
  * host: the page loads, the poll sees a normal title, done.
  */
-const ensureYoutubeWebView = (): Promise<boolean> => {
+const ensureYoutubeWebView = (
+  solveTimeoutMs = 25_000,
+): Promise<boolean> => {
   if (ytSessionState === 'live') return Promise.resolve(true);
   if (ytSessionState === 'starting' && ytSessionPromise) return ytSessionPromise;
   ytSessionState = 'starting';
-  ytSessionPromise = solveCloudflare(YT_HOME, 25_000)
+  ytSessionPromise = solveCloudflare(YT_HOME, solveTimeoutMs)
     .then((ok) => {
       ytSessionState = ok ? 'live' : 'failed';
       if (!ok) {
@@ -182,6 +184,150 @@ const reloadYoutubeWebView = (): Promise<boolean> => {
       return false;
     });
   return ytSessionPromise;
+};
+
+/**
+ * v3.4.0 — warm the page for the in-page SEARCH lane, with its own budget.
+ *
+ * The search lane is worthless exactly when it matters most (the native
+ * searches are blocked and no candidate ever reaches the mint, so nothing
+ * would otherwise load the page). The caller therefore warms explicitly
+ * — but with a TIGHTER cap than the mint's 25s, because this warm-up may
+ * be spent on a resolution that finds nothing at all. When it succeeds,
+ * the mint later reuses the same live page (no second warm-up).
+ */
+export const warmYoutubeWebView = (
+  solveTimeoutMs = 15_000,
+): Promise<boolean> => ensureYoutubeWebView(solveTimeoutMs);
+
+// ------------------------------------------------------- in-page SEARCH lane
+/**
+ * v3.4.0 — the third SEARCH lane: query YouTube from INSIDE the hidden
+ * page that already holds a live youtube.com session.
+ *
+ * Why: the innertube /search POST and the HTML results scrape both go
+ * out over the native HTTP client, and YouTube rate-limits/blocks that
+ * fingerprint exactly like it blocks the tokenless /player call — the
+ * lane then answers an empty page and the provider reports "no upload"
+ * for a show that is demonstrably on YouTube (the field report for
+ * ورود في تربة مالحة). The same request issued from the page carries the
+ * page's cookies, consent state and TLS stack, which is precisely why
+ * the PO-token lane works when the native one doesn't.
+ *
+ * Cost control: the lane NEVER warms the WebView on its own — it answers
+ * [] instantly when no page is live (webviewEval's own guard), and the
+ * caller only asks for it when the cheaper lanes returned nothing AND a
+ * mint (which needs that same page) is still on the table. So the warm-up
+ * is shared with the mint, never duplicated.
+ */
+export interface YtSearchVideo {
+  videoId: string;
+  title: string;
+  channel: string;
+  durationSec: number;
+}
+
+/** The in-page search snippet. `query` is embedded as a JSON string. */
+export const searchResultsJs = (query: string): string => `
+(async function () {
+  try {
+    var q = ${JSON.stringify(query)};
+    var url = '/results?search_query=' + encodeURIComponent(q) +
+      '&hl=ar&sp=EgIQAQ%3D%3D';
+    var r = await fetch(url, { credentials: 'include' });
+    if (!r || !r.ok) return [];
+    var html = await r.text();
+    var idx = html.indexOf('ytInitialData');
+    if (idx < 0) return [];
+    var start = html.indexOf('{', idx);
+    if (start < 0) return [];
+    var depth = 0, inStr = false, esc = false, end = -1;
+    for (var i = start; i < html.length; i++) {
+      var ch = html.charAt(i);
+      if (esc) { esc = false; continue; }
+      if (ch === '\\\\') { esc = true; continue; }
+      if (ch === '"') inStr = !inStr;
+      if (inStr) continue;
+      if (ch === '{') depth++;
+      else if (ch === '}') { depth--; if (depth === 0) { end = i; break; } }
+    }
+    if (end < 0) return [];
+    var data = JSON.parse(html.slice(start, end + 1));
+    var out = [];
+    var seen = {};
+    function toSec(len) {
+      var p = String(len).split(':');
+      var nums = [];
+      for (var k = 0; k < p.length; k++) nums.push(Number(p[k]) || 0);
+      if (nums.length === 3) return nums[0] * 3600 + nums[1] * 60 + nums[2];
+      if (nums.length === 2) return nums[0] * 60 + nums[1];
+      return 0;
+    }
+    function runsText(node) {
+      if (!node) return '';
+      if (typeof node.simpleText === 'string') return node.simpleText;
+      if (node.runs && node.runs.length) {
+        var s = '';
+        for (var j = 0; j < node.runs.length; j++) s += node.runs[j].text || '';
+        return s;
+      }
+      return '';
+    }
+    function walk(node) {
+      if (!node || typeof node !== 'object' || out.length >= 40) return;
+      if (Object.prototype.toString.call(node) === '[object Array]') {
+        for (var a = 0; a < node.length; a++) walk(node[a]);
+        return;
+      }
+      var v = node.videoRenderer;
+      if (v && v.videoId && !seen[v.videoId]) {
+        var title = runsText(v.title);
+        var len = (v.lengthText && v.lengthText.simpleText) || '';
+        if (title && len) {
+          seen[v.videoId] = 1;
+          out.push({
+            videoId: v.videoId,
+            title: title,
+            channel: runsText(v.ownerText) || runsText(v.longBylineText) || 'YouTube',
+            durationSec: toSec(len)
+          });
+        }
+      }
+      for (var key in node) {
+        if (Object.prototype.hasOwnProperty.call(node, key)) walk(node[key]);
+      }
+    }
+    walk(data);
+    return out;
+  } catch (e) {
+    return [];
+  }
+})()
+`;
+
+/** Search through the live page; [] whenever the page isn't loaded. */
+export const searchYouTubeInPage = async (
+  query: string,
+): Promise<YtSearchVideo[]> => {
+  const res = await webviewEval(YT_HOME, searchResultsJs(query), 20_000).catch(
+    () => null,
+  );
+  if (!Array.isArray(res)) return [];
+  const out: YtSearchVideo[] = [];
+  for (const raw of res) {
+    if (!raw || typeof raw !== 'object') continue;
+    const v = raw as Record<string, unknown>;
+    if (typeof v.videoId !== 'string' || !v.videoId) continue;
+    if (typeof v.title !== 'string' || !v.title) continue;
+    const duration = Number(v.durationSec);
+    out.push({
+      videoId: v.videoId,
+      title: v.title,
+      channel: typeof v.channel === 'string' ? v.channel : 'YouTube',
+      durationSec: Number.isFinite(duration) ? duration : 0,
+    });
+  }
+  return out;
 };
 
 /**

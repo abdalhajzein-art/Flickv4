@@ -14,6 +14,7 @@ import { Text } from '@/components/ui/text';
 import { Icon } from '@/components/ui/icon';
 import { Input, InputField } from '@/components/ui/input';
 import { Focusable } from '@/src/components/Focusable';
+import { t } from '@/src/i18n';
 import type { PartyChatLine } from '@/src/party/protocol';
 import { TV_FOCUS_BORDER_CLASSNAME } from '@/src/utils/tv';
 
@@ -147,7 +148,7 @@ export const PlayerChatDrawer = ({
               <InputField
                 value={draft}
                 onChangeText={setDraft}
-                placeholder="Say something"
+                placeholder={t('party.chatPlaceholder')}
                 maxLength={200}
                 // TRUE enter key, no "Done"/"Go" action button: multiline
                 // Android inputs keep IME_FLAG_NO_ENTER_ACTION (RN 0.86),

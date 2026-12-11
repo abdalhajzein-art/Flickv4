@@ -17,6 +17,7 @@ import {
   type UpdateInfo,
 } from '@/src/services/UpdateService';
 import { TV_FOCUS_BORDER_CLASSNAME } from '@/src/utils/tv';
+import { t } from '@/src/i18n';
 
 interface UpdateModalProps {
   visible: boolean;
@@ -179,7 +180,7 @@ export const UpdateModal = ({
           <Pressable className="h-[90vh] w-full max-w-md overflow-hidden rounded-2xl bg-card p-6" onPress={() => {}}>
             <HStack className="mb-4 items-center justify-between">
               <Heading size="lg" bold className="text-foreground">
-                App Update
+                {t('upd.title')}
               </Heading>
               <Focusable
                 onPress={onClose}
@@ -195,10 +196,12 @@ export const UpdateModal = ({
                 <VStack space="md" className="items-center py-8">
                   <Spinner size="large" color="#E50914" />
                   <Text className="text-foreground">
-                    Checking for updates…
+                    {t('upd.checking')}
                   </Text>
                   <Text size="xs" className="text-muted-foreground">
-                    Current version: {updateService.getCurrentVersion()}
+                    {t('upd.currentVersionLine', {
+                      version: updateService.getCurrentVersion(),
+                    })}
                   </Text>
                 </VStack>
               )}
@@ -210,24 +213,28 @@ export const UpdateModal = ({
                       ✓
                     </Text>
                     <Heading size="md" className="text-foreground">
-                      You&apos;re up to date
+                      {t('upd.upToDate')}
                     </Heading>
                     <Text
                       size="sm"
                       className="text-center text-muted-foreground"
                     >
-                      Version {info?.currentVersion ?? info?.latestVersion} is
-                      the latest.
+                      {t('upd.upToDateBody', {
+                        version:
+                          info?.currentVersion ?? info?.latestVersion ?? '',
+                      })}
                     </Text>
                     {!!info?.releaseDate && (
                       <Text size="xs" className="text-muted-foreground">
-                        Released: {updateService.formatDate(info.releaseDate)}
+                        {t('upd.released', {
+                          date: updateService.formatDate(info.releaseDate),
+                        })}
                       </Text>
                     )}
                   </VStack>
                   <ChangelogSection
-                    title="Changelog"
-                    notes={info?.releaseNotes || 'No release notes available.'}
+                    title={t('upd.changelog')}
+                    notes={info?.releaseNotes || t('upd.noNotes')}
                   />
                 </VStack>
               )}
@@ -243,9 +250,11 @@ export const UpdateModal = ({
               {state === 'installing' && (
                 <VStack space="md" className="items-center py-8">
                   <Spinner size="large" color="#E50914" />
-                  <Text className="text-foreground">Opening installer…</Text>
+                  <Text className="text-foreground">
+                    {t('upd.openingInstaller')}
+                  </Text>
                   <Text size="xs" className="text-center text-muted-foreground">
-                    Confirm the install prompt to finish updating.
+                    {t('upd.installerHint')}
                   </Text>
                 </VStack>
               )}
@@ -254,8 +263,7 @@ export const UpdateModal = ({
                 <VStack space="md">
                   <VersionSummary info={info} />
                   <Text size="xs" className="text-center text-muted-foreground">
-                    Downloaded — install was cancelled or dismissed. You can
-                    try again without re-downloading.
+                    {t('upd.downloadedBody')}
                   </Text>
                 </VStack>
               )}
@@ -266,10 +274,10 @@ export const UpdateModal = ({
                     !
                   </Text>
                   <Heading size="md" className="text-foreground">
-                    Something went wrong
+                    {t('upd.errorTitle')}
                   </Heading>
                   <Text size="sm" className="text-center text-muted-foreground">
-                    {errorMessage || 'Please try again in a moment.'}
+                    {errorMessage || t('upd.errorBody')}
                   </Text>
                 </VStack>
               )}
@@ -281,7 +289,7 @@ export const UpdateModal = ({
                 className="mt-4 items-center rounded-md border border-border px-4 py-3"
                 focusedClassName={`bg-primary/10 ${TV_FOCUS_BORDER_CLASSNAME}`}
               >
-                <Text className="text-foreground">Check again</Text>
+                <Text className="text-foreground">{t('upd.checkAgain')}</Text>
               </Focusable>
             )}
 
@@ -296,7 +304,7 @@ export const UpdateModal = ({
                       focusedClassName="border-2 border-foreground"
                     >
                       <Text className="font-semibold text-primary-foreground">
-                        Download & install
+                        {t('upd.downloadInstall')}
                       </Text>
                     </Focusable>
                     <Focusable
@@ -304,7 +312,9 @@ export const UpdateModal = ({
                       className="items-center rounded-md border border-border px-4 py-3"
                       focusedClassName={`bg-primary/10 ${TV_FOCUS_BORDER_CLASSNAME}`}
                     >
-                      <Text className="text-foreground">Release page</Text>
+                      <Text className="text-foreground">
+                        {t('upd.releasePage')}
+                      </Text>
                     </Focusable>
                   </>
                 ) : (
@@ -315,7 +325,7 @@ export const UpdateModal = ({
                     focusedClassName="border-2 border-foreground"
                   >
                     <Text className="font-semibold text-primary-foreground">
-                      View on GitHub
+                      {t('upd.viewOnGithub')}
                     </Text>
                   </Focusable>
                 )}
@@ -323,7 +333,7 @@ export const UpdateModal = ({
                   <Pressable onPress={onSkipVersion}>
                     <Box className="items-center py-2">
                       <Text size="sm" className="text-muted-foreground">
-                        Skip this version
+                        {t('upd.skipVersion')}
                       </Text>
                     </Box>
                   </Pressable>
@@ -336,7 +346,7 @@ export const UpdateModal = ({
                 <VStack space="sm">
                   <HStack className="items-center justify-between">
                     <Text size="sm" className="text-foreground">
-                      Downloading…
+                      {t('upd.downloading')}
                     </Text>
                     <Text size="sm" className="text-muted-foreground">
                       {Math.round(downloadProgress)}%
@@ -362,7 +372,7 @@ export const UpdateModal = ({
                   className="items-center rounded-md border border-border px-4 py-3"
                   focusedClassName={`bg-primary/10 ${TV_FOCUS_BORDER_CLASSNAME}`}
                 >
-                  <Text className="text-foreground">Cancel</Text>
+                  <Text className="text-foreground">{t('upd.cancel')}</Text>
                 </Focusable>
               </VStack>
             )}
@@ -375,7 +385,7 @@ export const UpdateModal = ({
                 focusedClassName="border-2 border-foreground"
               >
                 <Text className="font-semibold text-primary-foreground">
-                  Install
+                  {t('upd.install')}
                 </Text>
               </Focusable>
             )}
@@ -394,7 +404,9 @@ export const UpdateModal = ({
                   focusedClassName="border-2 border-foreground"
                 >
                   <Text className="font-semibold text-primary-foreground">
-                    {info && !canDownload ? 'View on GitHub' : 'Try again'}
+                    {info && !canDownload
+                      ? t('upd.viewOnGithub')
+                      : t('upd.tryAgain')}
                   </Text>
                 </Focusable>
                 {info?.releaseUrl && canDownload && (
@@ -404,7 +416,7 @@ export const UpdateModal = ({
                     focusedClassName={`bg-primary/10 ${TV_FOCUS_BORDER_CLASSNAME}`}
                   >
                     <Text className="text-foreground">
-                      Open in browser instead
+                      {t('upd.openInBrowser')}
                     </Text>
                   </Focusable>
                 )}
@@ -429,7 +441,7 @@ const VersionSummary = ({
     <VStack className="rounded-lg bg-background/40 p-4">
       <HStack className="items-center justify-between">
         <Text size="sm" className="text-muted-foreground">
-          Current
+          {t('upd.current')}
         </Text>
         <Text className="font-semibold text-foreground">
           {info.currentVersion}
@@ -437,7 +449,7 @@ const VersionSummary = ({
       </HStack>
       <HStack className="mt-2 items-center justify-between">
         <Text size="sm" className="text-muted-foreground">
-          New
+          {t('upd.new')}
         </Text>
         <Text className="font-semibold text-primary">
           {info.latestVersion}
@@ -447,12 +459,16 @@ const VersionSummary = ({
 
     {!!info.releaseDate && (
       <Text size="xs" className="text-muted-foreground">
-        Released: {updateService.formatDate(info.releaseDate)}
+        {t('upd.released', {
+          date: updateService.formatDate(info.releaseDate),
+        })}
       </Text>
     )}
     {showDownloadSize && !!info.assetSize && (
       <Text size="xs" className="text-muted-foreground">
-        Download size: {updateService.formatFileSize(info.assetSize)}
+        {t('upd.downloadSize', {
+          size: updateService.formatFileSize(info.assetSize),
+        })}
       </Text>
     )}
 

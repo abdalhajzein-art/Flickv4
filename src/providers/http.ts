@@ -43,6 +43,15 @@ const jar = new Map<string, Record<string, string>>();
 const hostRedirects = new Map<string, string>();
 let hydrated = false;
 
+/** `url`'s origin, or '' for anything URL() cannot parse. */
+const originOf = (url: string): string => {
+  try {
+    return new URL(url).origin;
+  } catch {
+    return '';
+  }
+};
+
 const hostOf = (url: string): string => {
   try {
     return new URL(url).host;
@@ -185,8 +194,16 @@ const doFetch = async (
       'User-Agent': PROVIDER_UA,
       Accept: 'text/html,application/json;q=0.9,*/*;q=0.8',
       'Accept-Language': 'ar,en;q=0.8',
+      // v3.4.0 — `new URL(referer).origin` throws on a malformed referer
+      // (a provider handing us a relative or half-built URL would abort the
+      // WHOLE request inside the header build). Derive it defensively.
       ...(opts.referer
-        ? { Referer: opts.referer, Origin: new URL(opts.referer).origin }
+        ? {
+            Referer: opts.referer,
+            ...(originOf(opts.referer)
+              ? { Origin: originOf(opts.referer) as string }
+              : {}),
+          }
         : {}),
       ...opts.headers,
     };
