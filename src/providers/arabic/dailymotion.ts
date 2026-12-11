@@ -24,6 +24,7 @@ import {
   fallbackTitleMatches,
   parseTitleHints,
   seasonDigitAfterName,
+  toAsciiDigits,
 } from '../tmdbBridge';
 import { isArabicOriginContent } from '../strategy';
 import type {
@@ -91,7 +92,8 @@ export const yearConflicts = (
   meta: TmdbMeta,
 ): boolean => {
   if (!meta.year) return false;
-  const m = YEAR_TOKEN_RE.exec(title);
+  // v3.1.1 — Hindi-digit years («٢٠٢٤») read through the shared digit law.
+  const m = YEAR_TOKEN_RE.exec(toAsciiDigits(title));
   return m != null && Math.abs(Number(m[1]) - meta.year) > 1;
 };
 

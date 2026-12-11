@@ -14,6 +14,7 @@
 
 import { TMDB_CONFIG } from '@/src/config/env';
 import { httpJson } from './http';
+import { emptySearchRecently, rememberEmptySearch } from './searchCache';
 import type {
   Provider,
   ProviderLoadResponse,
@@ -107,7 +108,15 @@ const ordinalEpisodeMap = (): [string, number][] => {
 };
 
 const ordinalEpisodeIn = (text: string): number | null => {
-  const hay = normalizeTitle(text);
+  // v3.1.1 — glue the SPACED و of compound ordinals before matching.
+  // FLARE's own titles write «الحلقة الخامسة و العشرون» (a space AFTER the
+  // و) while the dictionary builds «الخامسة والعشرون» (و glued to the
+  // decade, space only BEFORE it). The longest-first match for 25 missed,
+  // the scan fell through to «الخامسة»=5, and an E5 request would accept
+  // the E25 FINALE as its episode (wrong content by misparse). Gluing
+  // «و » → «و» mirrors the dictionary's own form; the bare conjunction
+  // elsewhere joins nothing that looks like a compound.
+  const hay = normalizeTitle(text).replace(/و /g, 'و');
   if (!hay) return null;
   for (const [word, n] of ordinalEpisodeMap()) {
     if (word.length >= 5 && hay.includes(word)) return n;
@@ -818,7 +827,10 @@ export const parseTitleHints = (title: string, url?: string): TitleHints => {
   let episode: number | null = null;
   let sequel: number | null = null;
 
-  const t = title ?? '';
+  // v3.1.1 — every marker regex below reads ASCII digits; Hindi-digit
+  // titles («الحلقة ١») must be readable here too, not only via
+  // normalizeTitle (the مفتاح library lesson).
+  const t = toAsciiDigits(title ?? '');
   // v2.6.48: MySeed's hrefs arrive percent-encoded (%d8%ad%d9%84%d9%82…) —
   // the Arabic slug patterns below must see the decoded form (the ASCII
   // digit patterns are unaffected by the decode).
@@ -826,7 +838,7 @@ export const parseTitleHints = (title: string, url?: string): TitleHints => {
   if (u && /%[0-9A-Fa-f]{2}/.test(u)) {
     try {
       const decoded = decodeURIComponent(u);
-      if (/[\u0600-\u06FF]/.test(decoded)) u = decoded;
+      if (/[\u0600-\u06FF]/.test(decoded)) u = toAsciiDigits(decoded);
     } catch {
       // malformed encoding — keep the raw form
     }
@@ -960,8 +972,23 @@ export const parseTitleHints = (title: string, url?: string): TitleHints => {
  * v2.6.48: tatweel (ـ) is stripped — uploaders stretch names for style
  * ("لـيـل") and the stretched token "لـيـل" ≠ "ليل" broke every match
  * on the REAL official uploads that carry it. */
+/**
+ * v3.1.1 — Eastern Arabic (٠-٩) and Persian (۰-۹) digits → ASCII, one
+ * shared law for every gate. Channel مفتاح's ورود في تربة مالحة uploads
+ * title every episode «الحلقة ١»…«الحلقة ٢٥» with HINDI digits — invisible
+ * to every ASCII-digit pattern downstream (parseTitleHints,
+ * seasonDigitAfterName, the year gates), so the WHOLE library was
+ * rejected as "no episode number" (live-audited: ep=null for all 20
+ * uploads). Exported for the Dailymotion gates too.
+ */
+export const toAsciiDigits = (s: string): string =>
+  s.replace(/[٠-٩۰-۹]/g, (d) => {
+    const ar = '٠١٢٣٤٥٦٧٨٩'.indexOf(d);
+    return String(ar >= 0 ? ar : '۰۱۲۳۴۵۶۷۸۹'.indexOf(d));
+  });
+
 export const normalizeTitle = (title: string): string =>
-  title
+  toAsciiDigits(title)
     .toLowerCase()
     .replace(/[أإآ]/g, 'ا')
     .replace(/[ىي]/g, 'ي')
@@ -1469,10 +1496,28 @@ export const findProviderMatches = async (
 
       for (const query of queries) {
         let results: ProviderSearchResult[] = [];
-        try {
-          results = await provider.search(query);
-        } catch {
+        // v3.1.1 — the negative-search session cache: a query this
+        // provider PROVED empty on the wire this session is not re-fired
+        // (the site lane's queries are episode-independent — flipping
+        // episodes of a show the site doesn't carry used to re-search
+        // the SAME query once per flip, the burst that arms the sites'
+        // bot challenges and kills عرب سيد for shows it DOES carry).
+        if (emptySearchRecently(provider.id, query)) {
           results = [];
+        } else {
+          let reachedTheWire = false;
+          try {
+            results = await provider.search(query);
+            reachedTheWire = true;
+          } catch {
+            results = [];
+          }
+          // Only a DEFINITIVE empty is remembered — a thrown/failed
+          // search (challenge, timeout, network) must retry next time:
+          // its "empty" is a lie.
+          if (reachedTheWire && !results.length) {
+            rememberEmptySearch(provider.id, query);
+          }
         }
         for (const r of results) {
           if (r?.url) pool.set(r.url, r);

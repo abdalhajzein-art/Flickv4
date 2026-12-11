@@ -2,7 +2,7 @@
   "expo": {
     "name": "Flick",
     "slug": "flick",
-    "version": "3.1.0",
+    "version": "3.1.1",
     "orientation": "default",
     "icon": "./assets/applogo/ic_launcher.png",
     "userInterfaceStyle": "dark",
