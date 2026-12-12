@@ -42,6 +42,7 @@ import {
 } from '../src/providers/arabic/gates';
 import { readFileSync } from 'node:fs';
 import {
+  arabicShowName,
   catalogFromRows,
   episodesFromTitles,
 } from '../src/providers/arabic/ytCatalog';
@@ -799,6 +800,41 @@ block('in-page search snippet', () => {
     merged.find((e) => e.episode_number === 2)?.name === 'مسلسل شيفون ـ الحلقة 2 الثانية كاملة HD');
   ok('merge: no phantom episodes are invented', merged.length === 3);
   ok('merge: rows stay ordered', merged.map((e) => e.episode_number).join() === '1,2,10');
+}
+
+// ------------------------------------------------- v3.7.6 (names + noise)
+{
+  ok('name: Arabic picked over English', arabicShowName('Bakran Ahla', 'بكرا أحلى') === 'بكرا أحلى');
+  ok('name: null when nothing is Arabic', arabicShowName('Spotlight', null) === null);
+  ok('name: first Arabic wins', arabicShowName('شيفون', 'بكرا أحلى') === 'شيفون');
+
+  const show = (title: string, season = 1): TmdbMeta => ({
+    tmdbId: 1,
+    title,
+    arabicTitle: title,
+    mediaType: 'tv',
+    season,
+    episode: 1,
+  });
+
+  // The شيفون report: only the promo surfaced. It must not.
+  const noisy = catalogFromRows(
+    [
+      { type: 'video', title: 'مسلسل شيفون ـ الحلقة 1 الأولى كاملة HD', videoId: 'ep1', lengthSeconds: 2813 },
+      { type: 'video', title: 'إعلان مسلسل شيفون الحلقة 2', videoId: 'promo', lengthSeconds: 0 },
+      { type: 'video', title: 'مقدمة مسلسل شيفون 1', videoId: 'intro', lengthSeconds: 0 },
+    ],
+    show('شيفون'),
+  );
+  ok('catalog: promo/intro rows refused even without a runtime',
+    noisy.length === 1 && noisy[0].videoId === 'ep1');
+
+  // Seasons above 10 have an ordinal spelling too.
+  const s11 = catalogFromRows(
+    [{ type: 'video', title: 'مسلسل بقعة ضوء الجزء الحادي عشر الحلقة 1', videoId: 's11e1', lengthSeconds: 1800 }],
+    show('بقعة ضوء', 11),
+  );
+  ok('catalog: «الجزء الحادي عشر» is season 11', s11.some((e) => e.season === 11 && e.number === 1));
 }
 
 // ----------------------------------------------------------------- summary

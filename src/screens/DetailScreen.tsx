@@ -69,6 +69,7 @@ import {
   useSeasonEpisodes,
   useShowEpisodeCounts,
 } from '@/src/hooks/useDetailData';
+import { arabicShowName } from '@/src/providers/arabic/ytCatalog';
 import { useTransitionSettled } from '@/src/hooks/useTransitionSettled';
 import { useMyList } from '@/src/hooks/useMyList';
 import { useDeviceKind } from '@/src/hooks/useDeviceKind';
@@ -169,11 +170,34 @@ export const DetailScreen = ({
   // v3.7.3 — thin TMDB seasons are completed from YouTube; v3.7.5 — the
   // catalog is discovered ONCE per show and shared with the season picker
   // (the counts beside each season) and the in-player drawer.
-  const showTitle = getTitle(item);
-  const altTitles = useMemo(() => {
-    const original = (item as { original_name?: string }).original_name;
-    return original && original !== showTitle ? [original] : undefined;
-  }, [item, showTitle]);
+  /**
+   * v3.7.6 — the Arabic name is what YouTube's uploads are titled with. The
+   * localized `getTitle` can be the English one, and passing that into the
+   * catalog search matched nothing.
+   */
+  const rawNames = useMemo(() => {
+    const anyItem = item as {
+      title?: string;
+      name?: string;
+      original_name?: string;
+      original_title?: string;
+    };
+    return [
+      getTitle(item),
+      anyItem.title,
+      anyItem.name,
+      anyItem.original_name,
+      anyItem.original_title,
+    ].filter((value): value is string => !!value && value.trim().length > 1);
+  }, [item]);
+  const showTitle = useMemo(
+    () => arabicShowName(...rawNames) ?? getTitle(item),
+    [rawNames, item],
+  );
+  const altTitles = useMemo(
+    () => rawNames.filter((name) => name !== showTitle),
+    [rawNames, showTitle],
+  );
   const { counts: youtubeCounts, extraSeasons } = useShowEpisodeCounts(
     item.id,
     showTitle,

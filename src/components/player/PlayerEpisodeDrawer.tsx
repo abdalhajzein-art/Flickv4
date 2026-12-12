@@ -16,6 +16,7 @@ import { useLanguage } from '@/src/i18n';
 import { useSeasonEpisodes } from '@/src/hooks/useDetailData';
 import { TMDBService } from '@/src/services/TMDBService';
 import { getTitle, type Episode, type MediaItem, type Season, type TVShowDetails } from '@/src/types';
+import { arabicShowName } from '@/src/providers/arabic/ytCatalog';
 import { TV_FOCUS_BORDER_CLASSNAME } from '@/src/utils/tv';
 
 interface PlayerEpisodeDrawerProps {
@@ -96,11 +97,42 @@ export const PlayerEpisodeDrawer = ({
         ?.episode_count ?? null,
     [seasons, selectedSeason],
   );
+  /**
+   * v3.7.6 — the player's MediaItem carries the localized (often English)
+   * title, and discovery only understands Arabic names: the drawer therefore
+   * listed TMDB's lone episode while the detail screen showed dozens. The
+   * Arabic spelling is picked from the item's own fields, with the rest sent
+   * along as alternate names.
+   */
+  const rawNames = useMemo(() => {
+    const anyItem = item as {
+      title?: string;
+      name?: string;
+      original_name?: string;
+      original_title?: string;
+    };
+    return [
+      getTitle(item),
+      anyItem.title,
+      anyItem.name,
+      anyItem.original_name,
+      anyItem.original_title,
+    ].filter((value): value is string => !!value && value.trim().length > 1);
+  }, [item]);
+  const showName = useMemo(
+    () => arabicShowName(...rawNames) ?? getTitle(item),
+    [rawNames, item],
+  );
+  const altNames = useMemo(
+    () => rawNames.filter((name) => name !== showName),
+    [rawNames, showName],
+  );
   const { episodes, loading: episodesLoading } = useSeasonEpisodes(
     item.id,
     selectedSeason,
     expectedCount,
-    getTitle(item),
+    showName,
+    altNames,
   );
 
   if (!visible) return null;
