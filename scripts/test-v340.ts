@@ -25,6 +25,7 @@
 
 import {
   fallbackTitleMatches,
+  mergeScriptAwareTitles,
   parseTitleHints,
   episodeOrdinalAr,
   nameCandidates,
@@ -46,8 +47,11 @@ import {
   catalogFromRows,
   episodesFromTitles,
 } from '../src/providers/arabic/ytCatalog';
-import { mergeDiscoveredEpisodes } from '../src/utils/episodeFallback';
-import { synthesizeEpisodes } from '../src/utils/episodeFallback';
+import {
+  mergeDiscoveredEpisodes,
+  synthesizeEpisodes,
+  youtubeEpisodeStill,
+} from '../src/utils/episodeFallback';
 import type { Episode } from '../src/types';
 import {
   isArabicOriginContent,
@@ -835,6 +839,87 @@ block('in-page search snippet', () => {
     show('بقعة ضوء', 11),
   );
   ok('catalog: «الجزء الحادي عشر» is season 11', s11.some((e) => e.season === 11 && e.number === 1));
+}
+
+// ------------------------------------------------- v3.7.7 (the report fix)
+{
+  // The «Roses in salty soil» report, distilled: the enrichment merge
+  // must REPLACE a Latin arabicTitle, never preserve it with `??`.
+  const titles = {
+    arabic: 'ورود في تربة مالحة',
+    english: 'Roses in salty soil',
+    original: 'ورود في تربة مالحة',
+    originalLanguage: 'ar',
+    seasonName: null,
+    alternatives: [],
+    castNames: [],
+  } as const;
+  const poisoned: TmdbMeta = {
+    tmdbId: 326997,
+    title: 'Roses in salty soil',
+    arabicTitle: 'Roses in salty soil',
+    mediaType: 'tv',
+    season: 1,
+    episode: 1,
+  };
+  const healed = mergeScriptAwareTitles(poisoned, titles);
+  ok('merge: Latin arabicTitle replaced by the real Arabic name',
+    healed.arabicTitle === 'ورود في تربة مالحة');
+  ok('merge: Arabic arabicTitle survives untouched',
+    mergeScriptAwareTitles(
+      { ...poisoned, arabicTitle: 'ورود في تربة مالحة' },
+      titles,
+    ).arabicTitle === 'ورود في تربة مالحة');
+  ok('merge: fill-the-gap semantics kept for originalTitle',
+    healed.originalTitle === 'ورود في تربة مالحة');
+  ok('merge: nothing better fetched → incumbent kept',
+    mergeScriptAwareTitles(poisoned, {
+      arabic: null,
+      english: null,
+      original: null,
+      originalLanguage: null,
+      seasonName: null,
+      alternatives: [],
+      castNames: [],
+    }).arabicTitle === 'Roses in salty soil');
+  ok('names: healed list leads Arabic-script',
+    /[\u0600-\u06FF]/.test(nameCandidates(healed)[0] ?? ''));
+
+  // Discovered episodes carry the upload's own thumbnail so the picker
+  // rows are no longer the image-less ones («صور الحلقات كي لا تبقى فارغة»).
+  const withThumbs = mergeDiscoveredEpisodes(
+    1,
+    3,
+    [],
+    [
+      { number: 1, title: 'مسلسل شيفون ـ الحلقة 1 الأولى كاملة HD', videoId: 'shfE1vId01' },
+      { number: 2, title: 'مسلسل شيفون ـ الحلقة 2', videoId: 'shfE2vId02' },
+    ],
+  );
+  ok('episodes: discovered row 1 carries the YouTube still',
+    withThumbs[0]?.still_path === 'https://i.ytimg.com/vi/shfE1vId01/hqdefault.jpg');
+  ok('episodes: discovered row 2 carries the YouTube still',
+    withThumbs[1]?.still_path === 'https://i.ytimg.com/vi/shfE2vId02/hqdefault.jpg');
+  ok('episodes: rows without a video id stay image-less',
+    mergeDiscoveredEpisodes(1, 2, [], [{ number: 1, title: 'X' }])[0]
+      ?.still_path === null);
+  ok('episodes: TMDB rows keep their own still (never overwritten)',
+    mergeDiscoveredEpisodes(
+      1,
+      3,
+      [{
+        id: 1,
+        episode_number: 1,
+        season_number: 1,
+        name: 'الحلقة 1',
+        overview: '',
+        still_path: '/abc.jpg',
+      }],
+      [{ number: 1, title: 'مسلسل شيفون ـ الحلقة 1', videoId: 'v' }],
+    )[0]?.still_path === '/abc.jpg');
+  ok('still: youtubeEpisodeStill is the hqdefault URL',
+    youtubeEpisodeStill('dQw4w9WgXcQ') ===
+      'https://i.ytimg.com/vi/dQw4w9WgXcQ/hqdefault.jpg');
 }
 
 // ----------------------------------------------------------------- summary

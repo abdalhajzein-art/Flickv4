@@ -57,6 +57,8 @@ import {
 import {
   episodeOrdinalAr,
   fallbackTitleMatches,
+  fetchTmdbTitles,
+  mergeScriptAwareTitles,
   nameCandidates,
   parseTitleHints,
   seasonDigitAfterName,
@@ -802,6 +804,36 @@ let lastYoutubeTrace: YoutubeTrace | null = null;
 /** Read the last resolution's trace (debug UI). Never null mid-session. */
 export const getYoutubeTrace = (): YoutubeTrace | null => lastYoutubeTrace;
 
+/** Arabic-script present in the string (a real Arabic name). */
+const isArabicName = (value: string): boolean => /[\u0600-\u06FF]/.test(value);
+
+/**
+ * v3.7.7 — HEAL the Latin-only name list before the ladder runs.
+ *
+ * The «Roses in salty soil» report: the YouTube lane searched and
+ * matched entirely in Latin («results=77 matched=0»), because the meta
+ * reached the last-resort wave with NO Arabic-script name at all — the
+ * enrichment blipped (or the caller had stuffed the English display
+ * title into arabicTitle and the old `??` merge kept it). The uploads
+ * ARE on YouTube, titled «ورود في تربة مالحة — الحلقة 1».
+ *
+ * This is the lane that NEEDS the Arabic name most (Arabic-script
+ * uploads are its whole catalogue), so it re-derives the name list
+ * itself: one `fetchTmdbTitles` call — session-cached (free when the
+ * registry enrichment already landed) and NEVER cached when fully
+ * dead, so a wave-2 retry lands on a recovered network. The Arabic
+ * name comes from the original title or the translations lane; when
+ * nothing Arabic exists the ladder runs exactly as before.
+ */
+const healedNameCandidates = async (meta: TmdbMeta): Promise<string[]> => {
+  const names = nameCandidates(meta);
+  if (names.some(isArabicName) || !meta.tmdbId) return names;
+  const titles = await fetchTmdbTitles(meta).catch(() => null);
+  if (!titles) return names;
+  const healed = nameCandidates(mergeScriptAwareTitles(meta, titles));
+  return healed.length ? healed : names;
+};
+
 export const youtubeProvider: TmdbDirectProvider = {
   id: 'youtube',
   name: 'YouTube',
@@ -831,7 +863,9 @@ export const youtubeProvider: TmdbDirectProvider = {
     // carry); the display/original title is the last resort. `names[0]`
     // drives the query ladder, the rest are tried as extra queries and
     // accepted by the matcher.
-    const names = nameCandidates(meta);
+    // v3.7.7 — the list is HEALED first (see healedNameCandidates): a
+    // Latin-only list is the «77 results, 0 matched» failure mode.
+    const names = await healedNameCandidates(meta);
     if (!names.length) return;
     // v3.7.0 — a mint cooldown no longer skips the LANE, only the MINT.
     // The mirror lane (Piped/Invidious) resolves the id server-side and

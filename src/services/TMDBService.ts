@@ -203,6 +203,11 @@ class TMDBServiceImpl {
     size: 'w185' | 'w200' | 'w300' | 'w500' | 'w780' | 'original' = 'w500',
   ): string {
     if (!path) return '';
+    // v3.7.7 — absolute URLs pass through unchanged: YouTube-discovered
+    // episodes carry their own still (i.ytimg.com/vi/{id}/hqdefault.jpg)
+    // in still_path, and prefixing the TMDB image base onto it would
+    // produce a broken URL («صور الحلقات كي لا تبقى فارغة»).
+    if (/^https?:\/\//i.test(path)) return path;
     return `https://image.tmdb.org/t/p/${size}${path}`;
   }
 

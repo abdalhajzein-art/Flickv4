@@ -1082,6 +1082,15 @@ interface TmdbDetails {
   original_language?: string;
 }
 
+/** /tv|movie/{id}/translations — every translation row TMDB holds. */
+interface TmdbTranslations {
+  translations?: Array<{
+    iso_639_1?: string;
+    iso_3166_1?: string;
+    data?: { title?: string; name?: string };
+  }>;
+}
+
 export interface TmdbTitles {
   arabic: string | null;
   /** v2.6.30: the English TMDB title — Arab sites index western shows
@@ -1166,6 +1175,11 @@ const tmdbAlternativeUrl = (meta: TmdbMeta): string => {
   return `${TMDB_CONFIG.BASE_URL}/${path}/${meta.tmdbId}/alternative_titles?api_key=${TMDB_CONFIG.API_KEY}`;
 };
 
+const tmdbTranslationsUrl = (meta: TmdbMeta): string => {
+  const path = meta.mediaType === 'tv' ? 'tv' : 'movie';
+  return `${TMDB_CONFIG.BASE_URL}/${path}/${meta.tmdbId}/translations?api_key=${TMDB_CONFIG.API_KEY}`;
+};
+
 const tmdbSeasonUrl = (meta: TmdbMeta, season: number): string =>
   `${TMDB_CONFIG.BASE_URL}/tv/${meta.tmdbId}/season/${season}?api_key=${TMDB_CONFIG.API_KEY}&language=ar`;
 
@@ -1185,6 +1199,20 @@ const tmdbSeasonUrl = (meta: TmdbMeta, season: number): string =>
  * answered is kept, and the failures get ONE retry before giving up on
  * that field.
  */
+/** v3.7.7 — true when every fetch lane failed (a transient network
+ * blip must not poison the session cache with an EMPTY answer for 10
+ * minutes — the «YouTube found nothing» reports were exactly this:
+ * the empty result was cached, so every later resolveTmdb got the same
+ * Latin-only name list back from the cache). */
+const isDeadTitles = (titles: TmdbTitles): boolean =>
+  !titles.arabic &&
+  !titles.english &&
+  !titles.original &&
+  !titles.originalLanguage &&
+  !titles.seasonName &&
+  !titles.alternatives.length &&
+  !titles.castNames.length;
+
 export const fetchTmdbTitles = async (
   meta: TmdbMeta,
 ): Promise<TmdbTitles> => {
@@ -1210,7 +1238,7 @@ export const fetchTmdbTitles = async (
     return httpJson<T>(url).catch(() => null);
   };
 
-  const [arJson, enJson, seasonJson, altJson] = await Promise.all([
+  const [arJson, enJson, seasonJson, altJson, translationsJson] = await Promise.all([
     get<TmdbDetails>(tmdbDetailsUrl(meta, 'ar')),
     get<TmdbDetails>(tmdbDetailsUrl(meta, 'en')),
     season != null
@@ -1218,10 +1246,30 @@ export const fetchTmdbTitles = async (
       : Promise.resolve(null),
     // Best-effort: a failure here must never cost us the titles above.
     get<TmdbAlternatives>(tmdbAlternativeUrl(meta)).catch(() => null),
+    // v3.7.7 — the TRANSLATIONS lane (best-effort, same rule): the
+    // language=ar details call returns the ENGLISH fallback for shows
+    // with no Arabic translation row, and alternative_titles carries
+    // aliases, not translations. The translations endpoint is the ONLY
+    // place an Arabic-script name exists for shows whose original_title
+    // is Latin AND no alias row was ever added (the «Roses in salty
+    // soil» report class).
+    get<TmdbTranslations>(tmdbTranslationsUrl(meta)).catch(() => null),
   ]);
 
+  // v3.7.7 — ARABIC-SCRIPT DISCIPLINE for the `arabic` field.
+  // `arJson.title` with language=ar is the Arabic TRANSLATION when one
+  // exists — and the ENGLISH fallback when one does not («Roses in
+  // salty soil»: the report's whole YouTube lane searched Latin because
+  // that English fallback was accepted as the "Arabic" name, then
+  // matched 0 of 77 results). A Latin value here is NOT an Arabic name;
+  // the real one must come from the translations lane or the original
+  // title, both of which feed nameCandidates anyway.
+  const arDisplayTitle = arJson?.title || arJson?.name || null;
+  const isArabicScript = (value: string | null | undefined): boolean =>
+    !!value && /[\u0600-\u06FF]/.test(value);
+
   const result: TmdbTitles = {
-    arabic: arJson?.title || arJson?.name || null,
+    arabic: isArabicScript(arDisplayTitle) ? arDisplayTitle : null,
     english: enJson?.title || enJson?.name || null,
     original: arJson?.original_title || arJson?.original_name || null,
     originalLanguage: arJson?.original_language ?? enJson?.original_language ?? null,
@@ -1252,6 +1300,20 @@ export const fetchTmdbTitles = async (
     const bAr = /[\u0600-\u06FF]/.test(b) ? 0 : 1;
     return aAr - bAr;
   });
+
+  // v3.7.7 — the TRANSLATIONS lane: Arabic-script rows (ar, ar-EG,
+  // ar-SA…) are real upload spellings YouTube may index under. They
+  // feed `arabic` (when the details lane found nothing Arabic) and the
+  // alternatives pool (deduped against what we already collected).
+  for (const row of translationsJson?.translations ?? []) {
+    const name = (row.data?.title ?? row.data?.name ?? '')?.trim();
+    if (!isArabicScript(name)) continue;
+    const key = normalizeTitle(name);
+    if (!key || seenAlt.has(key)) continue;
+    seenAlt.add(key);
+    alternatives.push(name);
+    if (!result.arabic) result.arabic = name;
+  }
   result.alternatives = alternatives.slice(0, 12);
 
   // v3.5.0 — top-billed cast (append_to_response=credits on the detail call).
@@ -1278,8 +1340,48 @@ export const fetchTmdbTitles = async (
     result.seasonName = rawSeasonName;
   }
 
-  cacheTitles(cacheKey, result);
+  // v3.7.7 — cache only LIVE answers. A fully-empty result is a dead
+  // fetch (every lane failed); caching it would serve the SAME empty
+  // answer for the next 10 minutes while the network has long since
+  // recovered — the healed retry in the YouTube lane depends on this.
+  if (!isDeadTitles(result)) cacheTitles(cacheKey, result);
   return result;
+};
+
+/**
+ * v3.7.7 — SCRIPT-AWARE merge of the fetched titles into a meta.
+ *
+ * The enrichment merge used `??` (fill-the-gap) semantics, so a caller
+ * that had already stuffed the DISPLAY title into `arabicTitle` — the
+ * player passes the English name when the app runs in English — kept
+ * that Latin string FOREVER: the real Arabic name fetched from TMDB
+ * never replaced it, `nameCandidates` ended up Latin-only, and every
+ * Arabic lane (arabseed, Dailymotion, YouTube) searched and matched in
+ * English against Arabic-titled uploads («results=77 matched=0»).
+ *
+ * The rule: the incumbent arabicTitle survives ONLY when it is actually
+ * Arabic-script (or nothing better was fetched). Every other field
+ * keeps the fill-the-gap semantics it always had. PURE (no network) so
+ * the offline suite can gate it.
+ */
+export const mergeScriptAwareTitles = (
+  meta: TmdbMeta,
+  titles: TmdbTitles,
+): TmdbMeta => {
+  const isArabicScript = (value?: string | null): boolean =>
+    !!value && /[\u0600-\u06FF]/.test(value);
+  return {
+    ...meta,
+    arabicTitle: isArabicScript(meta.arabicTitle) || !titles.arabic
+      ? meta.arabicTitle
+      : titles.arabic,
+    englishTitle: meta.englishTitle ?? titles.english,
+    originalTitle: meta.originalTitle ?? titles.original,
+    originalLanguage: meta.originalLanguage ?? titles.originalLanguage,
+    seasonName: meta.seasonName ?? titles.seasonName,
+    altTitles: meta.altTitles?.length ? meta.altTitles : titles.alternatives,
+    castNames: meta.castNames?.length ? meta.castNames : titles.castNames,
+  };
 };
 
 /** Back-compat helper for callers that only want the Arabic title. */

@@ -17,7 +17,12 @@ import { englishProviders } from './english';
 import { getFlixQuestProviders } from './english/flixquest';
 import { getEmbedServerProviders } from './embedServers';
 import { getOpenHostProviders } from './arabic/openHosts';
-import { fetchTmdbTitles, findProviderMatches, resolveWatchUrl } from './tmdbBridge';
+import {
+  fetchTmdbTitles,
+  findProviderMatches,
+  mergeScriptAwareTitles,
+  resolveWatchUrl,
+} from './tmdbBridge';
 import { applyOverrides, loadRemoteConfig } from './remoteConfig';
 import {
   isArabicOriginContent,
@@ -272,18 +277,12 @@ export const resolveAllLinks = async (
         titles.alternatives.length ||
         titles.castNames.length)
     ) {
-      meta = {
-        ...meta,
-        arabicTitle: meta.arabicTitle ?? titles.arabic,
-        englishTitle: meta.englishTitle ?? titles.english,
-        originalTitle: meta.originalTitle ?? titles.original,
-        originalLanguage: meta.originalLanguage ?? titles.originalLanguage,
-        seasonName: meta.seasonName ?? titles.seasonName,
-        altTitles:
-          meta.altTitles?.length ? meta.altTitles : titles.alternatives,
-        castNames:
-          meta.castNames?.length ? meta.castNames : titles.castNames,
-      };
+      // v3.7.7 — SCRIPT-AWARE merge (tmdbBridge.mergeScriptAwareTitles):
+      // a Latin `arabicTitle` the caller stuffed with the display title
+      // is REPLACED by the real Arabic name, not preserved by `??`. That
+      // poisoned field is what made every Arabic lane search Latin
+      // («results=77 matched=0» for Roses in salty soil).
+      meta = mergeScriptAwareTitles(meta, titles);
     }
   }
 

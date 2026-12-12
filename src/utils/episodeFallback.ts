@@ -56,7 +56,21 @@ export interface DiscoveredEpisodeLike {
   number: number;
   /** The upload's own title — used as the episode's name. */
   title: string;
+  /**
+   * v3.7.7 — the upload's video id. Present on every real discovered
+   * row; used to render the episode's still so the discovered rows are
+   * not the only image-less cards in the picker («صور الحلقات كي لا
+   * تبقى فارغة»).
+   */
+  videoId?: string;
 }
+
+/**
+ * v3.7.7 — the still for a YouTube-proved episode: the upload's own
+ * thumbnail (hqdefault always exists, 480×360, no key required).
+ */
+export const youtubeEpisodeStill = (videoId: string): string =>
+  `https://i.ytimg.com/vi/${videoId}/hqdefault.jpg`;
 
 /**
  * v3.7.5 — merge TMDB's rows with the episodes YouTube proved exist.
@@ -102,7 +116,10 @@ export const mergeDiscoveredEpisodes = (
       season_number: seasonNumber,
       name: item.title,
       overview: '',
-      still_path: null,
+      // v3.7.7 — the upload's own thumbnail when the row carries its
+      // video id (it always does on a real discovered row). An absolute
+      // URL is passed through by TMDBService.getImageUrl unchanged.
+      still_path: item.videoId ? youtubeEpisodeStill(item.videoId) : null,
     });
   }
 
