@@ -249,7 +249,8 @@ export const resolveAllLinks = async (
       !meta.originalTitle ||
       !meta.originalLanguage ||
       !meta.seasonName ||
-      !meta.altTitles?.length)
+      !meta.altTitles?.length ||
+      !meta.castNames?.length)
   ) {
     const titles = await fetchTmdbTitles(meta).catch(() => null);
     if (
@@ -259,7 +260,8 @@ export const resolveAllLinks = async (
         titles.original ||
         titles.originalLanguage ||
         titles.seasonName ||
-        titles.alternatives.length)
+        titles.alternatives.length ||
+        titles.castNames.length)
     ) {
       meta = {
         ...meta,
@@ -270,6 +272,8 @@ export const resolveAllLinks = async (
         seasonName: meta.seasonName ?? titles.seasonName,
         altTitles:
           meta.altTitles?.length ? meta.altTitles : titles.alternatives,
+        castNames:
+          meta.castNames?.length ? meta.castNames : titles.castNames,
       };
     }
   }
@@ -375,7 +379,8 @@ export const resolveAllLinks = async (
     }
   };
 
-  const waves: StrategyWave[] = [1, 2];
+  // v3.5.0 — THREE waves: sites → TMDB-keyed embeds → YouTube.
+  const waves: StrategyWave[] = [1, 2, 3];
   let walkEndedHealthy = false;
   for (const wave of waves) {
     const waveProviders = participants.filter(

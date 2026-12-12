@@ -1102,6 +1102,17 @@ export interface TmdbTitles {
    * of them, so the search ladder gets real Arabic spellings to try.
    */
   alternatives: string[];
+  /**
+   * v3.5.0 — the show's top-billed cast (TMDB credits, first 6).
+   *
+   * The Syrian-vs-Gulf "كسر الخواطر" wrong-content report is a SAME-NAME
+   * problem no title rule can solve: both productions are literally
+   * titled كسر الخواطر. Uploads and site cards that declare their cast
+   * ("… بطولة عبدالعزيز جاسم") give the one signal that separates them —
+   * the names. A declared cast that contains a TMDB name scores up; one
+   * that declares a completely different cast scores down.
+   */
+  castNames: string[];
 }
 
 /** Session cache: (tmdbId|mediaType|season) → fetched titles. */
@@ -1132,7 +1143,9 @@ interface TmdbAlternatives {
 
 const tmdbDetailsUrl = (meta: TmdbMeta, language: string): string => {
   const path = meta.mediaType === 'tv' ? 'tv' : 'movie';
-  return `${TMDB_CONFIG.BASE_URL}/${path}/${meta.tmdbId}?api_key=${TMDB_CONFIG.API_KEY}&language=${language}`;
+  // v3.5.0 — `credits` rides on the same call (free, one request) so the
+  // matcher has cast names to disambiguate same-title productions.
+  return `${TMDB_CONFIG.BASE_URL}/${path}/${meta.tmdbId}?api_key=${TMDB_CONFIG.API_KEY}&language=${language}&append_to_response=credits`;
 };
 
 const tmdbAlternativeUrl = (meta: TmdbMeta): string => {
@@ -1169,6 +1182,7 @@ export const fetchTmdbTitles = async (
     originalLanguage: null,
     seasonName: null,
     alternatives: [],
+    castNames: [],
   };
   if (!TMDB_CONFIG.API_KEY || !TMDB_CONFIG.BASE_URL) return empty;
   const season = meta.mediaType === 'tv' ? meta.season ?? 1 : null;
@@ -1200,6 +1214,7 @@ export const fetchTmdbTitles = async (
     originalLanguage: arJson?.original_language ?? enJson?.original_language ?? null,
     seasonName: null,
     alternatives: [],
+    castNames: [],
   };
 
   // v3.4.1 — collect the alternative titles (movie: `titles`, tv: `results`),
@@ -1225,6 +1240,19 @@ export const fetchTmdbTitles = async (
     return aAr - bAr;
   });
   result.alternatives = alternatives.slice(0, 12);
+
+  // v3.5.0 — top-billed cast (append_to_response=credits on the detail call).
+  const credits = (
+    arJson as
+      | (TmdbDetails & { credits?: { cast?: Array<{ name?: string }> } })
+      | null
+  )?.credits?.cast;
+  if (Array.isArray(credits)) {
+    result.castNames = credits
+      .map((row) => String(row?.name ?? '').trim())
+      .filter((name) => name.length > 3)
+      .slice(0, 6);
+  }
 
   // Season name — generic ones ("الموسم 5", "Season 5", "Specials") prove
   // nothing about a site entry; only a DISTINCT name participates in the
@@ -1385,11 +1413,19 @@ const coreOfTitle = (title: string): string =>
       /(?:مسلسل|فيلم|انمي|مشاهده|تحميل|مترجم|مترجمه|مدبلج|مدبلجه|كامله|اون لاين|اونلاين|حصري|جديد|جديده)/g,
       ' ',
     )
+    // v3.5.0 — Latin release junk. Site cards and uploads append «HD»,
+    // «FHD», «1080p» … which used to survive into the core and demote an
+    // otherwise exact match to nothing (the simulation caught «مرايا |
+    // الحلقة 2 | كاملة HD» scoring 0 against مرايا).
+    .replace(
+      /\b(?:hd|fhd|uhd|sd|4k|8k|1080p|720p|480p|360p|web[- ]?dl|webrip|hdtv|bluray|dvdrip|x264|x265|hevc|aac|hdr)\b/gi,
+      ' ',
+    )
     // v2.6.30: the Wecima family's titles end with stray single-character
     // artifacts ("… التاسعة ة") that would break exact core equality —
     // any 1-char word is junk here (Arabic/Latin single letters never
     // distinguish one title from another).
-    .replace(/(?:^| )\S(?: |$)/g, ' ')
+    .replace(/(?:^| )\S(?=\s|$)/g, ' ')
     .replace(/\s+/g, ' ')
     .trim();
 
@@ -1486,6 +1522,56 @@ export const scoreResult = (
       if (best <= fuzzyTolerance(Math.min(wanted.length, candidate.length))) {
         score = 65;
       }
+    }
+  }
+
+  // v3.5.0 — CAST DISAMBIGUATION (the كسر الخواطر class): when the
+  // candidate declares its cast, it must include at least one TMDB
+  // top-billed name to stay a match, and matching cast is positive proof.
+  if (score > 0 && meta.castNames?.length) {
+    const raw = normalizeTitle(result.matchTitle ?? result.title);
+    if (raw.includes('بطوله')) {
+      const hit = meta.castNames.some((name) =>
+        raw.includes(normalizeTitle(name)),
+      );
+      // How many names the page itself declares (after «بطولة»): a page
+      // naming TWO or more people is claiming a cast, not just a keyword.
+      const declared = raw
+        .slice(raw.indexOf('بطوله') + 'بطوله'.length)
+        .split(/[،,·|—–]+|\s+و\s+|\s+و(?=\S)/)
+        .map((part) => part.replace(/\s+/g, ' ').trim())
+        .filter((part) => part.split(' ').length >= 2);
+      if (hit) {
+        score += 15;
+      } else if (declared.length >= 1 && meta.castNames.length >= 3) {
+        // A page that NAMES a cast and shares nobody with TMDB's cast is
+        // a different production — hard stop, not a nudge (the product
+        // law: never play a different show than the one requested). The
+        // hard stop needs a substantial TMDB cast (≥3) to fire, so an
+        // incomplete credits list cannot kill a correct match; thin casts
+        // fall through to the penalty below.
+        return 0;
+      } else {
+        score -= 25;
+        if (score <= 0) return 0;
+      }
+    }
+  }
+
+  // v3.5.0 — a SEASON-1 request for an exact-name series entry carrying a
+  // known year that is years away is a different production with the same
+  // name (the Syrian vs Gulf كسر الخواطر). Later-season requests stay
+  // exempt: long-runners legitimately list a later year for later seasons.
+  if (score > 0 && meta.mediaType === 'tv' && meta.season === 1 && meta.year) {
+    // The year is read from the RAW title: the core-normalisation pass
+    // strips years (they are metadata for core equality), so a string
+    // that went through it no longer carries one.
+    const rawTitle = `${result.title} ${result.matchTitle ?? ''}`;
+    const titleYear = /\b((?:19|20)\d{2})\b/.exec(rawTitle)?.[1];
+    const entryYear = result.year ?? (titleYear ? Number(titleYear) : null);
+    if (entryYear && Math.abs(entryYear - meta.year) > 4) {
+      const entryHints = parseTitleHints(rawTitle, result.url);
+      if (entryHints.episode == null) return 0;
     }
   }
 

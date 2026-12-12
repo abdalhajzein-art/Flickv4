@@ -42,7 +42,9 @@
 
 import { http, httpGet } from '../http';
 import {
+  getYouTubeMintDiagnostic,
   inPageSearchStats,
+  isYouTubeMintInCooldown,
   resolveYouTubeStreamOnDevice,
   resolveYouTubeStreamViaPotServer,
   searchYouTubeInPage,
@@ -480,12 +482,19 @@ const potToYtStream = (
 export interface YtLaneBudget {
   allowTokenless: boolean;
   allowPotServer: boolean;
-  allowMint: boolean;
+  /**
+   * v3.5.0 — the mint is attempted for up to TWO candidates, not one.
+   * A refusal can be content-scoped (age/region flags on one upload) while
+   * the next upload of the same episode is fine; the old one-shot budget
+   * abandoned the whole lane after a single `null` (the field trace's
+   * 0/14 with 115 matches).
+   */
+  mintAttempts: number;
 }
 export const newYtLaneBudget = (): YtLaneBudget => ({
   allowTokenless: true,
   allowPotServer: true,
-  allowMint: true,
+  mintAttempts: 2,
 });
 
 /**
@@ -519,7 +528,8 @@ export const extractYouTubeStream = async (
   // Lane 3 — the on-device BotGuard mint (expensive, definitive). ONE
   // full attempt per resolution; its own session-health state (see
   // youtubePot.ts) skips it entirely after consecutive total failures.
-  if (lanes.allowMint) {
+  if (lanes.mintAttempts > 0) {
+    lanes.mintAttempts -= 1;
     try {
       const pot = await resolveYouTubeStreamOnDevice(videoId);
       const mapped = pot ? potToYtStream(pot, pot.poToken) : null;
@@ -527,7 +537,6 @@ export const extractYouTubeStream = async (
     } catch {
       // fall through
     }
-    lanes.allowMint = false;
   }
   return null;
 };
@@ -536,9 +545,12 @@ export const extractYouTubeStream = async (
  * still answers OK on lenient networks/content; live-verified 2026-12
  * the other way too: hard content answers LOGIN_REQUIRED, so the lane
  * fails fast and hands over to the mint). */
+let tokenlessDiagnostic: string | null = null;
+
 const extractYouTubeStreamTokenless = async (
   videoId: string,
 ): Promise<YtStream | null> => {
+  tokenlessDiagnostic = 'no-client-answered';
   for (const c of INNERTUBE_CLIENTS) {
     try {
       const res = await http(
@@ -558,7 +570,10 @@ const extractYouTubeStreamTokenless = async (
           timeoutMs: 8_000,
         },
       );
-      if (!res.ok) continue;
+      if (!res.ok) {
+        tokenlessDiagnostic = `http=${res.status}`;
+        continue;
+      }
       const data = JSON.parse(res.text) as {
         playabilityStatus?: { status?: string };
         streamingData?: {
@@ -566,7 +581,10 @@ const extractYouTubeStreamTokenless = async (
           formats?: YtFormat[];
         };
       };
-      if (data.playabilityStatus?.status !== 'OK') continue;
+      if (data.playabilityStatus?.status !== 'OK') {
+        tokenlessDiagnostic = `playability=${data.playabilityStatus?.status ?? 'none'}`;
+        continue;
+      }
       const hlsUrl = data.streamingData?.hlsManifestUrl || undefined;
       // Muxed (audio+video) progressive formats only — adaptiveFormats
       // are video-only streams react-native-video cannot play alone.
@@ -635,6 +653,9 @@ export interface YoutubeTrace {
   /** In-page search lane outcomes (v3.4.0 lane). */
   inPageSearches: number;
   inPageResults: number;
+  /** v3.5.0 — why extraction failed (null when it never ran). */
+  mint: string | null;
+  tokenless: string | null;
 }
 
 let lastYoutubeTrace: YoutubeTrace | null = null;
@@ -673,6 +694,25 @@ export const youtubeProvider: TmdbDirectProvider = {
     // accepted by the matcher.
     const names = nameCandidates(meta);
     if (!names.length) return;
+    // v3.5.0 — while the mint is cooling down (two consecutive total
+    // failures), running this lane only burns 30–45s of search before the
+    // same refusal. Report the cooldown and let the walk move on.
+    if (isYouTubeMintInCooldown()) {
+      lastYoutubeTrace = {
+        at: Date.now(),
+        names,
+        queries: [],
+        results: 0,
+        matched: 0,
+        extractTried: 0,
+        extractOk: 0,
+        inPageSearches: 0,
+        inPageResults: 0,
+        mint: 'cooldown',
+        tokenless: null,
+      };
+      return;
+    }
     const showName = names[0];
     const trace: YoutubeTrace = {
       at: Date.now(),
@@ -684,6 +724,8 @@ export const youtubeProvider: TmdbDirectProvider = {
       extractOk: 0,
       inPageSearches: 0,
       inPageResults: 0,
+      mint: null,
+      tokenless: null,
     };
     lastYoutubeTrace = trace;
     const isTv =
@@ -771,7 +813,7 @@ export const youtubeProvider: TmdbDirectProvider = {
         // The in-page lane only runs when a mint is still possible (it
         // shares that page's warm-up, so it adds no cost of its own).
         const allowWebView =
-          lanes.allowMint && Date.now() - searchStartedAt < SEARCH_BUDGET_MS;
+          lanes.mintAttempts > 0 && Date.now() - searchStartedAt < SEARCH_BUDGET_MS;
         videos = await searchYouTube(query, {
           allowWebView,
           // Warm the page ONCE per resolution (the first query whose native
@@ -782,6 +824,10 @@ export const youtubeProvider: TmdbDirectProvider = {
       } catch {
         continue;
       }
+      const laneStats = inPageSearchStats();
+      trace.inPageSearches = laneStats.searches;
+      trace.inPageResults = laneStats.results;
+      trace.results += videos.length;
       if (!videos.length) continue;
 
       const emitted: ExtractorLink[] = [];
@@ -838,6 +884,8 @@ export const youtubeProvider: TmdbDirectProvider = {
         // the shared lane budget: only not-yet-failed lanes re-run).
         trace.extractTried += 1;
         const stream = await extractYouTubeStream(video.videoId, lanes);
+        trace.mint = getYouTubeMintDiagnostic();
+        trace.tokenless = tokenlessDiagnostic;
         if (!stream) {
           // v2.7.4 — the v2.7.3 embed fallback is REVERSED: the field
           // verdict is that a WebView playback surface is rejected

@@ -54,8 +54,13 @@
 
 import type { Provider, TmdbMeta } from './types';
 
-/** Resolution waves: 1 = the focused fleet, 2 = the last resort. */
-export type StrategyWave = 1 | 2;
+/**
+ * Resolution waves.
+ *   1 = the proven site lanes (Arabic) / vidrock (foreign)
+ *   2 = the TMDB-keyed embed fleet (v3.5.0) — no attestation wall
+ *   3 = YouTube (only when its extraction lane is actually healthy)
+ */
+export type StrategyWave = 1 | 2 | 3;
 
 /** `true` when the content itself is an Arabic ORIGINAL. Routing trusts
  * TMDB's `original_language` — never the displayed title, which is Arabic
@@ -81,10 +86,43 @@ export const isExternalServerProvider = (provider: Provider): boolean =>
  * exactly what the user directed until the strategy table says
  * otherwise.
  */
+/**
+ * v3.5.0 — THE EVIDENCE-DRIVEN TABLE.
+ *
+ * The 3.4.x field traces settled the YouTube question: searching works
+ * (115 uploads matched one episode), but EXTRACTION fails on the user's
+ * device/network (0 extracted of 14 attempts, mint diagnostic captured
+ * from 3.5.0 onward). A bridge that can find but never open a stream
+ * cannot be the only net for classic Syrian drama — which is exactly the
+ * catalogue the sites do not carry.
+ *
+ * So the walk is re-ordered around what actually PLAYS:
+ *
+ *   WAVE 1 — the Arabic site lanes (arabseed + Dailymotion). Unchanged:
+ *     they are the fastest, and the probe gate ends the walk here the
+ *     moment one link answers real bytes.
+ *   WAVE 2 — mycima + the TMDB-KEYED EMBED FLEET (VidLink, VidSrc, Videasy, Rive,
+ *     CineJoy, VidFast, CineSrc, ScreenScape). These are the
+ *     "encyclopedia" lanes: they take a TMDB id and return a stream with
+ *     NO bot attestation, so they cannot fail the way the PO-token mint
+ *     does, and their catalogues include Arabic drama. Previously they
+ *     were skipped entirely for Arabic content — the reason a YouTube
+ *     failure meant total failure.
+ *   WAVE 3 — YouTube, kept because it is the only source for many
+ *     rights-holder uploads, but now the LAST resort and auto-skipped
+ *     while its mint is in cooldown (see isYouTubeWorthTrying).
+ *
+ * Foreign content keeps vidrock first and gains the same embed wave as a
+ * fallback instead of ending with "no sources".
+ */
 export const strategyWaveFor = (
   provider: Provider,
   isArabicContent: boolean,
 ): StrategyWave | null => {
+  if (provider.kind === 'embed-server' || provider.id.startsWith('embed:')) {
+    // TMDB-keyed, attestation-free lanes: wave 2 for BOTH content kinds.
+    return 2;
+  }
   if (isArabicContent) {
     switch (provider.id) {
       case 'arabseed':
@@ -95,19 +133,22 @@ export const strategyWaveFor = (
       case 'dailymotion':
         // Official uploads, zero walls — clean parallel leg.
         return 1;
-      case 'youtube':
-        // جسر يوتيوب — WAVE 2, the last resort: the PO-token mint is
-        // too expensive to run for content the sites carry.
+      case 'mycima':
+        // v3.5.0 — wave 2. ماي سيما carries the classic Syrian library
+        // (الحارة، باب الحارة، ليالي الحلمية era) that عرب سيد covers
+        // thin; running it only after wave 1 dies keeps the fast path
+        // fast without handing a whole generation of drama to YouTube.
         return 2;
+      case 'youtube':
+        // جسر يوتيوب — now the LAST resort (wave 3).
+        return 3;
       default:
-        // mycima, the embed swarm, FlixQuest, custom servers… skipped
-        // for Arabic originals (the focus directive).
+        // mycima, FlixQuest, custom servers… still outside the focus.
         return null;
     }
   }
 
-  // Foreign content: vidrock ONLY (the user's stability pick) — its
-  // Atlas ladder is emitted in full (every quality rung).
+  // Foreign content: vidrock first, embeds as the wave-2 fallback above.
   return provider.id === 'vidrock' ? 1 : null;
 };
 
