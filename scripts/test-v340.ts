@@ -30,7 +30,12 @@ import {
   nameCandidates,
   seasonDigitAfterName,
   scoreResult,
+  cleanTitleName,
 } from '../src/providers/tmdbBridge';
+import {
+  pickOpenHostHit,
+  secondsFromText,
+} from '../src/providers/arabic/gates';
 import { synthesizeEpisodes } from '../src/utils/episodeFallback';
 import type { Episode } from '../src/types';
 import {
@@ -252,29 +257,46 @@ block('FOCUS strategy routing', () => {
   ok('arabic detected', isArabicOriginContent(ar));
   ok('arabseed wave 1', strategyWaveFor(provider('arabseed'), true) === 1);
   ok('dailymotion wave 1', strategyWaveFor(provider('dailymotion'), true) === 1);
-  ok('youtube wave 3 (last resort)', strategyWaveFor(provider('youtube'), true) === 3);
-  ok('mycima wave 2', strategyWaveFor(provider('mycima'), true) === 2);
+  ok('youtube wave 4 (last resort)', strategyWaveFor(provider('youtube'), true) === 4);
+  ok('mycima wave 3', strategyWaveFor(provider('mycima'), true) === 3);
   ok('vidrock skipped for arabic', strategyWaveFor(provider('vidrock'), true) === null);
   ok(
-    'embed wave 2 for arabic',
-    strategyWaveFor(provider('embed:rive'), true) === 2,
+    'embed wave 3 for arabic',
+    strategyWaveFor(provider('embed:rive'), true) === 3,
   );
   ok(
-    'embed wave 2 for foreign',
-    strategyWaveFor(provider('embed:vidsrc'), false) === 2,
+    'embed wave 3 for foreign',
+    strategyWaveFor(provider('embed:vidsrc'), false) === 3,
   );
   ok(
     'embed-server kind routed by kind, not id',
     strategyWaveFor(
       { ...provider('ext-1'), kind: 'embed-server' } as Provider,
       true,
-    ) === 2,
+    ) === 3,
   );
   ok(
-    'each embed server lands in wave 2',
+    'each embed server lands in wave 3',
     ['vidlink', 'videasy', 'cinejoy', 'vidfast', 'cinesrc', 'screenscape'].every(
-      (id) => strategyWaveFor(provider(`embed:${id}`), true) === 2,
+      (id) => strategyWaveFor(provider(`embed:${id}`), true) === 3,
     ),
+  );
+  // v3.6.0 — the open hosts (Archive/Rutube/OK) run BEFORE the embed
+  // fleet: they are the lanes that answered in the field.
+  ok(
+    'open hosts wave 2 for arabic',
+    ['open:archive', 'open:rutube', 'open:okru'].every(
+      (id) => strategyWaveFor(provider(id), true) === 2,
+    ),
+  );
+  ok(
+    'open hosts wave 2 for foreign',
+    strategyWaveFor(provider('open:archive'), false) === 2,
+  );
+  ok(
+    'open host beats embed in the walk',
+    (strategyWaveFor(provider('open:archive'), true) ?? 9) <
+      (strategyWaveFor(provider('embed:rive'), true) ?? 0),
   );
   ok('flq skipped for arabic', strategyWaveFor(provider('fq:rive'), true) === null);
   ok('vidrock wave 1 for foreign', strategyWaveFor(provider('vidrock'), false) === 1);
@@ -340,6 +362,87 @@ block('same-name disambiguation', () => {
       'كسر الخواطر',
     ) === 0,
   );
+});
+
+// ------------------------------------------------ 3c. upload search names
+// v3.6.0 — TMDB alt titles arrive polluted («… | هارون»); a search name
+// that no upload carries costs a whole host lane.
+block('cleanTitleName', () => {
+  ok(
+    'pipe suffix dropped',
+    JSON.stringify(cleanTitleName('كثير من الحب كثير من العنف | هارون')) ===
+      JSON.stringify(['كثير من الحب كثير من العنف']),
+  );
+  ok(
+    'dash suffix dropped',
+    cleanTitleName('أهل الراية - الموسم الأول').includes('أهل الراية'),
+  );
+  ok('bare title kept', cleanTitleName('Crystal').join() === 'Crystal');
+  ok(
+    'episode marker stripped from a name',
+    cleanTitleName('مسلسل بقعة ضوء الحلقة 12').join() === 'مسلسل بقعة ضوء',
+  );
+  ok('empty survives', cleanTitleName('   ').length === 0);
+});
+
+// ------------------------------------------ 3d. open-host (Archive/OK/Ru) gate
+block('open host gate', () => {
+  const meta = tvMeta({
+    title: 'باب الحارة',
+    arabicTitle: 'باب الحارة',
+    year: 2006,
+    season: 1,
+    episode: 2,
+    castNames: ['عباس النوري', 'سامر المصري', 'وائل شرف'],
+  });
+  const hit = (over: Record<string, unknown>) => ({
+    id: '1',
+    title: 'باب الحارة الحلقة 2',
+    channel: 'archive',
+    durationSec: 2400,
+    ...over,
+  });
+  ok('episode accepted', pickOpenHostHit([hit({})], meta) != null);
+  ok(
+    'wrong episode rejected',
+    pickOpenHostHit([hit({ title: 'باب الحارة الحلقة 3' })], meta) == null,
+  );
+  ok(
+    'short clip rejected',
+    pickOpenHostHit([hit({ durationSec: 120 })], meta) == null,
+  );
+  ok(
+    'different show rejected',
+    pickOpenHostHit([hit({ title: 'ليالي الحلمية الحلقة 2' })], meta) == null,
+  );
+  ok(
+    'dubbed rejected for arabic origin',
+    pickOpenHostHit([hit({ title: 'باب الحارة الحلقة 2 مدبلج' })], meta) == null,
+  );
+  ok(
+    'conflicting year rejected',
+    pickOpenHostHit([hit({ title: 'باب الحارة 2019 الحلقة 2' })], meta) == null,
+  );
+  ok(
+    'season marker mismatch rejected',
+    pickOpenHostHit(
+      [hit({ title: 'باب الحارة الجزء 3 الحلقة 2' })],
+      { ...meta, season: 1 },
+    ) == null,
+  );
+  ok(
+    'picks the first passing hit among rejects',
+    pickOpenHostHit(
+      [
+        hit({ id: 'a', title: 'باب الحارة الحلقة 5' }),
+        hit({ id: 'b' }),
+      ],
+      meta,
+    )?.id === 'b',
+  );
+  ok('duration mm:ss', secondsFromText('(1:02:03)') === 3723);
+  ok('duration m:ss', secondsFromText('[42:10]') === 2530);
+  ok('duration absent', secondsFromText('باب الحارة') === null);
 });
 
 // --------------------------------------------------- 4. in-page search snippet

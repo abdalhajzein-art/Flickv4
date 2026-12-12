@@ -57,10 +57,13 @@ import type { Provider, TmdbMeta } from './types';
 /**
  * Resolution waves.
  *   1 = the proven site lanes (Arabic) / vidrock (foreign)
- *   2 = the TMDB-keyed embed fleet (v3.5.0) — no attestation wall
- *   3 = YouTube (only when its extraction lane is actually healthy)
+ *   2 = the OPEN HOSTS (v3.6.0) — Archive.org, Rutube, OK.ru: public
+ *       search + a direct media URL, no attestation of any kind
+ *   3 = the TMDB-keyed embed fleet (v3.5.0) — keyed, but `error`/0 in
+ *       every field report, so it sits behind the open hosts now
+ *   4 = YouTube (only when its extraction lane is actually healthy)
  */
-export type StrategyWave = 1 | 2 | 3;
+export type StrategyWave = 1 | 2 | 3 | 4;
 
 /** `true` when the content itself is an Arabic ORIGINAL. Routing trusts
  * TMDB's `original_language` — never the displayed title, which is Arabic
@@ -119,9 +122,15 @@ export const strategyWaveFor = (
   provider: Provider,
   isArabicContent: boolean,
 ): StrategyWave | null => {
-  if (provider.kind === 'embed-server' || provider.id.startsWith('embed:')) {
-    // TMDB-keyed, attestation-free lanes: wave 2 for BOTH content kinds.
+  if (provider.id.startsWith('open:')) {
+    // v3.6.0 — Archive.org / Rutube / OK.ru: the Dailymotion-shaped lanes.
+    // Public search API + a direct media URL, no PO token, no WebView.
     return 2;
+  }
+  if (provider.kind === 'embed-server' || provider.id.startsWith('embed:')) {
+    // TMDB-keyed (VidLink, VidSrc, …). Demoted to wave 3 in v3.6.0: six
+    // field reports produced `error` or 0 from every one of them.
+    return 3;
   }
   if (isArabicContent) {
     switch (provider.id) {
@@ -134,21 +143,23 @@ export const strategyWaveFor = (
         // Official uploads, zero walls — clean parallel leg.
         return 1;
       case 'mycima':
-        // v3.5.0 — wave 2. ماي سيما carries the classic Syrian library
+        // v3.5.0 — wave 3 (same rung as the embed fleet). ماي سيما carries the classic Syrian library
         // (الحارة، باب الحارة، ليالي الحلمية era) that عرب سيد covers
         // thin; running it only after wave 1 dies keeps the fast path
         // fast without handing a whole generation of drama to YouTube.
-        return 2;
-      case 'youtube':
-        // جسر يوتيوب — now the LAST resort (wave 3).
         return 3;
+      case 'youtube':
+        // جسر يوتيوب — the LAST resort (wave 4): `extracted=0` with
+        // `eval-null/timeout` on the device, while its search still works.
+        return 4;
       default:
         // mycima, FlixQuest, custom servers… still outside the focus.
         return null;
     }
   }
 
-  // Foreign content: vidrock first, embeds as the wave-2 fallback above.
+  // Foreign content: vidrock first; the open hosts (wave 2) and the embed
+  // fleet (wave 3) follow as fallbacks, exactly as for Arabic content.
   return provider.id === 'vidrock' ? 1 : null;
 };
 
@@ -187,6 +198,9 @@ export const providerTimeoutMs = (provider: Provider): number => {
  * a raw id like `mycima`.
  */
 const STATIC_DISPLAY_NAMES: Record<string, string> = {
+  'open:archive': 'Archive.org',
+  'open:rutube': 'Rutube',
+  'open:okru': 'OK.ru',
   arabseed: 'عرب سيد',
   mycima: 'وي سيما',
   dailymotion: 'Dailymotion',

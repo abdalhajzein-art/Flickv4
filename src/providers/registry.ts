@@ -16,6 +16,7 @@ import { arabicProviders } from './arabic';
 import { englishProviders } from './english';
 import { getFlixQuestProviders } from './english/flixquest';
 import { getEmbedServerProviders } from './embedServers';
+import { getOpenHostProviders } from './arabic/openHosts';
 import { fetchTmdbTitles, findProviderMatches, resolveWatchUrl } from './tmdbBridge';
 import { applyOverrides, loadRemoteConfig } from './remoteConfig';
 import {
@@ -72,6 +73,7 @@ export const getActiveProviders = async (): Promise<Provider[]> => {
     loadRemoteConfig(),
     getFlixQuestProviders(),
     getEmbedServerProviders(),
+    getOpenHostProviders(),
   ]);
   const { active } = applyOverrides(
     [...allProviders, ...embeds, ...flixquest],
@@ -379,8 +381,8 @@ export const resolveAllLinks = async (
     }
   };
 
-  // v3.5.0 — THREE waves: sites → TMDB-keyed embeds → YouTube.
-  const waves: StrategyWave[] = [1, 2, 3];
+  // v3.6.0 — FOUR waves: sites → open hosts → embeds/mycima → YouTube.
+  const waves: StrategyWave[] = [1, 2, 3, 4];
   let walkEndedHealthy = false;
   for (const wave of waves) {
     const waveProviders = participants.filter(

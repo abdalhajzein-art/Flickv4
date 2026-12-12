@@ -656,6 +656,12 @@ export interface YoutubeTrace {
   /** v3.5.0 — why extraction failed (null when it never ran). */
   mint: string | null;
   tokenless: string | null;
+  /**
+   * v3.6.0 — the diagnostic that CAUSED the cooldown. The user's reports
+   * said «YouTube fell asleep» while the trace only said `cooldown`;
+   * without the reason the next report answers nothing.
+   */
+  mintLast?: string | null;
 }
 
 let lastYoutubeTrace: YoutubeTrace | null = null;
@@ -710,6 +716,7 @@ export const youtubeProvider: TmdbDirectProvider = {
         inPageResults: 0,
         mint: 'cooldown',
         tokenless: null,
+        mintLast: getYouTubeMintDiagnostic(),
       };
       return;
     }

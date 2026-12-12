@@ -27,7 +27,17 @@ import {
   seasonDigitAfterName,
   toAsciiDigits,
 } from '../tmdbBridge';
-import { isArabicOriginContent } from '../strategy';
+import {
+  episodeAndSeasonPass,
+  isWrongContentDub,
+  yearConflicts,
+} from './gates';
+
+export { episodeAndSeasonPass, isWrongContentDub, yearConflicts };
+
+// The upload gates live in ./gates (pure, no HTTP) so the offline suites
+// and the open-host fleet can share them. Re-exported here for the
+// callers that have always imported them from this provider.
 import type {
   ExtractorLink,
   ProviderLoadResponse,
@@ -67,37 +77,6 @@ const CLIP_NOISE =
  * name. Foreign-origin shows keep their مدبلج uploads: dubbed-to-Arabic
  * IS their product (فضيلة وبناتها itself resolves fine when wanted).
  */
-const DUBBED_RE = /مدبلج/i;
-
-/** v3.1.0 — exported for the v3.1.0 regression suite. */
-export const isWrongContentDub = (
-  title: string,
-  channel: string,
-  meta: TmdbMeta,
-): boolean =>
-  isArabicOriginContent(meta) &&
-  (DUBBED_RE.test(title) || DUBBED_RE.test(channel));
-
-/**
- * v3.1.0 — the YEAR GATE. A title carrying a 19xx/20xx year that
- * conflicts with TMDB's year (±1, the same tolerance the site lane's
- * scorer uses) is a different-era upload of a same-named show. Uploads
- * rarely carry years, so this only fires on the conflicting minority —
- * the ليل البنفسج look-alike class that DOES carry years in titles.
- * Exported for the regression suite.
- */
-const YEAR_TOKEN_RE = /\b((?:19|20)\d{2})\b/;
-
-export const yearConflicts = (
-  title: string,
-  meta: TmdbMeta,
-): boolean => {
-  if (!meta.year) return false;
-  // v3.1.1 — Hindi-digit years («٢٠٢٤») read through the shared digit law.
-  const m = YEAR_TOKEN_RE.exec(toAsciiDigits(title));
-  return m != null && Math.abs(Number(m[1]) - meta.year) > 1;
-};
-
 interface DmApiVideo {
   id: string;
   title: string;
@@ -254,6 +233,12 @@ export const dailymotionProvider: TmdbDirectProvider = {
       for (const alias of names.slice(1, 3)) {
         queries.push(`مسلسل ${alias} الحلقة ${episode}`);
       }
+      // v3.6.0 — the BARE-NAME pass, last. Some production channels title
+      // uploads without the word «الحلقة» at all («كثير من الحب كثير من
+      // العنف 01»), and a query that carries the episode number never
+      // surfaces them; the episode gate below still enforces the number.
+      // One extra request, and only after every episode query failed.
+      queries.push(`مسلسل ${showName}`);
     } else if (meta.mediaType === 'movie') {
       queries.push(`فيلم ${showName} كامل`);
     } else {
@@ -381,43 +366,6 @@ export const dailymotionProvider: TmdbDirectProvider = {
 export const SPLIT_PART_RE =
   /(?:الحلقة\s*\d+\s*\/\s*\d+|الحلقة\s*\d+\s+[1-5](?!\d))/;
 
-/**
- * The TV gates shared by the episode-query pass and the channel sweep:
- * exact episode equality + the v2.7.2 STRICT season rule.
- *
- * Season > 1 now REQUIRES a positive season signal in the title — an
- * explicit marker that resolves to the wanted season (الجزء/الموسم word,
- * or the name-adjacent sequel digit). Unmarked titles used to slip
- * through as "season unknown, assume it fits" — which handed S1
- * re-uploads (go24go's unmarked أهل الراية halves) to S2 requests as
- * wrong-season content. Season 1 stays lenient (unmarked ≈ S1, the
- * convention everywhere): tightening it would break the majority of
- * first-season uploads that never mention a season.
- */
-const episodeAndSeasonPass = (
-  title: string,
-  showName: string,
-  meta: TmdbMeta,
-): boolean => {
-  const hints = parseTitleHints(title);
-  if (hints.episode == null || hints.episode !== meta.episode) return false;
-  const digitSeason = seasonDigitAfterName(title, showName);
-  const digitPinsSeason =
-    digitSeason != null && meta.season != null && digitSeason === meta.season;
-  if (meta.season != null && meta.season > 1) {
-    if (digitPinsSeason) return true;
-    return hints.season != null && hints.season === meta.season;
-  }
-  if (
-    hints.season != null &&
-    meta.season != null &&
-    hints.season !== meta.season
-  ) {
-    return false;
-  }
-  return true;
-};
-export { episodeAndSeasonPass };
 
 /** v2.7.2 — the channel-catalog sweep (see the call site). */
 const sweepChannelCatalogs = async (
