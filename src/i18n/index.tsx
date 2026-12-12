@@ -383,6 +383,10 @@ const STRINGS = {
     ar: 'المحاولة بلا توكن: {diag}',
     en: 'Tokenless attempt: {diag}',
   },
+  'src.diag.cooldownLast': {
+    ar: 'يوتيوب متوقف مؤقتاً بعد فشل السَّك ({diag}) — لن يُهدر وقتاً في هذه الجولة.',
+    en: 'YouTube is paused after a mint failure ({diag}) — not wasting a pass on it.',
+  },
   'src.diag.cooldown': {
     ar: 'يوتيوب في فترة تهدئة بعد فشلين متتاليين — تُخطّي هذه الجولة.',
     en: 'YouTube is cooling down after two straight mint failures — skipped this pass.',

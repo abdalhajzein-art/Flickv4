@@ -1320,13 +1320,54 @@ const englishQueryAllowed = (meta: TmdbMeta): boolean =>
  * single `arabicTitle` string is fragile (TMDB's `language=ar` response
  * can be the Latin original, and uploads use regional spellings).
  */
+/**
+ * v3.6.0 — CLEAN ONE NAME.
+ *
+ * TMDB's alternative titles are free text and arrive polluted. A field
+ * report showed the search ladder carrying
+ * «كثير من الحب كثير من العنف | هارون» — an alt title with a character
+ * name glued on behind a pipe. Searching that string finds nothing, and
+ * on a host where the query IS the whole API (Dailymotion, Archive,
+ * Rutube, OK) one polluted name costs a whole lane.
+ *
+ * So: split on the separators TMDB actually uses, keep every segment
+ * that looks like a TITLE (two words or more), drop single-word tails
+ * (character/actor names), and strip episode/season markers that never
+ * belong in a search name. Exported for the regression suite.
+ */
+export const cleanTitleName = (value: string): string[] => {
+  const trimmed = value.trim();
+  if (!trimmed) return [];
+  const segments = trimmed
+    .split(/\s*[|•·:—–]\s*|\s+-\s+/)
+    .map((part) => part.replace(/\s+/g, ' ').trim())
+    .filter((part) => part.length > 1);
+  const pool = segments.length ? segments : [trimmed];
+  const titled = pool.filter(
+    (part) =>
+      part.split(' ').filter((word) => word.length > 1).length >= 2,
+  );
+  const chosen = titled.length ? titled : pool;
+  const cleaned = chosen
+    .map((part) =>
+      part
+        .replace(/(?:الحلقة|الحلقه|حلقة|حلقه|الموسم|الجزء)\s*\d+/g, ' ')
+        .replace(/\s+/g, ' ')
+        .trim(),
+    )
+    .filter((part) => part.length > 1);
+  return cleaned.length ? cleaned : chosen;
+};
+
 export const nameCandidates = (meta: TmdbMeta): string[] => {
   const isArabicScript = (value: string): boolean =>
     /[\u0600-\u06FF]/.test(value);
+  // v3.6.0 — primary names are taken verbatim (they are curated); ALT
+  // titles go through the cleaner, which drops the glued-on fragments.
   const raw = [
     meta.arabicTitle,
     meta.originalTitle,
-    ...(meta.altTitles ?? []),
+    ...(meta.altTitles ?? []).flatMap((alt) => cleanTitleName(alt)),
     meta.englishTitle,
     meta.title,
   ].filter((value): value is string => !!value && value.trim().length > 1);
@@ -1340,7 +1381,7 @@ export const nameCandidates = (meta: TmdbMeta): string[] => {
     seen.add(key);
     (isArabicScript(trimmed) ? arabic : other).push(trimmed);
   }
-  return [...arabic, ...other].slice(0, 5);
+  return [...arabic, ...other].slice(0, 6);
 };
 
 export const queriesFor = (meta: TmdbMeta): string[] => {
@@ -1352,7 +1393,8 @@ export const queriesFor = (meta: TmdbMeta): string[] => {
     // v3.4.1 — TMDB's alternative titles (Arabic-script first): sites
     // index older/regional spellings too, and a failed primary query used
     // to end the search with those spellings never tried.
-    ...(meta.altTitles ?? []),
+    // v3.6.0 — cleaned (a «| هارون» tail turns a real query into a dead one).
+    ...(meta.altTitles ?? []).flatMap((alt) => cleanTitleName(alt)),
   ].filter((q): q is string => !!q);
   if (!englishQueryAllowed(meta)) {
     // Keep the ORIGINAL title for ar-origin shows (it's the Arabic name)

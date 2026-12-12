@@ -194,13 +194,17 @@ const main = (): void => {
   const routes: Array<[string, boolean, number | null]> = [
     ['arabseed', true, 1],
     ['dailymotion', true, 1],
-    ['mycima', true, 2],
-    ['embed:vidlink', true, 2],
-    ['embed:vidsrc', true, 2],
-    ['embed:videasy', true, 2],
-    ['youtube', true, 3],
+    ['open:archive', true, 2],
+    ['open:rutube', true, 2],
+    ['open:okru', true, 2],
+    ['mycima', true, 3],
+    ['embed:vidlink', true, 3],
+    ['embed:vidsrc', true, 3],
+    ['embed:videasy', true, 3],
+    ['youtube', true, 4],
     ['vidrock', false, 1],
-    ['embed:vidlink', false, 2],
+    ['open:archive', false, 2],
+    ['embed:vidlink', false, 3],
     ['mycima', false, null],
   ];
   for (const [id, arabic, wave] of routes) {

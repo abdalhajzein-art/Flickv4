@@ -53,6 +53,10 @@ export const SourceDiagnostics = ({
 
   const youtubeLine = useMemo(() => {
     if (!trace) return t('src.diag.youtubeless');
+    // v3.6.0 — a cooling-down lane reports `results=0` without having
+    // searched at all; saying «zero search results» for that is a lie the
+    // user already called out («يوتيوب أصابه النعاس»).
+    if (trace.mint === 'cooldown') return t('src.diag.cooldown');
     if (trace.results === 0) return t('src.diag.empty');
     if (trace.matched > 0 && trace.extractOk === 0) {
       return t('src.diag.zeroExtract');
@@ -71,7 +75,11 @@ export const SourceDiagnostics = ({
   // two lines every "0 extracted" report needed another round-trip.
   const mintLine = useMemo(() => {
     if (!trace) return null;
-    if (trace.mint === 'cooldown') return t('src.diag.cooldown');
+    if (trace.mint === 'cooldown') {
+      return trace.mintLast
+        ? t('src.diag.cooldownLast', { diag: trace.mintLast })
+        : t('src.diag.cooldown');
+    }
     if (!trace.mint) return null;
     return t('src.diag.mint', { diag: trace.mint });
   }, [trace]);
@@ -97,6 +105,7 @@ export const SourceDiagnostics = ({
         ? `youtube.results=${trace.results} matched=${trace.matched} extracted=${trace.extractOk}/${trace.extractTried} inPage=${trace.inPageSearches}/${trace.inPageResults}`
         : null,
       trace?.mint ? `youtube.mint: ${trace.mint}` : null,
+      trace?.mintLast ? `youtube.mintLast: ${trace.mintLast}` : null,
       trace?.tokenless ? `youtube.tokenless: ${trace.tokenless}` : null,
     ].filter(Boolean);
     return lines.join('\n');
