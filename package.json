@@ -1,6 +1,6 @@
 {
   "name": "flickv4",
-  "version": "3.4.1",
+  "version": "3.5.0",
   "main": "index.ts",
   "dependencies": {
     "@expo/html-elements": "^0.12.5",
@@ -66,8 +66,9 @@
     "android:apk": "expo run:android --variant release",
     "typecheck": "tsc --noEmit",
     "postinstall": "patch-package",
-    "test": "tsx scripts/test-v340.ts",
-    "verify": "npm run typecheck && npm test"
+    "test": "tsx scripts/test-v340.ts && tsx scripts/simulate-syrian.ts",
+    "verify": "npm run typecheck && npm test",
+    "simulate:syrian": "tsx scripts/simulate-syrian.ts"
   },
   "private": true,
   "overrides": {

@@ -140,6 +140,12 @@ export interface TmdbMeta {
    * of them.
    */
   altTitles?: string[] | null;
+  /**
+   * v3.5.0 — top-billed cast names (TMDB credits, max 6). Sites and
+   * uploads that declare their cast are the only reliable way to tell
+   * two same-titled productions apart (Syrian vs Gulf «كسر الخواطر»).
+   */
+  castNames?: string[] | null;
 }
 
 /**

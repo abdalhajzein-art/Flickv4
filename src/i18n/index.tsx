@@ -375,6 +375,18 @@ const STRINGS = {
     ar: 'يوتيوب: وُجدت مطابقات لكن الاستخراج رُفض — عادةً سَّك PO-token.',
     en: 'YouTube: uploads matched but extraction was refused — usually the PO-token mint.',
   },
+  'src.diag.mint': {
+    ar: 'سَّك PO-token: {diag}',
+    en: 'PO-token mint: {diag}',
+  },
+  'src.diag.tokenless': {
+    ar: 'المحاولة بلا توكن: {diag}',
+    en: 'Tokenless attempt: {diag}',
+  },
+  'src.diag.cooldown': {
+    ar: 'يوتيوب في فترة تهدئة بعد فشلين متتاليين — تُخطّي هذه الجولة.',
+    en: 'YouTube is cooling down after two straight mint failures — skipped this pass.',
+  },
   'src.diag.copy': { ar: 'نسخ التقرير', en: 'Copy report' },
   'src.diag.copied': { ar: 'نُسخ التقرير', en: 'Report copied' },
   'src.diag.statusError': { ar: 'خطأ', en: 'error' },

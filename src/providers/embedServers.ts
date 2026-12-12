@@ -292,11 +292,14 @@ const makeEmbedProvider = (
     },
 
     async resolveTmdb(meta: TmdbMeta, onLink) {
-      // Arabic-origin content never reaches this provider (strategy.ts
-      // skips the whole lane), but keep the guard honest for direct calls.
-      if ((meta.originalLanguage ?? '').slice(0, 2).toLowerCase() === 'ar') {
-        return;
-      }
+      // v3.5.0 — Arabic-origin content is now ROUTED HERE (strategy.ts
+      // wave 2). The old guard refused it because the 3.3.0 table skipped
+      // the lane; keeping it would have made the new wave an instant
+      // no-op for exactly the classic Syrian drama it exists to save.
+      //
+      // These lanes are keyed by the TMDB id the user picked, so they
+      // cannot play a same-titled DIFFERENT production — the failure mode
+      // the site lanes keep showing (Syrian vs Gulf «كسر الخواطر»).
       if (meta.mediaType === 'tv' && (meta.season == null || meta.episode == null)) {
         return;
       }

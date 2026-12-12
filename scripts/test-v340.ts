@@ -29,6 +29,7 @@ import {
   episodeOrdinalAr,
   nameCandidates,
   seasonDigitAfterName,
+  scoreResult,
 } from '../src/providers/tmdbBridge';
 import { synthesizeEpisodes } from '../src/utils/episodeFallback';
 import type { Episode } from '../src/types';
@@ -251,20 +252,94 @@ block('FOCUS strategy routing', () => {
   ok('arabic detected', isArabicOriginContent(ar));
   ok('arabseed wave 1', strategyWaveFor(provider('arabseed'), true) === 1);
   ok('dailymotion wave 1', strategyWaveFor(provider('dailymotion'), true) === 1);
-  ok('youtube wave 2', strategyWaveFor(provider('youtube'), true) === 2);
-  ok('mycima skipped', strategyWaveFor(provider('mycima'), true) === null);
+  ok('youtube wave 3 (last resort)', strategyWaveFor(provider('youtube'), true) === 3);
+  ok('mycima wave 2', strategyWaveFor(provider('mycima'), true) === 2);
   ok('vidrock skipped for arabic', strategyWaveFor(provider('vidrock'), true) === null);
-  ok('embed skipped for arabic', strategyWaveFor(provider('embed:rive'), true) === null);
+  ok(
+    'embed wave 2 for arabic',
+    strategyWaveFor(provider('embed:rive'), true) === 2,
+  );
+  ok(
+    'embed wave 2 for foreign',
+    strategyWaveFor(provider('embed:vidsrc'), false) === 2,
+  );
+  ok(
+    'embed-server kind routed by kind, not id',
+    strategyWaveFor(
+      { ...provider('ext-1'), kind: 'embed-server' } as Provider,
+      true,
+    ) === 2,
+  );
+  ok(
+    'each embed server lands in wave 2',
+    ['vidlink', 'videasy', 'cinejoy', 'vidfast', 'cinesrc', 'screenscape'].every(
+      (id) => strategyWaveFor(provider(`embed:${id}`), true) === 2,
+    ),
+  );
   ok('flq skipped for arabic', strategyWaveFor(provider('fq:rive'), true) === null);
   ok('vidrock wave 1 for foreign', strategyWaveFor(provider('vidrock'), false) === 1);
   ok('arabseed skipped for foreign', strategyWaveFor(provider('arabseed'), false) === null);
   ok('youtube skipped for foreign', strategyWaveFor(provider('youtube'), false) === null);
+  ok('mycima skipped for foreign', strategyWaveFor(provider('mycima'), false) === null);
   ok('youtube budget 120s', providerTimeoutMs(provider('youtube')) === 120_000);
   ok('dailymotion budget 60s', providerTimeoutMs(provider('dailymotion')) === 60_000);
   ok('fleet budget 45s', providerTimeoutMs(provider('arabseed')) === 45_000);
   ok('display name arabseed', providerDisplayName('arabseed') === 'عرب سيد');
   ok('display name embed', providerDisplayName('embed:rive') === 'rive');
   ok('display name override wins', providerDisplayName('x', 'مخصص') === 'مخصص');
+});
+
+// ------------------------------------- 3b. same-name different-production
+// The field report: the Syrian «كسر الخواطر» played the Gulf series of the
+// same name. Title rules can never separate two identical titles — the
+// year and the declared cast can.
+block('same-name disambiguation', () => {
+  const syrian = tvMeta({
+    title: 'كسر الخواطر',
+    year: 2022,
+    season: 1,
+    castNames: ['عباس النوري', 'سلافة معمار'],
+  });
+  const gulf = {
+    title: 'مسلسل كسر الخواطر 2015 بطولة عبدالعزيز جاسم',
+    url: 'https://example.com/kasr-2015',
+    year: 2015,
+  };
+  const syrianEntry = {
+    title: 'مسلسل كسر الخواطر 2022 بطولة عباس النوري',
+    url: 'https://example.com/kasr-2022',
+    year: 2022,
+  };
+  ok('Gulf production rejected for S1', scoreResult(gulf, syrian, 'كسر الخواطر') === 0);
+  ok(
+    'Syrian production accepted',
+    scoreResult(syrianEntry, syrian, 'كسر الخواطر') > 0,
+  );
+  // Later seasons stay exempt: a long-runner legitimately lists a later
+  // air year for season 13, so the year guard must not fire there.
+  ok(
+    'later season not year-gated',
+    scoreResult(
+      { title: 'مسلسل كسر الخواطر الحلقة 4', url: 'https://example.com/a', year: 2015 },
+      tvMeta({ title: 'كسر الخواطر', year: 2022, season: 13, episode: 4 }),
+      'كسر الخواطر',
+    ) > 0,
+  );
+  // A declared cast that shares nobody with TMDB is a different ensemble.
+  const named = tvMeta({
+    title: 'كسر الخواطر',
+    year: 2022,
+    season: 2,
+    castNames: ['عباس النوري', 'سلافة معمار', 'أمل عرفة'],
+  });
+  ok(
+    'foreign cast penalised',
+    scoreResult(
+      { title: 'مسلسل كسر الخواطر 2022 بطولة فلان الفلاني', url: 'https://example.com/b', year: 2022 },
+      named,
+      'كسر الخواطر',
+    ) === 0,
+  );
 });
 
 // --------------------------------------------------- 4. in-page search snippet

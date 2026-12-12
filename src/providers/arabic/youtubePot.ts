@@ -64,6 +64,23 @@ const MINT_FAILURES_BEFORE_COOLDOWN = 2;
 let mintConsecutiveFailures = 0;
 let mintCooldownUntil = 0;
 
+/**
+ * v3.5.0 — WHY the last mint attempt ended the way it did.
+ *
+ * The field trace (2026-12-12) proved the YouTube lane was dying in the
+ * EXTRACTION step (0/14 extracted, 115 uploads matched) while reporting
+ * only "0". Without the reason there is no way to tell a blocked WebView
+ * from a refused attestation from a stale page. This records one short
+ * string per attempt: 'webview-not-live', 'eval-null/timeout',
+ * 'playability=LOGIN_REQUIRED reason=…', 'no-streams', 'cooldown', 'ok'.
+ */
+let lastMintDiagnostic: string | null = null;
+
+export const getYouTubeMintDiagnostic = (): string | null =>
+  lastMintDiagnostic;
+
+export const isYouTubeMintInCooldown = (): boolean => mintInCooldown();
+
 const mintInCooldown = (): boolean => Date.now() < mintCooldownUntil;
 
 const recordMintOutcome = (ok: boolean): void => {
@@ -640,6 +657,20 @@ export interface YtPotStreams {
  *    cooldown; the "WebView not mounted" environmental path does NOT
  *    count (it clears the moment the host mounts).
  */
+/** One-line verdict for a mint eval result. */
+const describePotResult = (result: unknown): string => {
+  if (!result || typeof result !== 'object') return 'eval-null/timeout';
+  const r = result as Partial<YtPotStreams> & {
+    playability?: string | null;
+    reason?: string | null;
+  };
+  const streams = (r.formats?.length ?? 0) > 0 || !!r.hls;
+  if (streams) return 'ok';
+  const status = r.playability ?? 'no-playability';
+  const reason = r.reason ? ` reason=${String(r.reason).slice(0, 80)}` : '';
+  return `playability=${status}${reason}`;
+};
+
 export const resolveYouTubeStreamOnDevice = async (
   videoId: string,
 ): Promise<YtPotStreams | null> => {
@@ -647,12 +678,19 @@ export const resolveYouTubeStreamOnDevice = async (
   if (cached && Date.now() - cached.at < POT_TTL_MS) {
     return cached.streams;
   }
-  if (mintInCooldown()) return null;
+  if (mintInCooldown()) {
+    lastMintDiagnostic = 'cooldown';
+    return null;
+  }
   const live = await ensureYoutubeWebView();
-  if (!live) return null;
+  if (!live) {
+    lastMintDiagnostic = 'webview-not-live';
+    return null;
+  }
   let result = (await webviewEval(YT_HOME, potPlayerJs(videoId), MINT_EVAL_TIMEOUT_MS)) as
     | YtPotStreams
     | null;
+  lastMintDiagnostic = describePotResult(result);
   if (!isUsablePot(result)) {
     const fresh = await reloadYoutubeWebView();
     if (fresh) {
@@ -661,12 +699,14 @@ export const resolveYouTubeStreamOnDevice = async (
         potPlayerJs(videoId),
         MINT_EVAL_TIMEOUT_MS,
       )) as YtPotStreams | null;
+      lastMintDiagnostic = `retry:${describePotResult(result)}`;
     }
   }
   if (!isUsablePot(result)) {
     recordMintOutcome(false);
     return null;
   }
+  lastMintDiagnostic = 'ok';
   recordMintOutcome(true);
   const streams = result;
   cachePot(videoId, {

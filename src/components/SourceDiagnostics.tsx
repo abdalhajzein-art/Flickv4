@@ -65,6 +65,25 @@ export const SourceDiagnostics = ({
     });
   }, [trace]);
 
+  // v3.5.0 — WHY extraction died. `mint` is the PO-token verdict
+  // ('eval-null/timeout', 'playability=<S> reason=…', 'cooldown'…),
+  // `tokenless` is the cheap client's answer ('http=403'…). Without these
+  // two lines every "0 extracted" report needed another round-trip.
+  const mintLine = useMemo(() => {
+    if (!trace) return null;
+    if (trace.mint === 'cooldown') return t('src.diag.cooldown');
+    if (!trace.mint) return null;
+    return t('src.diag.mint', { diag: trace.mint });
+  }, [trace]);
+
+  const tokenlessLine = useMemo(
+    () =>
+      trace?.tokenless
+        ? t('src.diag.tokenless', { diag: trace.tokenless })
+        : null,
+    [trace],
+  );
+
   const report = useMemo(() => {
     const lines = [
       `Flick source report`,
@@ -77,6 +96,8 @@ export const SourceDiagnostics = ({
       trace
         ? `youtube.results=${trace.results} matched=${trace.matched} extracted=${trace.extractOk}/${trace.extractTried} inPage=${trace.inPageSearches}/${trace.inPageResults}`
         : null,
+      trace?.mint ? `youtube.mint: ${trace.mint}` : null,
+      trace?.tokenless ? `youtube.tokenless: ${trace.tokenless}` : null,
     ].filter(Boolean);
     return lines.join('\n');
   }, [context, providerLine, trace]);
@@ -108,6 +129,16 @@ export const SourceDiagnostics = ({
                   searches: trace.inPageSearches,
                   results: trace.inPageResults,
                 })}
+              </Text>
+            ) : null}
+            {mintLine ? (
+              <Text size="xs" className="text-muted-foreground">
+                {mintLine}
+              </Text>
+            ) : null}
+            {tokenlessLine ? (
+              <Text size="xs" className="text-muted-foreground">
+                {tokenlessLine}
               </Text>
             ) : null}
           </>
