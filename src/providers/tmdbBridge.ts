@@ -648,6 +648,29 @@ export const fallbackTitleMatches = (
   if (opts.mediaType === 'tv') {
     const relax = longNameResiduePass(candidate, wanted, videoTitle, showName);
     if (relax.free || relax.seasonAnchored) return true;
+
+    // Relaxation 3 — v3.8.0 WORD-SET pass (TV only, names of ≥3 significant
+    // words). Arab titles reorder freely: the فاروق عمر class — the healed
+    // twin identity «الفاروق عمر بن الخطاب» vs the uploads titled «عمر بن
+    // الخطاب (الفاروق)»: same words, different order, no containment, and
+    // Levenshtein is nowhere near. The name's whole significant word-set
+    // appearing in the candidate (order-free), with every extra candidate
+    // token passing the known-marker residue law, accepts the upload;
+    // the episode/season gates above still settle correctness.
+    const nameTokens = normalizeTitle(showName)
+      .split(' ')
+      .filter((w) => w.length >= 2);
+    const candTokens = candidate.split(' ').filter(Boolean);
+    const candSet = new Set(candTokens);
+    if (
+      nameTokens.length >= 3 &&
+      nameTokens.every((w) => candSet.has(w)) &&
+      candTokens.every(
+        (t) => nameTokens.includes(t) || residueTokenOk(t, true),
+      )
+    ) {
+      return true;
+    }
   }
 
   // The article-stripped pass (الهيبة vs entries listed bare). The
@@ -1389,6 +1412,126 @@ export const fetchArabicTitle = async (
   meta: TmdbMeta,
 ): Promise<string | null> => (await fetchTmdbTitles(meta)).arabic;
 
+/**
+ * v3.8.0 — MISTYPED-ENTRY HEALING (the فاروق عمر class).
+ *
+ * TMDB sometimes files a SERIES as a MOVIE. The live case: movie 1618029
+ * «الفاروق عمر» (2013) — whose own TMDB overview says it is the cinema
+ * cut of the 2012 MBC series «عمر» — carries runtime=0, and every
+ * provider carries the real work as the SERIES (Dailymotion: «مسلسل عمر
+ * بن الخطاب (الفاروق) - الحلقة 1»). A movie-typed walk can never get
+ * it: the movie queries («فيلم الفاروق عمر كامل») match nothing the
+ * world actually hosts.
+ *
+ * The heal: probe /search/tv with the movie's own Arabic title; when a
+ * TV twin exists whose name carries EVERY significant word of the movie's
+ * name (word-set containment — «الفاروق عمر» ⊂ «الفاروق عمر بن الخطاب»,
+ * order-free, because Arabic titles reorder freely), and the movie's
+ * runtime is missing/short (a real feature carries one; the mistyped
+ * entries don't), and the twin aired within ±8 years — flip the walk to
+ * the twin's identity (S1E1) so every lane searches the name the world
+ * actually indexes. The display page stays whatever the user opened;
+ * only the source walk changes.
+ *
+ * Guards against false flips: Arabic-script probe names only (a Latin
+ * movie with a same-named show — Fargo — is never touched), runtime ≤
+ * 20 or missing, ≥2 significant words, ±8 years. The verdict is cached
+ * per movie id for the session (the probe costs two TMDB calls).
+ */
+interface TmdbTvSearchRow {
+  id?: number;
+  name?: string;
+  original_name?: string;
+  first_air_date?: string;
+}
+interface TmdbTvSearch {
+  results?: TmdbTvSearchRow[];
+}
+
+const healedMetas = new Map<number, TmdbMeta>();
+
+/** Significant (≥2 chars) normalized words of a title, order-free. */
+const significantWords = (title: string): Set<string> =>
+  new Set(
+    normalizeTitle(title)
+      .split(' ')
+      .filter((w) => w.length >= 2),
+  );
+
+export const healMistypedMovie = async (
+  meta: TmdbMeta,
+): Promise<TmdbMeta> => {
+  if (meta.mediaType !== 'movie' || !meta.tmdbId || !TMDB_CONFIG.API_KEY) {
+    return meta;
+  }
+  if (healedMetas.has(meta.tmdbId)) return healedMetas.get(meta.tmdbId)!;
+  const finish = (healed: TmdbMeta): TmdbMeta => {
+    healedMetas.set(meta.tmdbId, healed);
+    return healed;
+  };
+
+  const probeName =
+    meta.arabicTitle || meta.originalTitle || meta.englishTitle || meta.title;
+  // Arabic-script probe only — the mistyped class is Arab drama, and a
+  // Latin title with a same-named TV show must never be touched.
+  if (!probeName || !/[\u0600-\u06FF]/.test(probeName)) return finish(meta);
+
+  const [movieJson, tvJson] = await Promise.all([
+    httpJson<{ runtime?: number | null }>(
+      `${TMDB_CONFIG.BASE_URL}/movie/${meta.tmdbId}?api_key=${TMDB_CONFIG.API_KEY}&language=en`,
+    ).catch(() => null),
+    httpJson<TmdbTvSearch>(
+      `${TMDB_CONFIG.BASE_URL}/search/tv?api_key=${TMDB_CONFIG.API_KEY}&query=${encodeURIComponent(probeName)}&language=ar&include_adult=false`,
+    ).catch(() => null),
+  ]);
+
+  // A real feature carries a runtime. A mistyped series entry usually
+  // has none (فاروق عمر: runtime 0). Keep genuinely short films out too —
+  // they are real movies with real runtimes.
+  const runtime = movieJson?.runtime ?? 0;
+  if (runtime && runtime > 20) return finish(meta);
+
+  const movieWords = significantWords(probeName);
+  if (movieWords.size < 2) return finish(meta);
+
+  for (const row of tvJson?.results ?? []) {
+    const twinId = row.id;
+    const twinName = row.name ?? row.original_name ?? '';
+    if (!twinId || !twinName) continue;
+    const twinWords = significantWords(twinName);
+    // Word-set containment, order-free: «الفاروق عمر» ⊆ «الفاروق عمر بن
+    // الخطاب». Reordered spellings («عمر بن الخطاب الفاروق») satisfy it
+    // too — exactly the class the strict containment pass rejects.
+    if (![...movieWords].every((w) => twinWords.has(w))) continue;
+    // Year guard: a same-named twin from a different decade is a
+    // different work (فاروق عمر 2013 ↔ الفاروق عمر بن الخطاب 2007 = ok;
+    // the Fargo movie 1996 vs Fargo TV 2014 would be 18y — but Latin
+    // titles never even reach here).
+    const twinYear = Number((row.first_air_date ?? '').slice(0, 4)) || null;
+    if (meta.year && twinYear && Math.abs(twinYear - meta.year) > 8) continue;
+
+    // HEAL — flip to the twin's series identity (S1E1). The name fields
+    // are cleared so the caller's enrichment runs for the TWIN id and
+    // the ladder searches the name the uploads actually carry.
+    return finish({
+      ...meta,
+      tmdbId: twinId,
+      mediaType: 'tv',
+      season: 1,
+      episode: 1,
+      year: twinYear ?? meta.year,
+      arabicTitle: null,
+      englishTitle: null,
+      originalTitle: null,
+      originalLanguage: null,
+      seasonName: null,
+      altTitles: [],
+      castNames: [],
+    });
+  }
+  return finish(meta);
+};
+
 /** Max query variants — each one is a network search per provider. */
 const MAX_QUERIES = 8;
 
@@ -1977,7 +2120,26 @@ export const resolveWatchUrl = async (
   }
   if (!load) return null;
 
-  if (meta.mediaType === 'movie' || load.type === 'movie') {
+  if (meta.mediaType === 'movie') {
+    // v3.8.0 — a movie-typed request whose matched page turns out to be
+    // a SERIES grid (the mistyped-entry class where TMDB filed a series
+    // as a movie and no TV twin was found to heal it): the site knows the
+    // real shape better than TMDB — play its first episode instead of the
+    // series root, whose /watch/ subpage carries no servers at all (the
+    // dead-end the فاروق عمر walk used to hit before the heal).
+    if (load.type === 'movie' || !load.episodes?.length) {
+      return { provider, url: load.url, load };
+    }
+    const firstSeason = [...load.episodes]
+      .map((e) => e.season ?? 1)
+      .sort((a, b) => a - b)[0];
+    const ep =
+      load.episodes.find(
+        (e) => (e.season ?? 1) === firstSeason && (e.episode ?? 1) === 1,
+      ) ?? load.episodes.find((e) => (e.season ?? 1) === firstSeason);
+    return ep?.url ? { provider, url: ep.url, load } : null;
+  }
+  if (load.type === 'movie') {
     return { provider, url: load.url, load };
   }
 

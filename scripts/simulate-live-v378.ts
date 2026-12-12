@@ -198,6 +198,8 @@ const runStrictWalk = async (): Promise<void> => {
     const bits = [
       trace.search ? `search=${trace.search}` : null,
       trace.searchHost ? `host=${trace.searchHost}` : null,
+      trace.solve ? `solve=${trace.solve}` : null,
+      trace.lane ? `lane=${trace.lane}` : null,
       `matched=${trace.matched}`,
       trace.watch ? `watch=${trace.watch}` : null,
       `links=${trace.links}`,

@@ -68,6 +68,7 @@ import type {
   TmdbMeta,
   TmdbDirectProvider,
 } from '../types';
+import { yearConflicts } from './gates';
 
 const MAX_EMITTED = 2;
 /** A real episode of a classic drama: ≥10 min, ≤2 h. */
@@ -1011,6 +1012,14 @@ export const youtubeProvider: TmdbDirectProvider = {
           }),
         );
         if (!matchedName) continue;
+        // v3.8.0 — the YEAR gate, the same law Dailymotion's lane already
+        // runs (gates.ts yearConflicts): a title carrying a 19xx/20xx year
+        // that conflicts with TMDB's year is a different-era upload of a
+        // same-named show — the «يل is actually titled differently» field
+        // correction: the matched pair on the ليل report was another show's
+        // upload, and an era-declaring year in its title is one of the few
+        // tells that can separate same-named works on YouTube.
+        if (yearConflicts(video.title, meta)) continue;
         trace.matched += 1;
         if (isTv) {
           // Episode number must agree ("الحلقة 12" / "Episode 12" /

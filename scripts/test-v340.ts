@@ -339,7 +339,10 @@ block('FOCUS strategy routing', () => {
   ok('mycima skipped for foreign', strategyWaveFor(provider('mycima'), false) === null);
   ok('youtube budget 120s', providerTimeoutMs(provider('youtube')) === 120_000);
   ok('dailymotion budget 60s', providerTimeoutMs(provider('dailymotion')) === 60_000);
-  ok('arabseed budget 25s (strict wave 1 alone)', providerTimeoutMs(provider('arabseed')) === 25_000);
+  ok(
+    'arabseed budget 60s (CF solve headroom, v3.8.0)',
+    providerTimeoutMs(provider('arabseed')) === 60_000,
+  );
   ok('display name arabseed', providerDisplayName('arabseed') === 'عرب سيد');
   ok('display name embed', providerDisplayName('embed:rive') === 'rive');
   ok('display name override wins', providerDisplayName('x', 'مخصص') === 'مخصص');

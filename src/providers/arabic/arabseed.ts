@@ -20,10 +20,11 @@ import type {
   ProviderLoadResponse,
   ProviderSearchResult,
 } from '../types';
-import { httpGet } from '../http';
+import { httpGet, httpJson } from '../http';
 import { loadExtractor } from '../extractors';
 import { inferLinkType } from '../types';
 import { cleanArabicTitle } from './shared';
+import { solveCloudflare } from '../cloudflare';
 
 /** v3.7.8 — the site answers on BOTH hosts (hrefs in the cards point at
  * the bare domain). `m.` stays primary; the bare domain is the fallback
@@ -53,6 +54,12 @@ const base = (): string => arabseedProvider.mainUrl || MAIN_URL;
  * the watch page (`watch=net|empty-grid`) — and `host` names WHICH of
  * the two hosts answered, since the fallback exists precisely because
  * one of them can be dead on a given network.
+ *
+ * v3.8.0 — `solve` + `lane` fields: the challenged-network strategy
+ * below has THREE passes and the report must say WHICH one answered
+ * (`lane=html|proxy|rest`), plus the Cloudflare solve's verdict
+ * (`solve=ok|failed`) so a device that still reads 0 finally tells us
+ * whether its WebView could clear the challenge at all.
  */
 export interface ArabseedTrace {
   at: number;
@@ -62,6 +69,10 @@ export interface ArabseedTrace {
   searchHost: string | null;
   /** `ok:N` · `empty` · `http=N` · `net` — the search page's verdict. */
   search: string | null;
+  /** v3.8.0 — the Cloudflare solve: `ok` · `failed` · null (not needed). */
+  solve: string | null;
+  /** v3.8.0 — which pass answered: `html` · `proxy` · `rest`. */
+  lane: string | null;
   /** Candidates the matcher accepted (gated ≥55). */
   matched: number;
   /** The watch page's verdict: `ok` · `net` · `empty-grid`. */
@@ -75,6 +86,8 @@ let arabseedTrace: ArabseedTrace = {
   query: null,
   searchHost: null,
   search: null,
+  solve: null,
+  lane: null,
   matched: 0,
   watch: null,
   links: 0,
@@ -93,11 +106,19 @@ const trace = (patch: Partial<ArabseedTrace>): void => {
   arabseedTrace = { ...arabseedTrace, ...patch, at: Date.now() };
 };
 
-/** One search page across BOTH hosts — the first that answers wins. */
+/**
+ * One search page across the given hosts — the first that answers wins.
+ * v3.8.0 — the host list is a parameter: pass 2 (post-solve) must lead
+ * with the host the Cloudflare session lives under (myseed.tv), because
+ * http.ts routes a request through the WebView proxy by the request's
+ * OWN host — an m.myseed.tv request finds no session there and dies
+ * natively.
+ */
 const searchPage = async (
   path: string,
+  hosts: string[] = [base(), FALLBACK_URL],
 ): Promise<{ text: string; host: string } | null> => {
-  for (const host of [base(), FALLBACK_URL]) {
+  for (const host of hosts) {
     try {
       const page = await httpGet(`${host}${path}`, {
         referer: host,
@@ -116,6 +137,59 @@ const searchPage = async (
     }
   }
   return null;
+};
+
+/**
+ * v3.8.0 — PASS 3, the wp-json REST lane.
+ *
+ * `/wp-json/wp/v2/search?search=Q` is the same WordPress search the
+ * `/find/` page renders, answered as compact JSON (`{title,url}` rows —
+ * ~5 KB instead of a ~170 KB HTML page). Two reasons it earns a pass of
+ * its own after the HTML passes failed:
+ *  - a challenged network that DID clear the WebView solve replays a
+ *    170 KB HTML document through the JS bridge byte-by-byte; the JSON
+ *    lane costs a fraction of that on the same slow path;
+ *  - an edge that hard-blocks the HTML route does not always block the
+ *    REST route (per-path rules are common in WAF configs).
+ *
+ * Rows map 1:1 onto what toSearchResult produces from the HTML cards;
+ * parseTitleHints keeps doing the season/episode reading downstream.
+ */
+interface WpSearchRow {
+  title?: string;
+  url?: string;
+}
+const restSearch = async (
+  host: string,
+  query: string,
+): Promise<ProviderSearchResult[] | null> => {
+  const data = await httpJson<WpSearchRow[]>(
+    `${host}/wp-json/wp/v2/search?search=${encodeURIComponent(query)}&per_page=25`,
+    { referer: host, timeoutMs: 9_000 },
+  );
+  if (!data || !Array.isArray(data)) return null;
+  const out: ProviderSearchResult[] = [];
+  for (const row of data) {
+    const rawTitle = String(row.title ?? '')
+      .replace(/&#\d+;/g, ' ')
+      .replace(/&amp;/g, '&')
+      .trim();
+    const url = String(row.url ?? '');
+    if (!rawTitle || !/^https?:\/\//.test(url)) continue;
+    const cleaned = cleanArabicTitle(rawTitle)
+      .replace(/مشاهدة|تحميل|مترجم|مترجمة|مدبلج|مدبلجة/g, '')
+      .trim();
+    const year = getInt(/\((19|20)\d{2}\)/.exec(rawTitle)?.[0] ?? '');
+    out.push({
+      title: cleaned || rawTitle,
+      matchTitle: cleaned || rawTitle,
+      url,
+      poster: null,
+      year,
+      type: /فيلم/i.test(rawTitle) ? 'movie' : 'series',
+    });
+  }
+  return out;
 };
 
 /** Base64 (URL-safe tolerant) decode of the `myseed.pics/vid/?id=` redirects. */
@@ -278,16 +352,76 @@ export const arabseedProvider: Provider = {
     // rejected every other season. Season cards + the existing episode
     // cards give the matcher both shapes; parseTitleHints scores the season
     // markers and the right season's card wins.
-    // v3.7.8 — the pages run through searchPage (both hosts, 12s budget)
-    // and the lane's trace records the verdict.
+    //
+    // v3.8.0 — THE CHALLENGED-NETWORK STRATEGY (the ليل/ستيلتو field
+    // reports: `search=http=403` on BOTH hosts from the device's network
+    // while the very same chain, from other networks, answers 42 cards and
+    // 2 playable links). The 403 is Cloudflare challenging the NATIVE
+    // client (OkHttp TLS / no clearance cookie) — the user is sure the
+    // series are on the site because their phone's Chrome opens it fine.
+    // The engine already owns the answer: the invisible Cloudflare WebView
+    // (cloudflare.ts), a REAL Chromium with the system WebView's identity —
+    // exactly what passes on the device. It just never got the chance:
+    // the solver only fires reactively inside http.ts, and the 25s provider
+    // budget killed the lane long before a 45s solve could clear.
+    // The lane now drives its own fate in three passes:
+    //   PASS 1 — native HTML, both hosts (the fast path, unchanged);
+    //   PASS 2 — when BOTH hosts hard-failed (http=403/net, NOT a real
+    //     «empty»), ASK for the WebView solve on the site and wait up to
+    //     30s; once cleared, every request for myseed.tv rides the WebView
+    //     proxy (http.ts auto-routes on a live session) — Chromium TLS,
+    //     real cookies, real UA — and the search (plus every later load/
+    //     loadLinks call of this resolution) replays through it;
+    //   PASS 3 — the wp-json REST lane (see restSearch): a ~5 KB JSON
+    //     answer for networks where even the proxied HTML page stays
+    //     blocked, and a fraction of the bridge cost on slow paths.
+    // The trace records `solve=` and `lane=` so the next source report
+    // says exactly which pass answered — or why none did.
     const q = encodeURIComponent(query);
     // A new resolution starts at its search: reset the per-run fields so
     // counters from a previous episode never bleed into this report.
-    trace({ query, search: null, searchHost: null, matched: 0, links: 0, watch: null });
-    const pages = await Promise.all([
+    trace({
+      query,
+      search: null,
+      searchHost: null,
+      matched: 0,
+      links: 0,
+      watch: null,
+      solve: null,
+      lane: null,
+    });
+
+    // PASS 1 — native HTML, both hosts.
+    let pages = await Promise.all([
       searchPage(`/find/?word=${q}`),
       searchPage(`/find/?word=${q}&type=series`).catch(() => null),
     ]);
+    if (pages.some(Boolean)) trace({ lane: 'html' });
+
+    // PASS 2 — the solve-and-replay. Only when BOTH hosts hard-failed —
+    // a definitive `empty` (200 with zero cards) means the site truly
+    // doesn't carry the query and no clearance can change that.
+    const hardFailure = () => /^(http=|net)/.test(arabseedTrace.search ?? '');
+    if (!pages.some(Boolean) && hardFailure()) {
+      const solved = await solveCloudflare(
+        `${FALLBACK_URL}/find/?word=${q}`,
+        30_000,
+      ).catch(() => false);
+      trace({ solve: solved ? 'ok' : 'failed' });
+      if (solved) {
+        // myseed.tv FIRST: the proxy session lives under the host the
+        // WebView actually loaded (m. 301-redirects there), and http.ts
+        // routes by the request's own host.
+        pages = await Promise.all([
+          searchPage(`/find/?word=${q}`, [FALLBACK_URL, base()]),
+          searchPage(`/find/?word=${q}&type=series`, [FALLBACK_URL, base()]).catch(
+            () => null,
+          ),
+        ]);
+        if (pages.some(Boolean)) trace({ lane: 'proxy' });
+      }
+    }
+
     const out: ProviderSearchResult[] = [];
     for (const page of pages) {
       if (!page) continue;
@@ -297,6 +431,25 @@ export const arabseedProvider: Provider = {
         if (hit) out.push(hit);
       }
     }
+
+    // PASS 3 — the wp-json REST lane, only when every HTML pass stayed
+    // dead (connection-level failure). Same `hardFailure` law: a real
+    // empty from a live page needs no REST echo.
+    if (!out.length && hardFailure()) {
+      for (const host of [FALLBACK_URL, base()]) {
+        const rows = await restSearch(host, query);
+        if (rows && rows.length) {
+          out.push(...rows);
+          trace({
+            lane: 'rest',
+            search: `rest:ok:${rows.length}`,
+            searchHost: new URL(host).host,
+          });
+          break;
+        }
+      }
+    }
+
     trace({
       search: out.length ? `ok:${out.length}` : (arabseedTrace.search ?? 'empty'),
     });

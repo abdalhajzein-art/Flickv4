@@ -151,9 +151,24 @@ async function main(): Promise<void> {
   // (RN fetch = OkHttp, a third fingerprint) passes and the WebView
   // solver is the backstop. Links may legitimately be 0 HERE while the
   // lane works on devices; the roster is the assertion that matters.
+  // v3.8.0: the roster law follows the v3.5.0 strategy — foreign runs
+  // vidrock (wave 1) + the embed fleet (wave 2) + the open hosts (wave
+  // 3); what must NEVER appear is any Arabic lane or YouTube.
+  const foreignRoster = roster(foreign.progress);
   check(
-    JSON.stringify(roster(foreign.progress)) === JSON.stringify(['vidrock']),
-    'المشاركون بالضبط: vidrock وحده — لا سرب embed ولا مواقع عربية ولا يوتيوب',
+    foreignRoster.includes('vidrock') &&
+      foreignRoster.every((id) =>
+        id.startsWith('embed:')
+          ? true
+          : id.startsWith('open:')
+            ? true
+            : id === 'vidrock',
+      ) &&
+      !foreignRoster.includes('arabseed') &&
+      !foreignRoster.includes('dailymotion') &&
+      !foreignRoster.includes('youtube') &&
+      !foreignRoster.includes('mycima'),
+    'المشاركون بالضبط: vidrock + سرب embed + المواقع المفتوحة — لا مواقع عربية ولا يوتيوب',
   );
 
   console.log('▶ LIVE: meta غير مُثراة — التوجيه الاحتياطي للممرات العربية (قانون لا ضياع)');

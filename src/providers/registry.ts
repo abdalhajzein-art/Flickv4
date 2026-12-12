@@ -21,6 +21,7 @@ import { getOpenHostProviders } from './arabic/openHosts';
 import {
   fetchTmdbTitles,
   findProviderMatches,
+  healMistypedMovie,
   mergeScriptAwareTitles,
   resolveWatchUrl,
 } from './tmdbBridge';
@@ -256,7 +257,14 @@ export const resolveAllLinks = async (
   // scorer gate Latin queries for Arabic/Turkish-origin shows — the
   // reported wrong-foreign-content for ليل/كريستال came from the English
   // TMDB titles matching foreign shows on the sites).
+  // v3.8.0 — MISTYPED-ENTRY HEALING first (the فاروق عمر report): a
+  // movie TMDB mistyped from a series flips to its TV twin's identity
+  // BEFORE the enrichment, so the whole walk (queries, matcher, the
+  // DM/YouTube ladders) runs on the name the world actually indexes.
   let meta = metaInput;
+  if (meta.mediaType === 'movie') {
+    meta = await healMistypedMovie(meta);
+  }
   if (
     meta.mediaType &&
     (!meta.arabicTitle ||
@@ -326,6 +334,27 @@ export const resolveAllLinks = async (
 
   emitProgress();
 
+  // ── v3.8.0 — HEDGED WAVES (the «التبديل بين الموجات بطيء جدا» fix) ──
+  //
+  // The strict priority ORDER is untouched (the user's law: عرب سيد →
+  // Dailymotion → YouTube). What changes is EXECUTION overlap: while
+  // wave N runs, wave N+1's providers are STARTED in the background
+  // («staged») — links land in a private bucket, the UI progress stays
+  // idle, nothing surfaces — so when wave N ends empty, the next lane's
+  // search has ALREADY been done and its links adopt instantly. The
+  // visible switch between waves becomes ~free instead of paying each
+  // lane's full search latency serially.
+  //
+  // The hedge fires HEDGE_DELAY_MS after the wave STARTS — a healthy
+  // wave 1 usually ends the walk inside that window, so no wasted
+  // background search on the happy path; a slow/struggling wave 1 is
+  // exactly the case the prep pays for. A wave that fails fast (before
+  // the delay) runs the next lane live exactly as before.
+  const HEDGE_DELAY_MS = 4_000;
+  const stagedRuns = new Map<string, Promise<void>>();
+  const stagedBuckets = new Map<string, ExtractorLink[]>();
+  const stagedStatus = new Map<string, ProviderStatus>();
+
   // The wave list comes from the strategy layer (strategyWaveFor),
   // never from per-provider fields — one table, the whole strategy.
   //
@@ -334,17 +363,33 @@ export const resolveAllLinks = async (
   // healthy link ends the walk. A provider that exceeds its budget keeps
   // RUNNING in the background — its late links still surface through
   // `onLink` (progressive UI) — the walk's early exit never drops them.
-  const runOne = async (provider: Provider) => {
+  const runOne = async (provider: Provider, staged = false) => {
+    // Staged lanes are INVISIBLE: their links bucket up and their
+    // progress lives in stagedStatus, never in the shared progress map —
+    // the strict-priority visuals the user asked for stay intact.
+    const bucket = staged ? [] as ExtractorLink[] : null;
+    const emit = (link: ExtractorLink) => {
+      if (bucket) {
+        bucket.push(link);
+        return;
+      }
+      pushLink(provider, link);
+    };
     const setStatus = (status: ProviderStatus) => {
+      if (staged) {
+        stagedStatus.set(provider.id, status);
+        return;
+      }
       const current = progress.get(provider.id);
       if (current) current.status = status;
       emitProgress();
     };
     const run = async () => {
       if (isTmdbDirectProvider(provider)) {
-        // English TMDB-keyed sources: direct resolution.
+        // English TMDB-keyed sources + the DM/YouTube official lanes:
+        // direct resolution.
         setStatus('resolving');
-        await provider.resolveTmdb(meta, (link) => pushLink(provider, link));
+        await provider.resolveTmdb(meta, emit);
         setStatus('done');
         return;
       }
@@ -368,14 +413,15 @@ export const resolveAllLinks = async (
       for (const match of matches) {
         const watch = await resolveWatchUrl(match, meta);
         if (!watch) continue;
-        const before = progress.get(provider.id)?.linkCount ?? 0;
+        const countBefore = () =>
+          bucket ? bucket.length : (progress.get(provider.id)?.linkCount ?? 0);
+        const before = countBefore();
         try {
-          await provider.loadLinks(watch.url, (link) => pushLink(provider, link));
+          await provider.loadLinks(watch.url, emit);
         } catch {
           // try the next matched entry
         }
-        const after = progress.get(provider.id)?.linkCount ?? 0;
-        if (after > before) break; // links found — this candidate works
+        if (countBefore() > before) break; // links found — this candidate works
       }
       setStatus('done');
     };
@@ -384,24 +430,76 @@ export const resolveAllLinks = async (
       // default 45s, YouTube 120s (the BotGuard mint's honest budget —
       // under the fleet cap the mint was killed mid-flight whenever it
       // was slow, the live-audited root of the flaky YouTube lane),
-      // Dailymotion 60s (per-episode queries + the channel sweep).
+      // Dailymotion 60s (per-episode queries + the channel sweep),
+      // arabseed 60s (the CF solve's headroom, v3.8.0).
       await withTimeout(run(), providerTimeoutMs(provider));
     } catch {
       setStatus('error');
     }
+    if (bucket && bucket.length) stagedBuckets.set(provider.id, bucket);
+  };
+
+  /** Surface one provider's staged links + final status — only ever
+   * called when the walk officially enters that provider's wave. */
+  const adoptStaged = (provider: Provider) => {
+    const bucket = stagedBuckets.get(provider.id) ?? [];
+    for (const link of bucket) pushLink(provider, link);
+    const current = progress.get(provider.id);
+    if (current) {
+      current.status = stagedStatus.get(provider.id) ?? 'done';
+    }
+    emitProgress();
   };
 
   // v3.7.8 — the walk IS the user's order: عرب سيد (1) → Dailymotion (2) →
-  // YouTube (3), each lane strictly alone, each ending the walk the moment
-  // it answers a healthy link (the gate law below).
+  // YouTube (3), each lane in its own wave, each ending the walk the
+  // moment it answers a healthy link (the gate law below).
+  // v3.8.0 — but the NEXT wave's search now PRE-RUNS (staged) while the
+  // current wave resolves, so switching waves no longer waits for the
+  // next lane's search from scratch.
   const waves: StrategyWave[] = [1, 2, 3];
   let walkEndedHealthy = false;
+  let hedgeTimer: ReturnType<typeof setTimeout> | null = null;
+  const clearHedge = (): void => {
+    if (hedgeTimer) clearTimeout(hedgeTimer);
+    hedgeTimer = null;
+  };
   for (const wave of waves) {
     const waveProviders = participants.filter(
       (p) => waveOfProvider(p) === wave,
     );
     if (!waveProviders.length) continue;
-    await Promise.all(waveProviders.map(runOne));
+
+    // Arm the next wave's background prep. The timer is cleared when the
+    // NEXT wave officially starts (its providers go live) — a walk that
+    // ends before the delay never burns the prep at all.
+    clearHedge();
+    const nextWave = (wave + 1) as StrategyWave;
+    if (waves.includes(nextWave)) {
+      const nextProviders = participants.filter(
+        (p) => waveOfProvider(p) === nextWave,
+      );
+      if (nextProviders.length) {
+        hedgeTimer = setTimeout(() => {
+          hedgeTimer = null;
+          for (const p of nextProviders) {
+            if (stagedRuns.has(p.id)) continue;
+            stagedRuns.set(p.id, runOne(p, true));
+          }
+        }, HEDGE_DELAY_MS);
+      }
+    }
+
+    await Promise.all(
+      waveProviders.map((p) => {
+        const staged = stagedRuns.get(p.id);
+        if (!staged) return runOne(p, false);
+        // The hedge already ran (or is still running) this lane: await
+        // its completion, then surface what it found — the walk switches
+        // to this wave with the search already done.
+        return staged.then(() => adoptStaged(p));
+      }),
+    );
     // v2.7.4's gate law, now per wave — a wave ends the walk only when
     // it yielded a PLAYABLE link (the same ranged-GET the player's
     // auto-play uses, shared session verdict cache). Dead links STAY in
@@ -420,9 +518,12 @@ export const resolveAllLinks = async (
       // v3.7.8 — the gaps tightened (2.2/4.5s → 1.5/3s): the strict
       // priority order made every wave transition user-visible, and the
       // field report called exactly that out («التبديل بين الموجات
-      // الثلاث بطيء جداً»). The retries still give a slow CDN its second
-      // and third chance before the next lane is paid for.
-      for (const delayMs of [0, 1_500, 3_000]) {
+      // الثلاث بطيء جداً»).
+      // v3.8.0 — 0.8/1.6s: with the next wave pre-searched (hedged), the
+      // remaining dead time in a failing switch is these gaps; a
+      // congested CDN still gets its second chance before the walk pays
+      // for the next lane.
+      for (const delayMs of [0, 800, 1_600]) {
         if (delayMs) {
           await new Promise((r) => setTimeout(r, delayMs));
         }
@@ -439,6 +540,7 @@ export const resolveAllLinks = async (
       // beats a dead best-wave corpse — the guaranteed-playback law).
     }
   }
+  clearHedge();
 
   if (walkEndedHealthy) {
     // The walk ended early on a healthy link — providers that never ran

@@ -187,14 +187,17 @@ export const providerTimeoutMs = (provider: Provider): number => {
     case 'dailymotion':
       return 60_000;
     case 'arabseed':
-      // v3.7.8 — the STRICT-priority era's own budget. عرب سيد now runs
-      // ALONE in wave 1, so a hanging site stalls the WHOLE walk until
-      // its budget dies (the «التبديل بطيء جداً» complaint's other half).
-      // A healthy m.myseed.tv answers its /find/ page in ~1-3s and the
-      // watch page in ~1-2s; 25s is already ~10× the healthy path — a
-      // dead/hanging path now fails in 25s instead of 45s before
-      // Dailymotion gets its turn.
-      return 25_000;
+      // v3.8.0 — 60s (was 25). The 25s cap was the REASON the CF solve
+      // never landed on the challenged device: http.ts fires the solver
+      // reactively after a 403, the solve alone needs up to 45s, and the
+      // provider budget killed the lane mid-solve — `search=http=403`
+      // forever. arabseed's search() now drives its own three-pass
+      // strategy (native → WebView-solve-and-replay → wp-json REST) and
+      // needs the honest headroom for the 30s solve wait. The «التبديل
+      // بطيء» cost of a longer wave-1 is paid for by the hedged next-wave
+      // prep in registry.ts (the next lane searches WHILE this one
+      // resolves), so the user never waits the budget serially.
+      return 60_000;
     default:
       return 45_000;
   }
