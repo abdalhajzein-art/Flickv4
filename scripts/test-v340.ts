@@ -33,8 +33,10 @@ import {
   cleanTitleName,
 } from '../src/providers/tmdbBridge';
 import {
+  episodeFromTitle,
   pickOpenHostHit,
   secondsFromText,
+  selectOpenHostHit,
   shortVerdict,
 } from '../src/providers/arabic/gates';
 import { readFileSync } from 'node:fs';
@@ -445,6 +447,45 @@ block('open host gate', () => {
   ok('duration mm:ss', secondsFromText('(1:02:03)') === 3723);
   ok('duration m:ss', secondsFromText('[42:10]') === 2530);
   ok('duration absent', secondsFromText('باب الحارة') === null);
+
+  // v3.6.3 — the open hosts do not speak Arabic only: the reference
+  // report was 120 Rutube hits refused because «серия 1» was unreadable.
+  ok('episode رУсский', episodeFromTitle('ورود في تربة مالحة серия 1') === 1);
+  ok('episode RU reverse', episodeFromTitle('Серия 3 — ورود') === 3);
+  ok('episode EN', episodeFromTitle('Roses in salty soil Episode 2') === 2);
+  ok('episode TR', episodeFromTitle('ورود في تربة مالحة 4. Bölüm') === 4);
+  ok('episode Arabic still wins', episodeFromTitle('ورود في تربة مالحة الحلقة 7') === 7);
+  ok('episode absent', episodeFromTitle('ورود في تربة مالحة') === null);
+  ok(
+    'foreign episode satisfies the gate',
+    pickOpenHostHit(
+      [
+        {
+          id: 'ru1',
+          title: 'ورود في تربة مالحة серия 1',
+          channel: 'rutube',
+          durationSec: 2400,
+        },
+      ],
+      tvMeta({ title: 'ورود في تربة مالحة', arabicTitle: 'ورود في تربة مالحة', season: 1, episode: 1 }),
+    )?.id === 'ru1',
+  );
+
+  // v3.6.3 — the refusal REASONS must be countable (the report's X-ray).
+  const asTv = tvMeta({ title: 'باب الحارة', arabicTitle: 'باب الحارة', season: 1, episode: 2 });
+  const selection = selectOpenHostHit(
+    [
+      { id: '1', title: 'ليالي الحلمية الحلقة 2', channel: 'x', durationSec: 2400 },
+      { id: '2', title: 'باب الحارة الحلقة 5', channel: 'x', durationSec: 2400 },
+      { id: '3', title: 'باب الحارة الحلقة 2', channel: 'x', durationSec: 60 },
+    ],
+    asTv,
+  );
+  ok('no pick when every hit fails', selection.hit === null);
+  ok('name reject counted', (selection.rejects.name ?? 0) === 1);
+  ok('episode reject counted', (selection.rejects.episode ?? 0) === 1);
+  ok('duration reject counted', (selection.rejects.duration ?? 0) === 1);
+  ok('sample captured', selection.sample === 'ليالي الحلمية الحلقة 2');
   // v3.6.2 — failure CLASSES must stay distinguishable in one line.
   ok('net verdict', shortVerdict(new Error('Network request failed')) === 'net');
   ok('http verdict', shortVerdict(new Error('http=403')) === 'http=403');

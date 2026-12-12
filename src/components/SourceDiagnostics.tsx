@@ -112,15 +112,22 @@ export const SourceDiagnostics = ({
         : null,
       openHosts.length
         ? `openHosts: ${openHosts
-            .map(
-              (host) =>
+            .map((host) => {
+              const rejects = Object.entries(host.rejects)
+                .filter(([, count]) => (count ?? 0) > 0)
+                .map(([reason, count]) => `${reason}:${count}`)
+                .join(',');
+              return (
                 `${host.name}[q=${host.queries} hits=${host.hits} matched=${
                   host.matched ? 1 : 0
-                } resolved=${host.resolved ? 1 : 0}${
-                  host.error ? ` err=${host.error}` : ''
-                }]`,
-            )
-            .join(' · ')}`
+                } resolved=${host.resolved ? 1 : 0}` +
+                `${rejects ? ` rejects={${rejects}}` : ''}` +
+                `${host.error ? ` err=${host.error}` : ''}]` +
+                `${host.sample ? `\n  sample: ${host.sample}` : ''}` +
+                `${host.firstQuery ? `\n  query: ${host.firstQuery}` : ''}`
+              );
+            })
+            .join('\n')}`
         : null,
       trace?.mint ? `youtube.mint: ${trace.mint}` : null,
       trace?.mintLast ? `youtube.mintLast: ${trace.mintLast}` : null,
@@ -142,18 +149,19 @@ export const SourceDiagnostics = ({
         <Text size="xs" className="text-muted-foreground">
           {t('src.diag.providers')}: {providerLine || '—'}
         </Text>
-        {openHosts.map((host) => (
-          <Text
-            key={host.id}
-            size="xs"
-            className="text-muted-foreground"
-          >
-            {`${host.name}: ${host.resolved ? '✓' : String(host.hits)}` +
-              ` · q=${host.queries} hits=${host.hits}` +
-              ` matched=${host.matched ? 1 : 0}` +
-              (host.error ? ` · ${host.error}` : '')}
-          </Text>
-        ))}
+        {openHosts.map((host) => {
+          const topReason = Object.entries(host.rejects)
+            .filter(([, count]) => (count ?? 0) > 0)
+            .sort((a, b) => (b[1] ?? 0) - (a[1] ?? 0))[0];
+          return (
+            <Text key={host.id} size="xs" className="text-muted-foreground">
+              {`${host.name}: ${host.matched ? '✓' : String(host.hits)}` +
+                ` · q=${host.queries} hits=${host.hits}` +
+                (topReason ? ` · ${topReason[0]}×${topReason[1]}` : '') +
+                (host.error ? ` · ${host.error}` : '')}
+            </Text>
+          );
+        })}
         <Text size="xs" className="text-muted-foreground">
           {youtubeLine}
         </Text>
