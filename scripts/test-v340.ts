@@ -36,6 +36,7 @@ import {
   pickOpenHostHit,
   secondsFromText,
 } from '../src/providers/arabic/gates';
+import { readFileSync } from 'node:fs';
 import { synthesizeEpisodes } from '../src/utils/episodeFallback';
 import type { Episode } from '../src/types';
 import {
@@ -443,6 +444,41 @@ block('open host gate', () => {
   ok('duration mm:ss', secondsFromText('(1:02:03)') === 3723);
   ok('duration m:ss', secondsFromText('[42:10]') === 2530);
   ok('duration absent', secondsFromText('باب الحارة') === null);
+});
+
+// --------------------------------------------- 3e. fleet WIRING (structural)
+// v3.6.1 — the v3.6.0 release shipped open hosts that never ran: the
+// registry awaited them in a Promise.all and dropped the result. Unit
+// tests of the strategy table could not see that, so this block reads the
+// registry source itself. A provider that is declared but not wired is
+// the same as a provider that does not exist.
+block('fleet wiring', () => {
+  const registry = readFileSync('src/providers/registry.ts', 'utf8');
+  ok('registry imports the open hosts', registry.includes('getOpenHostProviders'));
+  ok(
+    'registry calls the open-host factory',
+    /getOpenHostProviders\(\)/.test(registry),
+  );
+  ok(
+    'fleet groups are flattened into the list',
+    registry.includes('groups.flat()'),
+  );
+  ok(
+    'the flat list reaches applyOverrides',
+    /applyOverrides\(\s*\[\.\.\.allProviders, \.\.\.groups\.flat\(\)\]/.test(
+      registry,
+    ),
+  );
+
+  const openSrc = readFileSync('src/providers/arabic/openHosts.ts', 'utf8');
+  const ids = Array.from(openSrc.matchAll(/id:\s*'(open:[^']+)'/g)).map(
+    (match) => match[1],
+  );
+  ok('three open hosts are declared', ids.length >= 3);
+  ok(
+    'every declared open host has a wave',
+    ids.every((id) => strategyWaveFor(provider(id), true) === 2),
+  );
 });
 
 // --------------------------------------------------- 4. in-page search snippet
