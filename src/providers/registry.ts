@@ -69,14 +69,21 @@ let activeProviders: Provider[] | null = null;
  */
 export const getActiveProviders = async (): Promise<Provider[]> => {
   if (activeProviders) return activeProviders;
-  const [overrides, flixquest, embeds] = await Promise.all([
-    loadRemoteConfig(),
+  // v3.6.1 — the fleet is assembled from GROUPS, flattened. The v3.6.0
+  // draft destructured a four-promise Promise.all into three names, so
+  // `getOpenHostProviders()` was awaited and then thrown away: the open
+  // hosts never reached the walk, never appeared in the progress list and
+  // never appeared in a source report. A user tested the release and saw
+  // exactly the v3.5.0 provider list. Flattening the groups makes that
+  // class of mistake impossible — a new group needs no new name.
+  const overrides = await loadRemoteConfig();
+  const groups = await Promise.all([
     getFlixQuestProviders(),
     getEmbedServerProviders(),
     getOpenHostProviders(),
   ]);
   const { active } = applyOverrides(
-    [...allProviders, ...embeds, ...flixquest],
+    [...allProviders, ...groups.flat()],
     overrides,
     (p) => p.mainUrl,
     (p, url) => ({ ...p, mainUrl: url }),
