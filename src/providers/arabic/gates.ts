@@ -151,6 +151,23 @@ export const pickOpenHostHit = (
   return null;
 };
 
+/**
+ * v3.6.2 — a ONE-TOKEN verdict from a thrown error.
+ *
+ * The report has one line per host, so the verdict must be short and
+ * must distinguish the failure CLASSES: `net` (the request never left the
+ * device), `http=403` (the host refused), `json` (the shape changed).
+ * Guessing which one it was costs a release.
+ */
+export const shortVerdict = (error: unknown): string => {
+  const message = error instanceof Error ? error.message : String(error);
+  const clean = message.replace(/\s+/g, ' ').trim();
+  if (/Network request failed|Failed to fetch|timed out|aborted|timeout/i.test(clean)) {
+    return 'net';
+  }
+  return clean.slice(0, 24) || 'err';
+};
+
 /** Best-effort length parse for the hosts that only state it in text. */
 export const secondsFromText = (text: string): number | null => {
   const hms = /(\d{1,2}):(\d{2}):(\d{2})/.exec(text);
