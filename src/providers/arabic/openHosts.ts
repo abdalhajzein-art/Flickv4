@@ -39,10 +39,15 @@
  * poison the walk.
  */
 
-import { httpGet, httpJson } from '../http';
+import { httpGet } from '../http';
 import { parse } from '../html';
 import { nameCandidates } from '../tmdbBridge';
-import { pickOpenHostHit, secondsFromText, type OpenHostHit } from './gates';
+import {
+  pickOpenHostHit,
+  secondsFromText,
+  shortVerdict,
+  type OpenHostHit,
+} from './gates';
 import type { ExtractorLink, TmdbDirectProvider, TmdbMeta } from '../types';
 
 export type { OpenHostHit };
@@ -61,9 +66,83 @@ export interface OpenHostAdapter {
   priority: number;
   search(query: string): Promise<OpenHostHit[]>;
   resolve(hit: OpenHostHit): Promise<OpenHostStream | null>;
+  /**
+   * v3.6.2 — host-specific query ladder. Archive.org catalogues whole
+   * series and plain episode names ("… — الحلقة 1"), not the
+   * «مسلسل X الحلقة N» shapes the Arabic sites use, so it is searched
+   * name-first.
+   */
+  queries?(names: string[], meta: TmdbMeta): string[];
 }
 
 const MAX_EMITTED = 2;
+
+/**
+ * v3.6.2 — PER-HOST DIAGNOSTICS.
+ *
+ * The first release with the open hosts wired in came back
+ * `Archive.org: 0 · Rutube: 0 · OK.ru: 0` — and that single zero hides
+ * four completely different situations: the endpoint refused (403/404),
+ * the request never left the device (DNS/TLS), the response was not JSON,
+ * or the search worked and every hit failed a gate. The YouTube lane
+ * taught us the lesson: a lane without a verdict costs a release.
+ */
+export interface OpenHostDiag {
+  id: string;
+  name: string;
+  /** Search requests actually issued. */
+  queries: number;
+  /** Raw hits returned before any gate. */
+  hits: number;
+  /** True when at least one hit survived every gate. */
+  matched: boolean;
+  /** True when a stream URL was produced. */
+  resolved: boolean;
+  /** Transport verdict: `http=403`, `json`, `net`, `no-names`… */
+  error: string | null;
+}
+
+const diagnostics = new Map<string, OpenHostDiag>();
+
+/** Read the last pass' per-host verdicts (debug UI / report). */
+export const getOpenHostDiagnostics = (): OpenHostDiag[] =>
+  Array.from(diagnostics.values());
+
+/** Test-time escape hatch. */
+export const resetOpenHostDiagnostics = (): void => {
+  diagnostics.clear();
+};
+
+const beginDiag = (adapter: OpenHostAdapter): OpenHostDiag => {
+  const entry: OpenHostDiag = {
+    id: adapter.id,
+    name: adapter.name,
+    queries: 0,
+    hits: 0,
+    matched: false,
+    resolved: false,
+    error: null,
+  };
+  diagnostics.set(adapter.id, entry);
+  return entry;
+};
+
+/** GET + parse, THROWING a short verdict instead of swallowing it. */
+const fetchJson = async <T,>(
+  url: string,
+  opts: { referer?: string; headers?: Record<string, string> } = {},
+): Promise<T> => {
+  const res = await httpGet(url, {
+    headers: { Accept: 'application/json', ...(opts.headers ?? {}) },
+    referer: opts.referer,
+  });
+  if (!res.ok) throw new Error(`http=${res.status}`);
+  try {
+    return JSON.parse(res.text) as T;
+  } catch {
+    throw new Error(`json(${res.text.slice(0, 24).replace(/\s+/g, ' ')})`);
+  }
+};
 
 /** Episode wordings worth one request each (the YouTube ladder, reused). */
 const episodeQueries = (
@@ -106,12 +185,12 @@ const archiveAdapter: OpenHostAdapter = {
   async search(query) {
     const url =
       'https://archive.org/advancedsearch.php?q=' +
-      encodeURIComponent(`(${query}) AND mediatype:(movies)`) +
+      encodeURIComponent(
+        query.includes(':') ? `(${query}) AND mediatype:(movies)` : query,
+      ) +
       '&fl%5B%5D=identifier&fl%5B%5D=title&fl%5B%5D=year&fl%5B%5D=creator' +
-      '&rows=20&page=1&output=json';
-    const data = await httpJson<{ response?: { docs?: ArchiveDoc[] } }>(url).catch(
-      () => null,
-    );
+      '&rows=20&page=1&output=json&sort%5B%5D=downloads+desc';
+    const data = await fetchJson<{ response?: { docs?: ArchiveDoc[] } }>(url);
     const docs = data?.response?.docs ?? [];
     return docs
       .filter((doc) => !!doc.identifier)
@@ -128,13 +207,32 @@ const archiveAdapter: OpenHostAdapter = {
         year: doc.year != null ? Number(doc.year) || null : null,
       }));
   },
+  queries(names, meta) {
+    // v3.6.2 — Archive.org is a LIBRARY, not a video site: items are
+    // «ورود في تربة مالحة 2023» or a whole-series collection, almost
+    // never «مسلسل X الحلقة 1». Searching the site's own shapes is the
+    // difference between 0 hits and a real item.
+    const out: string[] = [];
+    for (const name of names.slice(0, 2)) {
+      // Phrase-quoted: unquoted Lucene ORs the words, matching every item
+      // that contains «في» — thousands of rows, none of them ours.
+      out.push(`title:"${name.replace(/"/g, '')}"`);
+      if (meta.episode != null) {
+        out.push(
+          `title:"${name.replace(/"/g, '')}" AND title:"الحلقة ${meta.episode}"`,
+        );
+      }
+      out.push(name);
+    }
+    return Array.from(new Set(out)).slice(0, 3);
+  },
   async resolve(hit) {
-    const meta = await httpJson<{
+    const meta = await fetchJson<{
       files?: Array<{ name?: string; format?: string; length?: string }>;
       metadata?: { title?: string };
-    }>(`https://archive.org/metadata/${encodeURIComponent(hit.id)}`).catch(
-      () => null,
-    );
+    }>(`https://archive.org/metadata/${encodeURIComponent(hit.id)}`, {
+      referer: 'https://archive.org/',
+    });
     const files = meta?.files ?? [];
     // A video file, best quality first: mp4/mkv/m4v, never the .ogv
     // derived preview (low bitrate) while a real mp4 exists.
@@ -177,9 +275,10 @@ const rutubeAdapter: OpenHostAdapter = {
   mainUrl: 'https://rutube.ru',
   priority: 58,
   async search(query) {
-    const data = await httpJson<{ results?: RutubeHit[] }>(
+    const data = await fetchJson<{ results?: RutubeHit[] }>(
       `https://rutube.ru/api/search/video/?query=${encodeURIComponent(query)}&limit=30&offset=0`,
-    ).catch(() => null);
+      { referer: 'https://rutube.ru/' },
+    );
     return (data?.results ?? [])
       .filter((row) => !!row.id)
       .map((row) => ({
@@ -193,12 +292,13 @@ const rutubeAdapter: OpenHostAdapter = {
       }));
   },
   async resolve(hit) {
-    const data = await httpJson<{
+    const data = await fetchJson<{
       video_balancer?: { m3u8?: string };
       video_url?: string;
     }>(
       `https://rutube.ru/api/play/options/${encodeURIComponent(hit.id)}/?no_404=true`,
-    ).catch(() => null);
+      { referer: 'https://rutube.ru/' },
+    );
     const hls = data?.video_balancer?.m3u8;
     if (hls) return { url: hls, type: 'hls', quality: 720 };
     if (data?.video_url) {
@@ -256,12 +356,13 @@ const okruAdapter: OpenHostAdapter = {
     return hits;
   },
   async resolve(hit) {
-    const data = await httpJson<{
+    const data = await fetchJson<{
       videos?: Array<{ url?: string; name?: string }>;
       hlsManifestUrl?: string;
     }>(
       `https://ok.ru/dk?cmd=videoPlayerMetadata&mid=${encodeURIComponent(hit.id)}`,
-    ).catch(() => null);
+      { referer: 'https://ok.ru/' },
+    );
     const videos = [...(data?.videos ?? [])].sort(
       (a, b) => Number(b.name?.replace(/\D/g, '') ?? 0) - Number(a.name?.replace(/\D/g, '') ?? 0),
     );
@@ -297,17 +398,46 @@ const makeOpenHostProvider = (adapter: OpenHostAdapter): TmdbDirectProvider => (
   },
   async loadLinks() {},
   async resolveTmdb(meta: TmdbMeta, onLink) {
+    const diag = beginDiag(adapter);
     const names = nameCandidates(meta);
-    if (!names.length) return;
-    const queries = episodeQueries(names, meta);
+    if (!names.length) {
+      diag.error = 'no-names';
+      return;
+    }
+    const queries = adapter.queries
+      ? adapter.queries(names, meta)
+      : episodeQueries(names, meta);
     const emitted: ExtractorLink[] = [];
     for (const query of queries) {
-      const hits = await adapter.search(query).catch(() => []);
+      diag.queries += 1;
+      let hits: OpenHostHit[];
+      try {
+        hits = await adapter.search(query);
+      } catch (error) {
+        // v3.6.2 — a refusal is a VERDICT, not an empty result. The
+        // report has to say `http=403` / `net` / `json`, otherwise every
+        // failure looks like "the site has nothing" and we tune the wrong
+        // thing for a release.
+        diag.error = shortVerdict(error);
+        continue;
+      }
       if (!hits.length) continue;
+      diag.hits += hits.length;
       const pick = pickOpenHostHit(hits, meta, names);
       if (!pick) continue;
-      const stream = await adapter.resolve(pick).catch(() => null);
-      if (!stream) continue;
+      diag.matched = true;
+      let stream: OpenHostStream | null = null;
+      try {
+        stream = await adapter.resolve(pick);
+      } catch (error) {
+        diag.error = shortVerdict(error);
+        continue;
+      }
+      if (!stream) {
+        diag.error = diag.error ?? 'no-stream';
+        continue;
+      }
+      diag.resolved = true;
       emitted.push({
         source: adapter.id,
         sourceName: adapter.name,

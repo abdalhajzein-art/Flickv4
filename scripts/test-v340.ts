@@ -35,6 +35,7 @@ import {
 import {
   pickOpenHostHit,
   secondsFromText,
+  shortVerdict,
 } from '../src/providers/arabic/gates';
 import { readFileSync } from 'node:fs';
 import { synthesizeEpisodes } from '../src/utils/episodeFallback';
@@ -444,6 +445,11 @@ block('open host gate', () => {
   ok('duration mm:ss', secondsFromText('(1:02:03)') === 3723);
   ok('duration m:ss', secondsFromText('[42:10]') === 2530);
   ok('duration absent', secondsFromText('باب الحارة') === null);
+  // v3.6.2 — failure CLASSES must stay distinguishable in one line.
+  ok('net verdict', shortVerdict(new Error('Network request failed')) === 'net');
+  ok('http verdict', shortVerdict(new Error('http=403')) === 'http=403');
+  ok('json verdict', shortVerdict(new Error('json(<html')) === 'json(<html');
+  ok('unknown verdict', shortVerdict(null) === 'null');
 });
 
 // --------------------------------------------- 3e. fleet WIRING (structural)

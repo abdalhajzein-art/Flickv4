@@ -8,6 +8,7 @@ import { Pressable } from '@/components/ui/pressable';
 import { t } from '@/src/i18n';
 import { providerDisplayName } from '@/src/providers/strategy';
 import { getYoutubeTrace } from '@/src/providers/arabic/youtube';
+import { getOpenHostDiagnostics } from '@/src/providers/arabic/openHosts';
 import type { ProviderProgress } from '@/src/providers/registry';
 
 interface SourceDiagnosticsProps {
@@ -35,6 +36,11 @@ export const SourceDiagnostics = ({
   context,
 }: SourceDiagnosticsProps) => {
   const trace = getYoutubeTrace();
+  // v3.6.2 — one verdict per open host. `Archive.org: 0` used to be the
+  // whole story; `Archive.org: 0 (q=3 hits=12 matched=0)` says the site
+  // answered and the GATES rejected, while `(err=net)` says the request
+  // never left the phone. Different bugs, same zero.
+  const openHosts = getOpenHostDiagnostics();
 
   const providerLine = useMemo(
     () =>
@@ -104,6 +110,18 @@ export const SourceDiagnostics = ({
       trace
         ? `youtube.results=${trace.results} matched=${trace.matched} extracted=${trace.extractOk}/${trace.extractTried} inPage=${trace.inPageSearches}/${trace.inPageResults}`
         : null,
+      openHosts.length
+        ? `openHosts: ${openHosts
+            .map(
+              (host) =>
+                `${host.name}[q=${host.queries} hits=${host.hits} matched=${
+                  host.matched ? 1 : 0
+                } resolved=${host.resolved ? 1 : 0}${
+                  host.error ? ` err=${host.error}` : ''
+                }]`,
+            )
+            .join(' · ')}`
+        : null,
       trace?.mint ? `youtube.mint: ${trace.mint}` : null,
       trace?.mintLast ? `youtube.mintLast: ${trace.mintLast}` : null,
       trace?.tokenless ? `youtube.tokenless: ${trace.tokenless}` : null,
@@ -124,6 +142,18 @@ export const SourceDiagnostics = ({
         <Text size="xs" className="text-muted-foreground">
           {t('src.diag.providers')}: {providerLine || '—'}
         </Text>
+        {openHosts.map((host) => (
+          <Text
+            key={host.id}
+            size="xs"
+            className="text-muted-foreground"
+          >
+            {`${host.name}: ${host.resolved ? '✓' : String(host.hits)}` +
+              ` · q=${host.queries} hits=${host.hits}` +
+              ` matched=${host.matched ? 1 : 0}` +
+              (host.error ? ` · ${host.error}` : '')}
+          </Text>
+        ))}
         <Text size="xs" className="text-muted-foreground">
           {youtubeLine}
         </Text>
