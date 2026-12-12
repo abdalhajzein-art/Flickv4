@@ -38,6 +38,7 @@ import {
   parseTitleHints,
   seasonDigitAfterName,
 } from '../tmdbBridge';
+import { searchYouTube } from './youtube';
 import type { TmdbMeta } from '../types';
 
 /** One video row as Invidious' search returns it. */
@@ -150,8 +151,31 @@ export const episodesFromTitles = (
   return catalog.map((episode) => episode.number);
 };
 
-/** Which mirror to ask (the same ladder the player uses). */
+/** Which mirror to ask (the SECONDARY lane now — see discoverShowCatalog). */
 const searchBases = (): string[] => ['https://yt.chocolatemoo53.com'];
+
+/**
+ * v3.7.8 — THE DISCOVERY LANE ORDER, field-evidence-driven:
+ *
+ *   LANE 1 — the app's OWN YouTube search (innertube + HTML, the same
+ *     functions the player lane uses). The ليل field report proved this
+ *     lane healthy ON THE USER'S DEVICE (results=40) while the Invidious
+ *     mirror answered http=500 from the same network — a discovery wired
+ *     to the mirror alone can never fill بقعة ضوء's seasons there.
+ *   LANE 2 — the Invidious mirror search (kept: it answers 200 with the
+ *     same rows from other networks, and one of the two lanes dying must
+ *     not empty the picker).
+ */
+const rowsFromAppSearch = (
+  videos: { videoId: string; title: string; channel: string; durationSec: number }[],
+): MirrorSearchRow[] =>
+  videos.map((v) => ({
+    type: 'video',
+    videoId: v.videoId,
+    title: v.title,
+    lengthSeconds: v.durationSec,
+    author: v.channel,
+  }));
 
 /** In-memory catalog cache: one show = one network round per session. */
 const catalogCache = new Map<
@@ -234,12 +258,16 @@ const queriesForShow = (meta: TmdbMeta): string[] => {
 };
 
 /**
- * Ask a mirror's search endpoint for the show's whole catalog. Best effort:
- * any failure is an empty list, never an exception into a screen.
+ * Ask the lanes for the show's whole catalog. Best effort: any failure is
+ * an empty list, never an exception into a screen.
+ *
+ * v3.7.8 — renamed from discoverCatalogViaMirror (the mirror is now the
+ * SECOND lane; the app's own innertube search is the first). The old name
+ * stays exported as an alias so every caller keeps working.
  */
-export const discoverCatalogViaMirror = async (
+export const discoverShowCatalog = async (
   meta: TmdbMeta,
-  timeoutMs = 6_000,
+  timeoutMs = 8_000,
   maxPages = 3,
 ): Promise<DiscoveredEpisode[]> => {
   if (!isArabicName(nameCandidates(meta)[0])) return [];
@@ -247,48 +275,68 @@ export const discoverCatalogViaMirror = async (
   const cached = catalogCache.get(key);
   if (cached && Date.now() - cached.at < CACHE_TTL_MS) return cached.episodes;
 
+  const queries = queriesForShow(meta);
+
+  // LANE 1 — the app's own search (innertube → HTML; no WebView lane, no
+  // mint dependency). ~20 rows per query, no paging needed for a picker.
   const rows: MirrorSearchRow[] = [];
   let best = 0;
-  for (const base of searchBases()) {
-    for (const query of queriesForShow(meta)) {
-      for (let page = 1; page <= maxPages; page += 1) {
-        try {
-          const res = await http(
-            `${base}/api/v1/search?q=${encodeURIComponent(query)}&type=video&page=${page}`,
-            { headers: { Accept: 'application/json' }, timeoutMs },
-          );
-          if (!res.ok) break;
-          const parsed = JSON.parse(res.text) as MirrorSearchRow[];
-          if (!Array.isArray(parsed) || !parsed.length) break;
-          rows.push(...parsed);
-        } catch {
-          break;
-        }
-        // Stop paging the moment a page adds nothing: YouTube's relevance
-        // list flattens out after the channel's own uploads, and every
-        // further page is a request the user waits for.
-        const found = catalogFromRows(rows, meta).length;
-        if (page > 1 && found <= best) break;
-        best = found;
-      }
-      // One query that already carries a season's worth of episodes is
-      // enough — the extra spellings exist to rescue shows whose primary
-      // name never surfaces («بكرا أحلى» vs «بكرا احلى»).
-      if (best >= 15) break;
-    }
-    if (best) break;
+  for (const query of queries) {
+    const videos = await searchYouTube(query).catch(() => []);
+    rows.push(...rowsFromAppSearch(videos));
+    // One query that already carries a season's worth of episodes is
+    // enough — the extra spellings exist to rescue shows whose primary
+    // name never surfaces («بكرا أحلى» vs «بكرا احلى»).
+    const found = catalogFromRows(rows, meta).length;
+    best = Math.max(best, found);
+    if (best >= 15) break;
   }
-  const episodes = catalogFromRows(rows, meta);
+  let episodes = catalogFromRows(rows, meta);
+
+  // LANE 2 — the mirror search, only when lane 1 proved nothing.
+  if (!episodes.length) {
+    const mirrorRows: MirrorSearchRow[] = [];
+    let mirrorBest = 0;
+    for (const base of searchBases()) {
+      for (const query of queries) {
+        for (let page = 1; page <= maxPages; page += 1) {
+          try {
+            const res = await http(
+              `${base}/api/v1/search?q=${encodeURIComponent(query)}&type=video&page=${page}`,
+              { headers: { Accept: 'application/json' }, timeoutMs },
+            );
+            if (!res.ok) break;
+            const parsed = JSON.parse(res.text) as MirrorSearchRow[];
+            if (!Array.isArray(parsed) || !parsed.length) break;
+            mirrorRows.push(...parsed);
+          } catch {
+            break;
+          }
+          const found = catalogFromRows(mirrorRows, meta).length;
+          if (page > 1 && found <= mirrorBest) break;
+          mirrorBest = Math.max(mirrorBest, found);
+        }
+        if (mirrorBest >= 15) break;
+      }
+      if (mirrorBest) break;
+    }
+    episodes = catalogFromRows(mirrorRows, meta);
+  }
+
   if (episodes.length) catalogCache.set(key, { at: Date.now(), episodes });
   return episodes;
 };
 
+/** v3.7.8 — the previous name, kept as an alias (the callers' import sites
+ * are unchanged; the mirror is one of the two lanes inside now). */
+export const discoverCatalogViaMirror = discoverShowCatalog;
+
 /** v3.7.3 API kept: the episode numbers for one season. */
 export const discoverEpisodesViaMirror = async (
   meta: TmdbMeta,
-  timeoutMs = 6_000,
+  timeoutMs = 8_000,
 ): Promise<number[]> => {
-  const catalog = await discoverCatalogViaMirror(meta, timeoutMs);
+  const catalog = await discoverShowCatalog(meta, timeoutMs);
   return catalog
     .filter((episode) => meta.season == null || episode.season === meta.season)
     .map((episode) => episode.number);

@@ -8,6 +8,7 @@ import { Pressable } from '@/components/ui/pressable';
 import { t } from '@/src/i18n';
 import { providerDisplayName } from '@/src/providers/strategy';
 import { getYoutubeTrace } from '@/src/providers/arabic/youtube';
+import { getArabseedTrace } from '@/src/providers/arabic/arabseed';
 import { getOpenHostDiagnostics } from '@/src/providers/arabic/openHosts';
 import type { ProviderProgress } from '@/src/providers/registry';
 
@@ -36,11 +37,28 @@ export const SourceDiagnostics = ({
   context,
 }: SourceDiagnosticsProps) => {
   const trace = getYoutubeTrace();
+  // v3.7.8 — the عرب سيد lane's own counters (search / match / watch /
+  // links + WHICH host answered): «عرب سيد: 0» was the whole story in the
+  // ليل report while the same chain answers 2 links from other networks —
+  // the next report carries the reason with it.
+  const arabseed = getArabseedTrace();
   // v3.6.2 — one verdict per open host. `Archive.org: 0` used to be the
   // whole story; `Archive.org: 0 (q=3 hits=12 matched=0)` says the site
   // answered and the GATES rejected, while `(err=net)` says the request
   // never left the phone. Different bugs, same zero.
   const openHosts = getOpenHostDiagnostics();
+
+  const arabseedLine = useMemo(() => {
+    if (!arabseed) return null;
+    const bits = [
+      arabseed.search ? `search=${arabseed.search}` : null,
+      arabseed.searchHost ? `host=${arabseed.searchHost}` : null,
+      `matched=${arabseed.matched}`,
+      arabseed.watch ? `watch=${arabseed.watch}` : null,
+      `links=${arabseed.links}`,
+    ].filter(Boolean);
+    return `arabseed: ${bits.join(' ')}`;
+  }, [arabseed]);
 
   const providerLine = useMemo(
     () =>
@@ -156,9 +174,10 @@ export const SourceDiagnostics = ({
       trace && trace.extractOk === 0 && /LOGIN_REQUIRED/.test(trace.tokenless ?? '')
         ? 'verdict: youtube demands sign-in for this video on every client (bot check)'
         : null,
+      arabseedLine,
     ].filter(Boolean);
     return lines.join('\n');
-  }, [context, providerLine, trace]);
+  }, [context, providerLine, trace, arabseedLine]);
 
   const share = () => {
     void Share.share({ message: report }).catch(() => {});
@@ -189,6 +208,11 @@ export const SourceDiagnostics = ({
         <Text size="xs" className="text-muted-foreground">
           {youtubeLine}
         </Text>
+        {arabseedLine ? (
+          <Text size="xs" className="text-muted-foreground">
+            {arabseedLine}
+          </Text>
+        ) : null}
         {trace ? (
           <>
             <Text size="xs" className="text-muted-foreground">

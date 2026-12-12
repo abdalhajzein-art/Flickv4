@@ -25,7 +25,12 @@ import { loadExtractor } from '../extractors';
 import { inferLinkType } from '../types';
 import { cleanArabicTitle } from './shared';
 
+/** v3.7.8 — the site answers on BOTH hosts (hrefs in the cards point at
+ * the bare domain). `m.` stays primary; the bare domain is the fallback
+ * for networks where the mobile host specifically dies (the ليل report:
+ * search answered fine from another network but the device got 0). */
 const MAIN_URL = 'https://m.myseed.tv';
+const FALLBACK_URL = 'https://myseed.tv';
 
 const getInt = (text: string): number | null => {
   const m = /\d+/.exec(text);
@@ -34,6 +39,84 @@ const getInt = (text: string): number | null => {
 
 /** Read the runtime base URL (remoteConfig can swap it without a release). */
 const base = (): string => arabseedProvider.mainUrl || MAIN_URL;
+
+/**
+ * v3.7.8 — THE ARABSEED TRACE (the ليل field report's blind spot).
+ *
+ * The source report read «عرب سيد: 0» with no other line for the lane —
+ * while the very same chain, run from another network, answers 42 cards
+ * and 2 playable links for the same episode. A zero with no "why" cannot
+ * be acted on. The counters below are all free (state the lane already
+ * passes through) and the source report renders them (SourceDiagnostics),
+ * so the NEXT report says which of the three phases died on the device:
+ * the search page (net/host), the match (results exist, all rejected), or
+ * the watch page (`watch=net|empty-grid`) — and `host` names WHICH of
+ * the two hosts answered, since the fallback exists precisely because
+ * one of them can be dead on a given network.
+ */
+export interface ArabseedTrace {
+  at: number;
+  /** The query whose search last ran. */
+  query: string | null;
+  /** Which host answered the search (m.myseed.tv / myseed.tv). */
+  searchHost: string | null;
+  /** `ok:N` · `empty` · `http=N` · `net` — the search page's verdict. */
+  search: string | null;
+  /** Candidates the matcher accepted (gated ≥55). */
+  matched: number;
+  /** The watch page's verdict: `ok` · `net` · `empty-grid`. */
+  watch: string | null;
+  /** Links the lane actually emitted. */
+  links: number;
+}
+
+let arabseedTrace: ArabseedTrace = {
+  at: 0,
+  query: null,
+  searchHost: null,
+  search: null,
+  matched: 0,
+  watch: null,
+  links: 0,
+};
+
+export const getArabseedTrace = (): ArabseedTrace | null =>
+  arabseedTrace.at ? arabseedTrace : null;
+
+/** The registry records the matcher's verdict (findProviderMatches runs
+ * in tmdbBridge, which must not import provider modules). */
+export const setArabseedMatched = (count: number): void => {
+  trace({ matched: count });
+};
+
+const trace = (patch: Partial<ArabseedTrace>): void => {
+  arabseedTrace = { ...arabseedTrace, ...patch, at: Date.now() };
+};
+
+/** One search page across BOTH hosts — the first that answers wins. */
+const searchPage = async (
+  path: string,
+): Promise<{ text: string; host: string } | null> => {
+  for (const host of [base(), FALLBACK_URL]) {
+    try {
+      const page = await httpGet(`${host}${path}`, {
+        referer: host,
+        // v3.7.8 — 12s (was 30): the strict wave order means a hanging
+        // search page now stalls the WHOLE walk alone; the healthy site
+        // answers in 1-3s, and 12s is already 4-10× that.
+        timeoutMs: 12_000,
+      });
+      if (page.ok && page.text) {
+        trace({ searchHost: new URL(page.url || `${host}${path}`).host });
+        return { text: page.text, host: new URL(page.url || `${host}${path}`).host };
+      }
+      trace({ search: `http=${page.status}` });
+    } catch {
+      trace({ search: 'net' });
+    }
+  }
+  return null;
+};
 
 /** Base64 (URL-safe tolerant) decode of the `myseed.pics/vid/?id=` redirects. */
 const decodeIdParam = (id: string): string | null => {
@@ -195,23 +278,28 @@ export const arabseedProvider: Provider = {
     // rejected every other season. Season cards + the existing episode
     // cards give the matcher both shapes; parseTitleHints scores the season
     // markers and the right season's card wins.
+    // v3.7.8 — the pages run through searchPage (both hosts, 12s budget)
+    // and the lane's trace records the verdict.
     const q = encodeURIComponent(query);
+    // A new resolution starts at its search: reset the per-run fields so
+    // counters from a previous episode never bleed into this report.
+    trace({ query, search: null, searchHost: null, matched: 0, links: 0, watch: null });
     const pages = await Promise.all([
-      httpGet(`${base()}/find/?word=${q}`, { referer: base(), timeoutMs: 30_000 }),
-      httpGet(`${base()}/find/?word=${q}&type=series`, {
-        referer: base(),
-        timeoutMs: 30_000,
-      }).catch(() => null),
+      searchPage(`/find/?word=${q}`),
+      searchPage(`/find/?word=${q}&type=series`).catch(() => null),
     ]);
     const out: ProviderSearchResult[] = [];
     for (const page of pages) {
-      if (!page || !page.ok) continue;
+      if (!page) continue;
       const root = parse(page.text);
       for (const { a } of collectAnchors(root)) {
         const hit = toSearchResult(a);
         if (hit) out.push(hit);
       }
     }
+    trace({
+      search: out.length ? `ok:${out.length}` : (arabseedTrace.search ?? 'empty'),
+    });
     const seen = new Set<string>();
     return out.filter((r) => {
       const key = r.url.replace(/\/?$/, '');
@@ -264,9 +352,22 @@ export const arabseedProvider: Provider = {
   },
 
   async loadLinks(url, onLink) {
+    // Every emission from THIS lane counts into the trace — native
+    // cdn.makeup files and the extractor family alike.
+    const emit = (link: Parameters<typeof onLink>[0]): void => {
+      trace({ links: arabseedTrace.links + 1 });
+      onLink(link);
+    };
     const watchUrl = `${url.replace(/\/+$/, '')}/watch/`;
-    const page = await httpGet(watchUrl, { referer: url, timeoutMs: 30_000 });
-    const root = parse(page.text);
+    let root: ReturnType<typeof parse>;
+    try {
+      const page = await httpGet(watchUrl, { referer: url, timeoutMs: 15_000 });
+      root = parse(page.text);
+      trace({ watch: 'ok' });
+    } catch {
+      trace({ watch: 'net' });
+      return;
+    }
 
     // v2.6.41: emit the NATIVE /vids.php server first — its cdn.makeup
     // MP4s are the site's most stable links (verified 200, no token).
@@ -274,6 +375,7 @@ export const arabseedProvider: Provider = {
     // what the user sees. But resolving native first means its quality
     // lands in the list even when a slow embed extractor times out.
     const serverNodes = root.querySelectorAll('li[data-link]');
+    if (!serverNodes.length) trace({ watch: 'empty-grid' });
     const nativeFirst = (a: ParsedElement, b: ParsedElement) => {
       const aNative =
         (a.getAttribute('data-direct-arabseed') === '1' ? 1 : 0) +
@@ -307,7 +409,7 @@ export const arabseedProvider: Provider = {
           try {
             const srcPage = await httpGet(absolute, {
               referer: watchUrl,
-              timeoutMs: 30_000,
+              timeoutMs: 12_000,
             });
             let src = parse(srcPage.text)
               .querySelector('source')?.getAttribute('src');
@@ -318,14 +420,14 @@ export const arabseedProvider: Provider = {
               if (gateway && /^https?:\/\//.test(gateway.replace(/&amp;/g, '&'))) {
                 const gPage = await httpGet(gateway.replace(/&amp;/g, '&'), {
                   referer: absolute,
-                  timeoutMs: 30_000,
+                  timeoutMs: 10_000,
                 });
                 src = parse(gPage.text)
                   .querySelector('source')?.getAttribute('src');
               }
             }
             if (src && /^https?:\/\//.test(src)) {
-              onLink({
+              emit({
                 source: 'arabseed',
                 name: `MySeed · ${label}`,
                 url: src,
@@ -354,7 +456,7 @@ export const arabseedProvider: Provider = {
           if (decoded) embedUrl = decoded;
         }
         if (!/^https?:\/\//.test(embedUrl)) return;
-        await loadExtractor(embedUrl, watchUrl, onLink);
+        await loadExtractor(embedUrl, watchUrl, emit);
       }),
     );
 

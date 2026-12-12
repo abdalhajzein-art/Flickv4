@@ -185,9 +185,21 @@ export const useSeasonEpisodes = (
   const load = useCallback(async () => {
     if (seasonNumber == null) return;
     setLoading(true);
+    // v3.7.8 — a TMDB season fetch that FAILS no longer skips the
+    // discovery lane. شيفون is the case that proved the gap: TMDB
+    // mis-typed the series as a 2011 film, so the season endpoint 404s
+    // and the old code fell straight into the generic-name synthesis —
+    // every real episode sat on YouTube while the list read «الحلقة 1…2…3»
+    // with no titles and no stills. A failed fetch is now just an EMPTY
+    // TMDB list: thin, and the discovery lane gets its chance.
+    let tmdbEpisodes: Episode[] = [];
     try {
       const data = await TMDBService.getSeasonDetails(tvId, seasonNumber);
-      const tmdbEpisodes = data.episodes ?? [];
+      tmdbEpisodes = data.episodes ?? [];
+    } catch {
+      // no season payload for this id — the gates below decide what fills it
+    }
+    try {
       const nameFor = (n: number) => t('episodes.fallbackName', { n });
       // A list is "thin" when TMDB returned nothing usable, or fewer
       // episodes than the season is known to have — a single episode is

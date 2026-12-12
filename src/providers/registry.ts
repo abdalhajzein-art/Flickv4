@@ -13,6 +13,7 @@
 
 import { hydrateCookieJar } from './http';
 import { arabicProviders } from './arabic';
+import { setArabseedMatched } from './arabic/arabseed';
 import { englishProviders } from './english';
 import { getFlixQuestProviders } from './english/flixquest';
 import { getEmbedServerProviders } from './embedServers';
@@ -356,6 +357,9 @@ export const resolveAllLinks = async (
       // the same search results.
       setStatus('searching');
       const matches = await findProviderMatches(meta, [provider]);
+      // v3.7.8 — the arabseed lane's trace (the «عرب سيد: 0» blind spot:
+      // the report now says whether search, match or the watch page died).
+      if (provider.id === 'arabseed') setArabseedMatched(matches.length);
       if (!matches.length) {
         setStatus('done'); // No results is a normal outcome, not an error.
         return;
@@ -387,8 +391,9 @@ export const resolveAllLinks = async (
     }
   };
 
-  // v3.7.1 — back to TWO waves for Arabic (sites → YouTube); three for
-  // foreign content (vidrock → embeds → open hosts).
+  // v3.7.8 — the walk IS the user's order: عرب سيد (1) → Dailymotion (2) →
+  // YouTube (3), each lane strictly alone, each ending the walk the moment
+  // it answers a healthy link (the gate law below).
   const waves: StrategyWave[] = [1, 2, 3];
   let walkEndedHealthy = false;
   for (const wave of waves) {
@@ -407,12 +412,17 @@ export const resolveAllLinks = async (
       let healthy: ExtractorLink | null = null;
       // v2.8.0 — up to THREE probe rounds before opening the next wave:
       // a slow-first-byte CDN (measured live: cold edge ~1s, congested
-      // paths >4.5s on Arab ISPs) must not start the expensive YouTube
-      // wave for content the sites serve. Probe TIMEOUTS are never
+      // paths >4.5s on Arab ISPs) must not start the expensive next wave
+      // for content the sites serve. Probe TIMEOUTS are never
       // verdict-cached (linkHealth), so later rounds re-verdict them
       // from the wire; definitive corpses answer instantly from the
       // 60s cache and cost nothing but the small delays.
-      for (const delayMs of [0, 2_200, 4_500]) {
+      // v3.7.8 — the gaps tightened (2.2/4.5s → 1.5/3s): the strict
+      // priority order made every wave transition user-visible, and the
+      // field report called exactly that out («التبديل بين الموجات
+      // الثلاث بطيء جداً»). The retries still give a slow CDN its second
+      // and third chance before the next lane is paid for.
+      for (const delayMs of [0, 1_500, 3_000]) {
         if (delayMs) {
           await new Promise((r) => setTimeout(r, delayMs));
         }

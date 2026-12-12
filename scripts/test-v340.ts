@@ -279,9 +279,17 @@ block('FOCUS strategy routing', () => {
   const ar = tvMeta({ originalLanguage: 'ar' });
   ok('arabic detected', isArabicOriginContent(ar));
   ok('arabseed wave 1', strategyWaveFor(provider('arabseed'), true) === 1);
-  ok('dailymotion wave 1', strategyWaveFor(provider('dailymotion'), true) === 1);
-  // v3.7.1 — the user's rule: THREE sources for Arabic, in this order.
-  ok('youtube wave 2 (second source)', strategyWaveFor(provider('youtube'), true) === 2);
+  // v3.7.8 — THE USER'S ORDER, verbatim: «دائماً الأولوية بالبحث عرب سيد،
+  // بعدها ديلي موشن، بعدها يوتيوب» — each lane strictly alone, one wave each.
+  ok('dailymotion wave 2', strategyWaveFor(provider('dailymotion'), true) === 2);
+  ok('youtube wave 3 (last resort)', strategyWaveFor(provider('youtube'), true) === 3);
+  ok(
+    'the priority order is real (arabseed < dailymotion < youtube)',
+    (strategyWaveFor(provider('arabseed'), true) ?? 9) <
+      (strategyWaveFor(provider('dailymotion'), true) ?? 9) &&
+      (strategyWaveFor(provider('dailymotion'), true) ?? 9) <
+        (strategyWaveFor(provider('youtube'), true) ?? 9),
+  );
   ok('mycima skipped for arabic', strategyWaveFor(provider('mycima'), true) === null);
   ok('vidrock skipped for arabic', strategyWaveFor(provider('vidrock'), true) === null);
   ok(
@@ -331,7 +339,7 @@ block('FOCUS strategy routing', () => {
   ok('mycima skipped for foreign', strategyWaveFor(provider('mycima'), false) === null);
   ok('youtube budget 120s', providerTimeoutMs(provider('youtube')) === 120_000);
   ok('dailymotion budget 60s', providerTimeoutMs(provider('dailymotion')) === 60_000);
-  ok('fleet budget 45s', providerTimeoutMs(provider('arabseed')) === 45_000);
+  ok('arabseed budget 25s (strict wave 1 alone)', providerTimeoutMs(provider('arabseed')) === 25_000);
   ok('display name arabseed', providerDisplayName('arabseed') === 'عرب سيد');
   ok('display name embed', providerDisplayName('embed:rive') === 'rive');
   ok('display name override wins', providerDisplayName('x', 'مخصص') === 'مخصص');

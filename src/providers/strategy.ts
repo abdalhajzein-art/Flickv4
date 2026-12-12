@@ -118,31 +118,38 @@ export const isExternalServerProvider = (provider: Provider): boolean =>
  * Foreign content keeps vidrock first and gains the same embed wave as a
  * fallback instead of ending with "no sources".
  */
+/**
+ * v3.7.8 — THE USER'S ORDER, VERBATIM (2026-12-13):
+ * «دائماً الأولوية بالبحث عرب سيد، بعدها ديلي موشن، بعدها يوتيوب».
+ *
+ * The 3.7.x table ran عرب سيد and Dailymotion as ONE parallel wave, so
+ * the walk waited for the SLOWER of the two before its gate could end
+ * anything — the field complaint «التبديل بين الموجات الثلاث بطيء جداً».
+ * The lanes are now STRICTLY SEQUENTIAL, each in its own wave, in exactly
+ * the order the user dictated:
+ *
+ *   WAVE 1 — عرب سيد ALONE. When it answers a healthy link the walk ends
+ *     right there: the two proven-fast official lanes never burn each
+ *     other's clock again.
+ *   WAVE 2 — Dailymotion ALONE (only when عرب سيد ended with zero healthy
+ *     links).
+ *   WAVE 3 — YouTube (only when Dailymotion also ended empty — the
+ *     last-resort law, unchanged).
+ *
+ * Foreign content is unchanged: vidrock → embed fleet → open hosts.
+ */
 export const strategyWaveFor = (
   provider: Provider,
   isArabicContent: boolean,
 ): StrategyWave | null => {
   if (isArabicContent) {
-    // v3.7.1 — THE USER'S RULE (2026-12-12): Arabic content is served by
-    // exactly THREE sources, in this order, and nothing else.
-    //
-    //   WAVE 1 — عرب سيد + Dailymotion: the two lanes that have actually
-    //     produced playable links in the field.
-    //   WAVE 2 — YouTube (the bridge) for the rights-holder uploads the
-    //     sites do not carry.
-    //
-    // Everything the 3.5–3.6 releases added for Arabic is now SKIPPED:
-    // the TMDB-keyed embed fleet (`error` on every title, six reports), the
-    // open hosts (`hits=0` / `no-anchors` / 404 / unrelated letsplays),
-    // mycima (0 every time). They stay registered for FOREIGN content,
-    // where they are still the only fallback, and the diagnostics that
-    // measured them stay in the code so the decision is re-testable.
     switch (provider.id) {
       case 'arabseed':
-      case 'dailymotion':
         return 1;
-      case 'youtube':
+      case 'dailymotion':
         return 2;
+      case 'youtube':
+        return 3;
       default:
         return null;
     }
@@ -179,6 +186,15 @@ export const providerTimeoutMs = (provider: Provider): number => {
       return 120_000;
     case 'dailymotion':
       return 60_000;
+    case 'arabseed':
+      // v3.7.8 — the STRICT-priority era's own budget. عرب سيد now runs
+      // ALONE in wave 1, so a hanging site stalls the WHOLE walk until
+      // its budget dies (the «التبديل بطيء جداً» complaint's other half).
+      // A healthy m.myseed.tv answers its /find/ page in ~1-3s and the
+      // watch page in ~1-2s; 25s is already ~10× the healthy path — a
+      // dead/hanging path now fails in 25s instead of 45s before
+      // Dailymotion gets its turn.
+      return 25_000;
     default:
       return 45_000;
   }

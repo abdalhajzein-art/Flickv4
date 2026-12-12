@@ -81,6 +81,7 @@ import {
   isMovie,
   type Episode,
   type MediaItem,
+  type Movie,
   type MovieDetails,
   type TVShowDetails,
   type VideoResult,
@@ -202,7 +203,24 @@ export const DetailScreen = ({
     item.id,
     showTitle,
     altTitles,
-    !movie && transitionSettled,
+    // v3.7.8 — movies run it TOO: شيفون is a series TMDB mis-typed as a
+    // 2011 film, and the episodes exist only on YouTube. The internal
+    // Arabic-name gate keeps the cost off non-Arabic movies.
+    transitionSettled,
+  );
+
+  /**
+   * v3.7.8 — a MOVIE the YouTube discovery proves is really a SERIES
+   * (≥2 titled, full-length episode uploads). شيفون's case exactly: TMDB
+   * carries only the 2011 film entry, the series' episodes are on
+   * YouTube under «مسلسل شيفون ـ الحلقة N» — the page now gains the
+   * episodes tab instead of leaving the show episode-less.
+   */
+  const movieSeries = useMemo(
+    () =>
+      !!movie &&
+      Object.values(youtubeCounts).reduce((sum, n) => sum + Math.max(n, 1), 0) >= 2,
+    [movie, youtubeCounts],
   );
 
   /**
@@ -211,7 +229,24 @@ export const DetailScreen = ({
    * episode-less while every episode sat on YouTube.
    */
   const allSeasons = useMemo(() => {
-    if (movie || !extraSeasons.length) return seasons;
+    if (movie) {
+      // v3.7.8 — a movie the discovery proved is a series: the season
+      // list comes from the DISCOVERED counts alone (a movie meta has no
+      // TMDB seasons at all — the useDetailData hook returns []).
+      if (!movieSeries) return seasons;
+      return Object.keys(youtubeCounts)
+        .map(Number)
+        .filter((season) => season > 0)
+        .sort((a, b) => a - b)
+        .map((season) => ({
+          id: -(1000 + season),
+          season_number: season,
+          name: String(season),
+          episode_count: youtubeCounts[season] ?? 0,
+          poster_path: null,
+        }));
+    }
+    if (!extraSeasons.length) return seasons;
     const known = new Set(seasons.map((season) => season.season_number));
     const missing = extraSeasons
       .filter((season) => !known.has(season))
@@ -227,7 +262,7 @@ export const DetailScreen = ({
           (a, b) => a.season_number - b.season_number,
         )
       : seasons;
-  }, [movie, seasons, extraSeasons, youtubeCounts]);
+  }, [movie, movieSeries, seasons, extraSeasons, youtubeCounts]);
 
   // v3.4.1 — the season's `episode_count` completes the list when TMDB's
   // season payload is incomplete/empty (بقعة ضوء).
@@ -268,10 +303,20 @@ export const DetailScreen = ({
   }, [item.id, movie, transitionSettled]);
 
   useEffect(() => {
-    if (!movie && allSeasons.length && selectedSeason == null) {
+    if (allSeasons.length && selectedSeason == null) {
+      // v3.7.8 — covers the movieSeries case too (its seasons come from
+      // the discovery, not TMDB).
       setSelectedSeason(allSeasons[0].season_number);
     }
-  }, [movie, allSeasons, selectedSeason]);
+  }, [movie, movieSeries, allSeasons, selectedSeason]);
+
+  // v3.7.8 — شيفون's page opens on the trailer tab (it IS a movie in
+  // TMDB); when the discovery lands and proves the series, land the user
+  // on the episodes tab — the reason they opened the page. Runs once.
+  useEffect(() => {
+    if (movieSeries && tab === 'trailers') setTab('episodes');
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [movieSeries]);
 
   const year = (() => {
     const d = getReleaseDate(item);
@@ -327,8 +372,23 @@ export const DetailScreen = ({
     episode?: number;
     label?: string;
   }) => {
+    // v3.7.8 — a movieSeries episode plays as TV: the discovered rows
+    // belong to a SERIES («مسلسل شيفون ـ الحلقة N»), so the player must
+    // build an episode-shaped meta — عرب سيد «شيفون الحلقة N», the
+    // YouTube episode queries, the lot. A shallow clone in TVShow shape
+    // is exactly that; everything else (id/overview/art) is real TMDB data.
+    let playItem: MediaItem = item;
+    if (movieSeries && opts?.season != null) {
+      const movie = item as Movie;
+      playItem = {
+        ...movie,
+        media_type: 'tv',
+        name: movie.title,
+        first_air_date: movie.release_date,
+      };
+    }
     navigation.navigate('Player', {
-      item,
+      item: playItem,
       title: opts?.label ?? getTitle(item),
       season: opts?.season,
       episode: opts?.episode,
@@ -345,7 +405,7 @@ export const DetailScreen = ({
   // chosen episode directly.
   const playDefault = () =>
     play(
-      !movie && selectedSeason != null && firstEpisode
+      (!movie || movieSeries) && selectedSeason != null && firstEpisode
         ? {
             season: selectedSeason,
             episode: firstEpisode.episode_number,
@@ -896,7 +956,7 @@ export const DetailScreen = ({
 
         {/* Tabs */}
         <HStack space="lg" className="mt-6 border-b border-border px-4">
-          {!movie && (
+          {(!movie || movieSeries) && (
             <TabButton
               label={tt('detail.episodes')}
               active={tab === 'episodes'}
@@ -928,7 +988,7 @@ export const DetailScreen = ({
             </Center>
           )}
 
-          {!loading && !error && tab === 'episodes' && !movie && (
+          {!loading && !error && tab === 'episodes' && (!movie || movieSeries) && (
             <SeasonEpisodePicker
               seasons={allSeasons}
               seasonCounts={youtubeCounts}

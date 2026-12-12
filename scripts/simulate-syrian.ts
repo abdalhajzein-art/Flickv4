@@ -191,15 +191,17 @@ const main = (): void => {
   }
 
   // ------------------------------------------------------ strategy routing
+  // v3.7.8 — THE USER'S ORDER: عرب سيد (1) → ديلي موشن (2) → يوتيوب (3),
+  // each lane strictly alone in its own wave.
   const routes: Array<[string, boolean, number | null]> = [
     ['arabseed', true, 1],
-    ['dailymotion', true, 1],
+    ['dailymotion', true, 2],
     ['open:archive', true, null],
     ['open:rutube', true, null],
     ['open:okru', true, null],
     ['mycima', true, null],
     ['embed:vidlink', true, null],
-    ['youtube', true, 2],
+    ['youtube', true, 3],
     ['vidrock', false, 1],
     ['embed:vidlink', false, 2],
     ['open:archive', false, 3],
