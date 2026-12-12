@@ -391,6 +391,10 @@ const STRINGS = {
     ar: 'يوتيوب في فترة تهدئة بعد فشلين متتاليين — تُخطّي هذه الجولة.',
     en: 'YouTube is cooling down after two straight mint failures — skipped this pass.',
   },
+  'src.diag.mirror': {
+    ar: 'مسار المرايا (Piped/Invidious): {diag}',
+    en: 'Mirror lane (Piped/Invidious): {diag}',
+  },
   'src.diag.copy': { ar: 'نسخ التقرير', en: 'Copy report' },
   'src.diag.copied': { ar: 'نُسخ التقرير', en: 'Report copied' },
   'src.diag.statusError': { ar: 'خطأ', en: 'error' },

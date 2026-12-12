@@ -62,7 +62,9 @@ export const SourceDiagnostics = ({
     // v3.6.0 — a cooling-down lane reports `results=0` without having
     // searched at all; saying «zero search results» for that is a lie the
     // user already called out («يوتيوب أصابه النعاس»).
-    if (trace.mint === 'cooldown') return t('src.diag.cooldown');
+    if (trace.mint === 'cooldown' && trace.extractOk === 0) {
+      return t('src.diag.cooldown');
+    }
     if (trace.results === 0) return t('src.diag.empty');
     if (trace.matched > 0 && trace.extractOk === 0) {
       return t('src.diag.zeroExtract');
@@ -89,6 +91,11 @@ export const SourceDiagnostics = ({
     if (!trace.mint) return null;
     return t('src.diag.mint', { diag: trace.mint });
   }, [trace]);
+
+  const mirrorLine = useMemo(
+    () => (trace?.mirror ? t('src.diag.mirror', { diag: trace.mirror }) : null),
+    [trace],
+  );
 
   const tokenlessLine = useMemo(
     () =>
@@ -131,6 +138,7 @@ export const SourceDiagnostics = ({
         : null,
       trace?.mint ? `youtube.mint: ${trace.mint}` : null,
       trace?.mintLast ? `youtube.mintLast: ${trace.mintLast}` : null,
+      trace?.mirror ? `youtube.mirror: ${trace.mirror}` : null,
       trace?.tokenless ? `youtube.tokenless: ${trace.tokenless}` : null,
     ].filter(Boolean);
     return lines.join('\n');
@@ -181,6 +189,11 @@ export const SourceDiagnostics = ({
             {mintLine ? (
               <Text size="xs" className="text-muted-foreground">
                 {mintLine}
+              </Text>
+            ) : null}
+            {mirrorLine ? (
+              <Text size="xs" className="text-muted-foreground">
+                {mirrorLine}
               </Text>
             ) : null}
             {tokenlessLine ? (

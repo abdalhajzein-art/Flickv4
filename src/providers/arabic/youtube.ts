@@ -42,6 +42,10 @@
 
 import { http, httpGet } from '../http';
 import {
+  getMirrorDiagnostic,
+  resolveYouTubeViaMirrors,
+} from './ytMirrors';
+import {
   getYouTubeMintDiagnostic,
   inPageSearchStats,
   isYouTubeMintInCooldown,
@@ -490,11 +494,14 @@ export interface YtLaneBudget {
    * 0/14 with 115 matches).
    */
   mintAttempts: number;
+  /** v3.7.0 — Piped/Invidious mirrors (cheap HTTP, server-side token). */
+  allowMirrors: boolean;
 }
 export const newYtLaneBudget = (): YtLaneBudget => ({
   allowTokenless: true,
   allowPotServer: true,
   mintAttempts: 2,
+  allowMirrors: true,
 });
 
 /**
@@ -513,7 +520,21 @@ export const extractYouTubeStream = async (
     if (tokenless) return tokenless;
     lanes.allowTokenless = false;
   }
-  // Lane 2 — the self-hosted bgutil pot server (instant null when
+  // Lane 2 (v3.7.0) — the MIRROR lane: a Piped/Invidious instance that
+  // already holds a PO token resolves the id server-side and hands back a
+  // plain googlevideo URL or HLS manifest. Cheap HTTP, no WebView, no
+  // attestation on this device — the one lane the five field reports were
+  // asking for (`matched=53` with `extracted=0`).
+  if (lanes.allowMirrors) {
+    const mirrored = await resolveYouTubeViaMirrors(videoId);
+    if (mirrored) {
+      return mirrored.type === 'hls'
+        ? { hlsUrl: mirrored.url, mp4Quality: mirrored.quality || 720 }
+        : { mp4Url: mirrored.url, mp4Quality: mirrored.quality || 720 };
+    }
+    lanes.allowMirrors = false;
+  }
+  // Lane 3 — the self-hosted bgutil pot server (instant null when
   // unconfigured; fast + reliable when the user runs one).
   if (lanes.allowPotServer) {
     try {
@@ -662,6 +683,8 @@ export interface YoutubeTrace {
    * without the reason the next report answers nothing.
    */
   mintLast?: string | null;
+  /** v3.7.0 — the mirror lane's verdict (`ok:instance`, `http=…`). */
+  mirror?: string | null;
 }
 
 let lastYoutubeTrace: YoutubeTrace | null = null;
@@ -700,26 +723,12 @@ export const youtubeProvider: TmdbDirectProvider = {
     // accepted by the matcher.
     const names = nameCandidates(meta);
     if (!names.length) return;
-    // v3.5.0 — while the mint is cooling down (two consecutive total
-    // failures), running this lane only burns 30–45s of search before the
-    // same refusal. Report the cooldown and let the walk move on.
-    if (isYouTubeMintInCooldown()) {
-      lastYoutubeTrace = {
-        at: Date.now(),
-        names,
-        queries: [],
-        results: 0,
-        matched: 0,
-        extractTried: 0,
-        extractOk: 0,
-        inPageSearches: 0,
-        inPageResults: 0,
-        mint: 'cooldown',
-        tokenless: null,
-        mintLast: getYouTubeMintDiagnostic(),
-      };
-      return;
-    }
+    // v3.7.0 — a mint cooldown no longer skips the LANE, only the MINT.
+    // The mirror lane (Piped/Invidious) resolves the id server-side and
+    // does not care about our BotGuard budget; skipping the whole lane
+    // because the local mint is unhealthy is what left the field reports
+    // at `results=0` even though search was healthy.
+    const mintCoolingDown = isYouTubeMintInCooldown();
     const showName = names[0];
     const trace: YoutubeTrace = {
       at: Date.now(),
@@ -744,6 +753,7 @@ export const youtubeProvider: TmdbDirectProvider = {
     // disables itself for every later candidate (the mint's outcome is
     // session-constant — re-burning 25-100s per candidate was pure waste).
     const lanes = newYtLaneBudget();
+    if (mintCoolingDown) lanes.mintAttempts = 0;
 
     // Queries: most specific first; old Syrian classics are uploaded as
     // "مسلسل X الحلقة N كاملة" by the production channels.
@@ -891,8 +901,14 @@ export const youtubeProvider: TmdbDirectProvider = {
         // the shared lane budget: only not-yet-failed lanes re-run).
         trace.extractTried += 1;
         const stream = await extractYouTubeStream(video.videoId, lanes);
-        trace.mint = getYouTubeMintDiagnostic();
+        trace.mint = mintCoolingDown
+          ? trace.mint ?? 'cooldown'
+          : getYouTubeMintDiagnostic();
         trace.tokenless = tokenlessDiagnostic;
+        trace.mirror = getMirrorDiagnostic();
+        if (mintCoolingDown && trace.mint === 'cooldown') {
+          trace.mintLast = getYouTubeMintDiagnostic();
+        }
         if (!stream) {
           // v2.7.4 — the v2.7.3 embed fallback is REVERSED: the field
           // verdict is that a WebView playback surface is rejected
