@@ -51,7 +51,9 @@ import {
 } from '../src/providers/strategy';
 import { searchResultsJs } from '../src/providers/arabic/youtubePot';
 import {
+  absolutize,
   parseInvidiousFormats,
+  parseInvidiousInstanceList,
   parsePipedStreams,
   stripIpBinding,
 } from '../src/providers/arabic/ytMirrors';
@@ -582,6 +584,29 @@ block('mirror lane parsing', () => {
     queryEchoRatio(['Телеканал Беларусь 1', 'Новости'], 'ورود في تربة مالحة الحلقة 1') === 0,
   );
   ok('echo empty list', queryEchoRatio([], 'x') === 0);
+
+  // v3.7.2 — the discovery feed decides everything: instances with
+  // api:false answer 401/403 by design (the 3.7.0 report's five failures).
+  const instances = parseInvidiousInstanceList([
+    ['good.example', { api: true, type: 'https', uri: 'https://good.example/' }],
+    ['noapi.example', { api: false, type: 'https', uri: 'https://noapi.example' }],
+    ['onion.example', { api: true, type: 'onion', uri: 'http://x.onion' }],
+    ['good.example', { api: true, type: 'https', uri: 'https://good.example' }],
+  ]);
+  ok('only api-enabled https kept', instances.join() === 'https://good.example');
+  ok('trailing slash trimmed', !instances[0].endsWith('/'));
+
+  // Proxied (local=true) URLs are instance-relative — they must become
+  // absolute before the player sees them.
+  ok(
+    'relative stream absolutized',
+    absolutize('/videoplayback?x=1', 'https://inst.example') ===
+      'https://inst.example/videoplayback?x=1',
+  );
+  ok(
+    'absolute stream untouched',
+    absolutize('https://cdn/x.mp4', 'https://inst.example') === 'https://cdn/x.mp4',
+  );
 });
 
 // --------------------------------------------------- 4. in-page search snippet
