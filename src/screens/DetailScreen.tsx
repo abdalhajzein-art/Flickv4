@@ -174,6 +174,8 @@ export const DetailScreen = ({
     item.id,
     selectedSeason,
     selectedSeasonCount,
+    // v3.7.3 — thin TMDB seasons are completed from YouTube.
+    getTitle(item),
   );
 
   useEffect(() => {
