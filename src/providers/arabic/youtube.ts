@@ -308,11 +308,24 @@ const SEARCH_API_KEY = 'AIzaSyAO_FJ2SlqU8Q4STEHLGCilw_Y9_11qcW8';
  * that sometimes answers OK without a PO token from residential IPs).
  */
 const INNERTUBE_CLIENTS: {
+  /** v3.7.4 — the name the trace reports. */
+  name: string;
   key: string;
   headers: Record<string, string>;
   client: Record<string, unknown>;
+  /**
+   * v3.7.4 — the EMBEDDED player family. YouTube's `/player` accepts an
+   * `embedUrl` in `context.thirdParty` for these, and the embedded
+   * licensing path is the ONE route that still answers OK for
+   * age/member/bot-gated videos without a PO token (yt-dlp's own
+   * long-standing age-gate bypass). The field reports for بقعة ضوء and
+   * أهل الراية are exactly this class: `LOGIN_REQUIRED` on every
+   * app-style client, while the same upload plays fine in an embed.
+   */
+  embed?: boolean;
 }[] = [
   {
+    name: 'ANDROID_VR',
     key: 'AIzaSyA8eiZmM1FaDVjRy-df2KTyQ_vz_yYM39w',
     headers: {
       'User-Agent':
@@ -331,6 +344,7 @@ const INNERTUBE_CLIENTS: {
     },
   },
   {
+    name: 'ANDROID',
     key: 'AIzaSyA8eiZmM1FaDVjRy-df2KTyQ_vz_yYM39w',
     headers: {
       'User-Agent':
@@ -347,6 +361,7 @@ const INNERTUBE_CLIENTS: {
     },
   },
   {
+    name: 'IOS',
     key: 'AIzaSyB-63vPrdThhKuerbB2N_l7Kwwcxj6yUAc',
     headers: {
       'User-Agent':
@@ -360,6 +375,56 @@ const INNERTUBE_CLIENTS: {
       deviceModel: 'iPhone17,3',
       osName: 'iPhone',
       osVersion: '18.3.2.22D86',
+      hl: 'ar',
+    },
+  },
+  // v3.7.4 — the embedded ladder (see `embed` above). Order: TV-embedded
+  // first (it is the client yt-dlp proves most durable), then the web
+  // embed, then MWEB as the quiet last resort.
+  {
+    name: 'TVHTML5_EMBED',
+    embed: true,
+    key: 'AIzaSyAO_FJ2SlqU8Q4STEHLGCilw_Y9_11qcW8',
+    headers: {
+      'User-Agent':
+        'Mozilla/5.0 (PlayStation; PlayStation 4/12.00) AppleWebKit/605.1.15 (KHTML, like Gecko)',
+      'Content-Type': 'application/json',
+      Origin: 'https://www.youtube.com',
+    },
+    client: {
+      clientName: 'TVHTML5_SIMPLY_EMBEDDED_PLAYER',
+      clientVersion: '2.0',
+      hl: 'ar',
+    },
+  },
+  {
+    name: 'WEB_EMBED',
+    embed: true,
+    key: 'AIzaSyAO_FJ2SlqU8Q4STEHLGCilw_Y9_11qcW8',
+    headers: {
+      'User-Agent':
+        'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36',
+      'Content-Type': 'application/json',
+      Origin: 'https://www.youtube.com',
+    },
+    client: {
+      clientName: 'WEB_EMBEDDED_PLAYER',
+      clientVersion: '1.20241201.01.00',
+      hl: 'ar',
+    },
+  },
+  {
+    name: 'MWEB',
+    key: 'AIzaSyAO_FJ2SlqU8Q4STEHLGCilw_Y9_11qcW8',
+    headers: {
+      'User-Agent':
+        'Mozilla/5.0 (iPhone; CPU iPhone OS 17_5 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.5 Mobile/15E148 Safari/604.1',
+      'Content-Type': 'application/json',
+      Origin: 'https://www.youtube.com',
+    },
+    client: {
+      clientName: 'MWEB',
+      clientVersion: '2.20241202.07.00',
       hl: 'ar',
     },
   },
@@ -596,7 +661,14 @@ const extractYouTubeStreamTokenless = async (
             videoId,
             contentCheckOk: true,
             racyCheckOk: true,
-            context: { client: c.client },
+            context: c.embed
+              ? {
+                  client: c.client,
+                  thirdParty: {
+                    embedUrl: `https://www.youtube.com/embed/${videoId}`,
+                  },
+                }
+              : { client: c.client },
           }),
           // v2.8.0 — 8s per client (was 12): the lane's job is to be
           // CHEAP; a hard answer (LOGIN_REQUIRED/ERROR) arrives in
@@ -605,7 +677,7 @@ const extractYouTubeStreamTokenless = async (
         },
       );
       if (!res.ok) {
-        tokenlessDiagnostic = `http=${res.status}`;
+        tokenlessDiagnostic = `http=${res.status}@${c.name}`;
         continue;
       }
       const data = JSON.parse(res.text) as {
@@ -616,7 +688,14 @@ const extractYouTubeStreamTokenless = async (
         };
       };
       if (data.playabilityStatus?.status !== 'OK') {
-        tokenlessDiagnostic = `playability=${data.playabilityStatus?.status ?? 'none'}`;
+        const verdict = `playability=${data.playabilityStatus?.status ?? 'none'}`;
+        // v3.7.4 — keep the LAST verdict but name the client, so the report
+        // says WHO refused (the embedded clients answer differently than
+        // the app clients, and that distinction is the whole diagnosis).
+        tokenlessDiagnostic =
+          tokenlessDiagnostic && !tokenlessDiagnostic.startsWith('playability')
+            ? `${verdict}@${c.name}|${tokenlessDiagnostic}`
+            : `${verdict}@${c.name}`;
         continue;
       }
       const hlsUrl = data.streamingData?.hlsManifestUrl || undefined;

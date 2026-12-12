@@ -327,19 +327,66 @@ export const resolveYouTubeViaMirrors = async (
   // precisely what fails for some ids (verified: mdvsxRsXvFY 500s on the
   // API while the upload itself is a normal 37-minute episode).
   //
-  // The URL is emitted unverified on purpose: the walk's health probe
-  // fetches real bytes before the player ever sees a link, so a dead
-  // endpoint costs one probe, not a broken playback.
-  const seed = configured[0] ?? MIRROR_INSTANCES[0];
-  if (seed) {
+  // v3.7.4 — PROBED, not assumed. The v3.7.3 report proved the cost of
+  // emitting it blind: `mirror: http=500|latest_version` counted as a
+  // source («YouTube: 2») and the player had nothing to open — the exact
+  // «it says there are sources but nothing plays» complaint. The endpoint
+  // sits behind the SAME gate as the JSON one (a bot-checked video redirects
+  // to an error page), so one ranged GET decides it, and only real media
+  // bytes (video/*, audio/*, octet-stream — never text/html or JSON) earn a
+  // link. Dead endpoints now say `latest_version=dead@host` and the lane
+  // honestly reports zero, instead of handing the player a corpse.
+  const fallbackBases: MirrorInstance[] = [
+    ...configured,
+    ...MIRROR_INSTANCES.filter(
+      (seed) => !configured.some((entry) => entry.base === seed.base),
+    ),
+  ].slice(0, 3);
+  for (const seed of fallbackBases) {
     const host = seed.base.replace(/^https?:\/\//, '');
     const fallback = `${seed.base}/latest_version?id=${encodeURIComponent(
       videoId,
     )}&itag=18&local=true`;
-    attempts.push(`latest_version@${host}`);
-    mirrorDiagnostic = attempts.join('|').slice(0, 160);
-    return { url: fallback, type: 'mp4', quality: 360 };
+    const alive = await probeMediaUrl(fallback).catch(() => false);
+    attempts.push(`latest_version${alive ? '=ok' : '=dead'}@${host}`);
+    mirrorDiagnostic = attempts.join('|').slice(0, 180);
+    if (alive) return { url: fallback, type: 'mp4', quality: 360 };
   }
-  mirrorDiagnostic = attempts.join('|').slice(0, 160) || 'none';
+  mirrorDiagnostic = attempts.join('|').slice(0, 180) || 'none';
   return null;
+};
+
+/**
+ * v3.7.4 — does this media URL answer actual bytes? A ranged GET with a
+ * small budget: the mirror lane has already spent its turns, so 5 s is
+ * generous. Content-type decides; when the instance omits it we sniff the
+ * first byte (`ftyp` box for mp4) rather than trusting the status alone
+ * (an HTML error page is served as 200 by several proxies).
+ */
+const probeMediaUrl = async (url: string, timeoutMs = 5_000): Promise<boolean> => {
+  const res = await http(url, {
+    headers: { Range: 'bytes=0-1023', Accept: '*/*' },
+    timeoutMs,
+  });
+  return isMediaResponse(res.status, res.headers['content-type'] ?? '', res.text ?? '');
+};
+
+/**
+ * v3.7.4 — the pure verdict behind `probeMediaUrl` (offline-tested).
+ * Status alone is not evidence: proxies serve HTML error pages with 200,
+ * and several instances omit content-type entirely — hence the byte sniff
+ * (`ftyp` box at offset 4 for mp4, `#EXTM3U` for a manifest).
+ */
+export const isMediaResponse = (
+  status: number,
+  contentType: string,
+  body: string,
+): boolean => {
+  if (status !== 200 && status !== 206) return false;
+  const type = contentType.toLowerCase();
+  if (/^video\/|^audio\/|application\/octet-stream|application\/mp4/.test(type)) {
+    return true;
+  }
+  if (/text\/html|application\/json|text\/plain/.test(type)) return false;
+  return body.includes('#EXTM3U') || body.slice(4, 8) === 'ftyp';
 };

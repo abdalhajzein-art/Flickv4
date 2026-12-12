@@ -97,6 +97,18 @@ export const SourceDiagnostics = ({
     [trace],
   );
 
+  /**
+   * v3.7.4 — the PLAIN-ARABIC reason. The field reports kept arriving as
+   * «ليش ما عم يشتغلو» while the screen showed only `playability=LOGIN_REQUIRED`:
+   * true, but unreadable. When every client refused with a sign-in demand,
+   * say it in one sentence and name the one thing that fixes it.
+   */
+  const signInLine = useMemo(() => {
+    if (!trace || trace.extractOk > 0) return null;
+    if (!/LOGIN_REQUIRED/.test(trace.tokenless ?? '')) return null;
+    return t('src.diag.loginRequired');
+  }, [trace]);
+
   const tokenlessLine = useMemo(
     () =>
       trace?.tokenless
@@ -141,6 +153,9 @@ export const SourceDiagnostics = ({
       trace?.mirror ? `youtube.mirror: ${trace.mirror}` : null,
       trace?.potServer ? `youtube.potServer: ${trace.potServer}` : null,
       trace?.tokenless ? `youtube.tokenless: ${trace.tokenless}` : null,
+      trace && trace.extractOk === 0 && /LOGIN_REQUIRED/.test(trace.tokenless ?? '')
+        ? 'verdict: youtube demands sign-in for this video on every client (bot check)'
+        : null,
     ].filter(Boolean);
     return lines.join('\n');
   }, [context, providerLine, trace]);
@@ -200,6 +215,11 @@ export const SourceDiagnostics = ({
             {tokenlessLine ? (
               <Text size="xs" className="text-muted-foreground">
                 {tokenlessLine}
+              </Text>
+            ) : null}
+            {signInLine ? (
+              <Text size="xs" className="text-foreground">
+                {signInLine}
               </Text>
             ) : null}
           </>

@@ -53,6 +53,7 @@ import {
 import { searchResultsJs } from '../src/providers/arabic/youtubePot';
 import {
   absolutize,
+  isMediaResponse,
   parseInvidiousFormats,
   parseInvidiousInstanceList,
   parsePipedStreams,
@@ -687,6 +688,17 @@ block('in-page search snippet', () => {
   ok('parses videoRenderer entries', js.includes('videoRenderer'));
   ok('only fetches the results page', js.includes('/results?search_query='));
 });
+
+// ------------------------------------------------- v3.7.4 (mirror probe)
+{
+  ok('mp4 content-type is media', isMediaResponse(200, 'video/mp4', ''));
+  ok('html 200 is not media', !isMediaResponse(200, 'text/html; charset=utf-8', '<html>'));
+  ok('5xx is not media', !isMediaResponse(500, 'video/mp4', ''));
+  ok('octet-stream is media', isMediaResponse(206, 'application/octet-stream', ''));
+  ok('ftyp sniff when type is missing', isMediaResponse(200, '', '\u0000\u0000\u0000 ftypisom'));
+  ok('hls marker when type is missing', isMediaResponse(200, '', '#EXTM3U\n#EXT-X-VERSION:3'));
+  ok('json error body is not media', !isMediaResponse(200, 'application/json', '{"error":"no"}'));
+}
 
 // ----------------------------------------------------------------- summary
 console.log(
