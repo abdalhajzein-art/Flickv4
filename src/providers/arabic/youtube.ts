@@ -537,12 +537,21 @@ export const extractYouTubeStream = async (
   // Lane 3 — the self-hosted bgutil pot server (instant null when
   // unconfigured; fast + reliable when the user runs one).
   if (lanes.allowPotServer) {
+    // v3.7.1 — the pot server is the ONE lane that fixes YouTube natively
+    // (same media URL, same player, same room sync) and it is a server the
+    // user can run in one Docker command. Reporting `unconfigured` turns a
+    // silent null into an actionable sentence in the field report.
+    potServerDiagnostic = 'unconfigured';
     try {
       const pot = await resolveYouTubeStreamViaPotServer(videoId);
       const mapped = pot ? potToYtStream(pot, pot.poToken) : null;
-      if (mapped) return mapped;
+      if (mapped) {
+        potServerDiagnostic = 'ok';
+        return mapped;
+      }
+      potServerDiagnostic = pot ? 'no-stream' : 'unconfigured';
     } catch {
-      // fall through
+      potServerDiagnostic = 'net';
     }
     lanes.allowPotServer = false;
   }
@@ -567,6 +576,10 @@ export const extractYouTubeStream = async (
  * the other way too: hard content answers LOGIN_REQUIRED, so the lane
  * fails fast and hands over to the mint). */
 let tokenlessDiagnostic: string | null = null;
+/** v3.7.1 — `unconfigured` | `ok` | `no-stream` | `net`. */
+let potServerDiagnostic: string | null = null;
+
+export const getPotServerDiagnostic = (): string | null => potServerDiagnostic;
 
 const extractYouTubeStreamTokenless = async (
   videoId: string,
@@ -685,6 +698,8 @@ export interface YoutubeTrace {
   mintLast?: string | null;
   /** v3.7.0 — the mirror lane's verdict (`ok:instance`, `http=…`). */
   mirror?: string | null;
+  /** v3.7.1 — the self-hosted PO-token server verdict. */
+  potServer?: string | null;
 }
 
 let lastYoutubeTrace: YoutubeTrace | null = null;
@@ -906,6 +921,7 @@ export const youtubeProvider: TmdbDirectProvider = {
           : getYouTubeMintDiagnostic();
         trace.tokenless = tokenlessDiagnostic;
         trace.mirror = getMirrorDiagnostic();
+        trace.potServer = potServerDiagnostic;
         if (mintCoolingDown && trace.mint === 'cooldown') {
           trace.mintLast = getYouTubeMintDiagnostic();
         }

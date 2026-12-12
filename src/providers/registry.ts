@@ -388,8 +388,9 @@ export const resolveAllLinks = async (
     }
   };
 
-  // v3.6.0 — FOUR waves: sites → open hosts → embeds/mycima → YouTube.
-  const waves: StrategyWave[] = [1, 2, 3, 4];
+  // v3.7.1 — back to TWO waves for Arabic (sites → YouTube); three for
+  // foreign content (vidrock → embeds → open hosts).
+  const waves: StrategyWave[] = [1, 2, 3];
   let walkEndedHealthy = false;
   for (const wave of waves) {
     const waveProviders = participants.filter(

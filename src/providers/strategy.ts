@@ -63,7 +63,7 @@ import type { Provider, TmdbMeta } from './types';
  *       every field report, so it sits behind the open hosts now
  *   4 = YouTube (only when its extraction lane is actually healthy)
  */
-export type StrategyWave = 1 | 2 | 3 | 4;
+export type StrategyWave = 1 | 2 | 3;
 
 /** `true` when the content itself is an Arabic ORIGINAL. Routing trusts
  * TMDB's `original_language` — never the displayed title, which is Arabic
@@ -122,44 +122,38 @@ export const strategyWaveFor = (
   provider: Provider,
   isArabicContent: boolean,
 ): StrategyWave | null => {
-  if (provider.id.startsWith('open:')) {
-    // v3.6.0 — Archive.org / Rutube / OK.ru: the Dailymotion-shaped lanes.
-    // Public search API + a direct media URL, no PO token, no WebView.
-    return 2;
-  }
-  if (provider.kind === 'embed-server' || provider.id.startsWith('embed:')) {
-    // TMDB-keyed (VidLink, VidSrc, …). Demoted to wave 3 in v3.6.0: six
-    // field reports produced `error` or 0 from every one of them.
-    return 3;
-  }
   if (isArabicContent) {
+    // v3.7.1 — THE USER'S RULE (2026-12-12): Arabic content is served by
+    // exactly THREE sources, in this order, and nothing else.
+    //
+    //   WAVE 1 — عرب سيد + Dailymotion: the two lanes that have actually
+    //     produced playable links in the field.
+    //   WAVE 2 — YouTube (the bridge) for the rights-holder uploads the
+    //     sites do not carry.
+    //
+    // Everything the 3.5–3.6 releases added for Arabic is now SKIPPED:
+    // the TMDB-keyed embed fleet (`error` on every title, six reports), the
+    // open hosts (`hits=0` / `no-anchors` / 404 / unrelated letsplays),
+    // mycima (0 every time). They stay registered for FOREIGN content,
+    // where they are still the only fallback, and the diagnostics that
+    // measured them stay in the code so the decision is re-testable.
     switch (provider.id) {
       case 'arabseed':
-        // The stablest Arabic site + its whole extractor family (the
-        // native cdn.makeup files, byse, vidara, vidmoly and every
-        // Dailymotion/YouTube embed its watch pages carry).
-        return 1;
       case 'dailymotion':
-        // Official uploads, zero walls — clean parallel leg.
         return 1;
-      case 'mycima':
-        // v3.5.0 — wave 3 (same rung as the embed fleet). ماي سيما carries the classic Syrian library
-        // (الحارة، باب الحارة، ليالي الحلمية era) that عرب سيد covers
-        // thin; running it only after wave 1 dies keeps the fast path
-        // fast without handing a whole generation of drama to YouTube.
-        return 3;
       case 'youtube':
-        // جسر يوتيوب — the LAST resort (wave 4): `extracted=0` with
-        // `eval-null/timeout` on the device, while its search still works.
-        return 4;
+        return 2;
       default:
-        // mycima, FlixQuest, custom servers… still outside the focus.
         return null;
     }
   }
 
-  // Foreign content: vidrock first; the open hosts (wave 2) and the embed
-  // fleet (wave 3) follow as fallbacks, exactly as for Arabic content.
+  // FOREIGN content: vidrock first, then the embed fleet, then the open
+  // hosts. Nothing changed here.
+  if (provider.id.startsWith('open:')) return 3;
+  if (provider.kind === 'embed-server' || provider.id.startsWith('embed:')) {
+    return 2;
+  }
   return provider.id === 'vidrock' ? 1 : null;
 };
 
