@@ -43,8 +43,8 @@ import { httpGet } from '../http';
 import { parse } from '../html';
 import { nameCandidates } from '../tmdbBridge';
 import {
-  pickOpenHostHit,
   secondsFromText,
+  selectOpenHostHit,
   shortVerdict,
   type OpenHostHit,
 } from './gates';
@@ -100,6 +100,12 @@ export interface OpenHostDiag {
   resolved: boolean;
   /** Transport verdict: `http=403`, `json`, `net`, `no-names`… */
   error: string | null;
+  /** v3.6.3 — why raw hits were refused, one count per gate. */
+  rejects: Record<string, number>;
+  /** v3.6.3 — the first raw title the host returned (a report can show it). */
+  sample: string | null;
+  /** v3.6.3 — the first query actually sent. */
+  firstQuery: string | null;
 }
 
 const diagnostics = new Map<string, OpenHostDiag>();
@@ -122,6 +128,9 @@ const beginDiag = (adapter: OpenHostAdapter): OpenHostDiag => {
     matched: false,
     resolved: false,
     error: null,
+    rejects: {},
+    sample: null,
+    firstQuery: null,
   };
   diagnostics.set(adapter.id, entry);
   return entry;
@@ -322,38 +331,55 @@ interface OkruHit {
  * page is server-rendered HTML (`/video/<id>` anchors), and
  * `videoPlayerMetadata` answers progressive MP4 URLs as JSON.
  */
+/** Pull `/video/<id>` rows out of an OK.ru search page. */
+const parseOkruAnchors = (html: string): OkruHit[] => {
+  const root = parse(html);
+  const hits: OkruHit[] = [];
+  const seen = new Set<string>();
+  for (const anchor of root.querySelectorAll('a[href*="/video/"]')) {
+    const href = anchor.getAttribute('href') ?? '';
+    const id = /\/video\/(\d{6,})/.exec(href)?.[1];
+    if (!id || seen.has(id)) continue;
+    const title = (anchor.getAttribute('title') ?? anchor.text ?? '')
+      .replace(/\s+/g, ' ')
+      .trim();
+    if (!title) continue;
+    seen.add(id);
+    hits.push({
+      id,
+      title,
+      channel: 'OK.ru',
+      durationSec: secondsFromText(title),
+    });
+    if (hits.length >= 24) break;
+  }
+  return hits;
+};
+
 const okruAdapter: OpenHostAdapter = {
   id: 'open:okru',
   name: 'OK.ru',
   mainUrl: 'https://ok.ru',
   priority: 54,
   async search(query) {
-    const res = await httpGet(
+    // v3.6.3 — the desktop search page is a SPA that can answer 200 with
+    // zero anchors (the reference report: `OK.ru[q=4 hits=0]`, no error —
+    // the request succeeded and there was nothing to parse). The mobile
+    // host still server-renders old-style pages, so it is the fallback.
+    const paths = [
       `https://ok.ru/dk?cmd=videoSearch&st.query=${encodeURIComponent(query)}&st.mode=Movies`,
-      { headers: { Accept: 'text/html' } },
-    ).catch(() => null);
-    if (!res || !res.ok) return [];
-    const root = parse(res.text);
-    const hits: OkruHit[] = [];
-    const seen = new Set<string>();
-    for (const anchor of root.querySelectorAll('a[href*="/video/"]')) {
-      const href = anchor.getAttribute('href') ?? '';
-      const id = /\/video\/(\d{6,})/.exec(href)?.[1];
-      if (!id || seen.has(id)) continue;
-      const title = (anchor.getAttribute('title') ?? anchor.text ?? '')
-        .replace(/\s+/g, ' ')
-        .trim();
-      if (!title) continue;
-      seen.add(id);
-      hits.push({
-        id,
-        title,
-        channel: 'OK.ru',
-        durationSec: secondsFromText(title),
+      `https://m.ok.ru/dk?cmd=videoSearch&st.query=${encodeURIComponent(query)}`,
+    ];
+    for (const url of paths) {
+      const res = await httpGet(url, {
+        headers: { Accept: 'text/html' },
+        referer: 'https://ok.ru/',
       });
-      if (hits.length >= 24) break;
+      if (!res.ok) continue;
+      const hits = parseOkruAnchors(res.text);
+      if (hits.length) return hits;
     }
-    return hits;
+    return [];
   },
   async resolve(hit) {
     const data = await fetchJson<{
@@ -407,6 +433,7 @@ const makeOpenHostProvider = (adapter: OpenHostAdapter): TmdbDirectProvider => (
     const queries = adapter.queries
       ? adapter.queries(names, meta)
       : episodeQueries(names, meta);
+    diag.firstQuery = queries[0] ?? null;
     const emitted: ExtractorLink[] = [];
     for (const query of queries) {
       diag.queries += 1;
@@ -423,7 +450,12 @@ const makeOpenHostProvider = (adapter: OpenHostAdapter): TmdbDirectProvider => (
       }
       if (!hits.length) continue;
       diag.hits += hits.length;
-      const pick = pickOpenHostHit(hits, meta, names);
+      const selection = selectOpenHostHit(hits, meta, names);
+      if (selection.sample && !diag.sample) diag.sample = selection.sample;
+      for (const [reason, count] of Object.entries(selection.rejects)) {
+        diag.rejects[reason] = (diag.rejects[reason] ?? 0) + (count ?? 0);
+      }
+      const pick = selection.hit;
       if (!pick) continue;
       diag.matched = true;
       let stream: OpenHostStream | null = null;

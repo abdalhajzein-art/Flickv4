@@ -56,6 +56,66 @@ export const yearConflicts = (
 };
 
 /**
+ * v3.6.3 — EPISODE NUMBERS IN OTHER LANGUAGES.
+ *
+ * `parseTitleHints` knows every Arabic wording, which is right for the
+ * Arabic sites and wrong for the open hosts: the first report with the
+ * gates live read `Rutube[q=4 hits=120 matched=0]` — a hundred and twenty
+ * real results refused, almost certainly because their titles say
+ * «серия 1» / «Episode 1» / «1. Bölüm» and the episode gate could not
+ * read a number out of any of them. 120 hits and zero matches is not
+ * "the show is missing", it is "we cannot read the label".
+ *
+ * A wrong episode is still a refusal: only titles that clearly carry the
+ * wanted number pass.
+ */
+const FOREIGN_EPISODE_RES: RegExp[] = [
+  /(?:серия|серии|серию|seriya|seria)\s*[№#]?\s*(\d{1,3})/i,
+  /(\d{1,3})\s*(?:серия|серии|seriya|seria)/i,
+  /(?:bölüm|bolum)\s*[:\.]?\s*(\d{1,3})/i,
+  /(\d{1,3})\s*\.?\s*(?:bölüm|bolum)/i,
+  /(?:cap[ií]tulo|episodio|episódio)\s*(\d{1,3})/i,
+  /\b(?:ep|e)\s*\.?\s*(\d{1,3})\b/i,
+  /\bpart\s*(\d{1,3})\b/i,
+];
+
+/**
+ * v3.6.3 — remove a FOREIGN episode marker from a title before the NAME
+ * gate sees it.
+ *
+ * A name gate is a containment test: «ورود في تربة مالحة серия 1» contains
+ * the show, but the unknown Cyrillic token «серия» fails every strict
+ * pass (verified with `debugTitleMatch`: plainAlignment.tail = «серия»,
+ * tailOk = false). Stripping the marker leaves exactly the show's name,
+ * which is what the gate was ever meant to test.
+ */
+export const stripForeignEpisodeMarkers = (title: string): string =>
+  title
+    .replace(/(?:серия|серии|серию|seriya|seria)\s*[№#]?\s*\d{1,3}/gi, ' ')
+    .replace(/\d{1,3}\s*(?:серия|серии|seriya|seria)/gi, ' ')
+    .replace(/(?:bölüm|bolum)\s*[:\.]?\s*\d{1,3}/gi, ' ')
+    .replace(/\d{1,3}\s*\.?\s*(?:bölüm|bolum)/gi, ' ')
+    .replace(/(?:cap[ií]tulo|episodio|episódio)\s*\d{1,3}/gi, ' ')
+    .replace(/\b(?:episode|ep)\s*\.?\s*\d{1,3}\b/gi, ' ')
+    .replace(/\bpart\s*\d{1,3}\b/gi, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+
+/** The episode number from ANY title the open hosts return. */
+export const episodeFromTitle = (title: string): number | null => {
+  const local = parseTitleHints(title).episode;
+  if (local != null) return local;
+  for (const re of FOREIGN_EPISODE_RES) {
+    const match = re.exec(title);
+    if (match) {
+      const value = Number(match[1]);
+      if (Number.isFinite(value) && value > 0) return value;
+    }
+  }
+  return null;
+};
+
+/**
  * The TV gates shared by the episode-query pass and the channel sweep:
  * exact episode equality + the v2.7.2 STRICT season rule.
  *
@@ -74,7 +134,8 @@ const episodeAndSeasonPass = (
   meta: TmdbMeta,
 ): boolean => {
   const hints = parseTitleHints(title);
-  if (hints.episode == null || hints.episode !== meta.episode) return false;
+  const episode = episodeFromTitle(title);
+  if (episode == null || episode !== meta.episode) return false;
   const digitSeason = seasonDigitAfterName(title, showName);
   const digitPinsSeason =
     digitSeason != null && meta.season != null && digitSeason === meta.season;
@@ -112,44 +173,98 @@ export const MIN_EPISODE_SEC = 480;
 export const MIN_MOVIE_SEC = 1800;
 export const MAX_OPEN_SEC = 4 * 3600;
 
+/** Why a raw hit was refused (one bucket per gate). */
+export type OpenHostReject =
+  | 'empty'
+  | 'dub'
+  | 'year'
+  | 'name'
+  | 'episode'
+  | 'duration';
+
+export interface OpenHostSelection {
+  hit: OpenHostHit | null;
+  /** One count per gate that refused a hit — the field report's X-ray. */
+  rejects: Partial<Record<OpenHostReject, number>>;
+  /** The first raw title seen (so a report shows WHAT came back). */
+  sample: string | null;
+}
+
 /**
- * v3.6.0 — pick the ONE hit worth resolving, or `null`.
+ * v3.6.0 — pick the ONE hit worth resolving.
  *
- * Pure (no network), so the whole wrong-content policy is testable
- * offline. The order is deliberate: cheap string gates first, the
- * duration gate last (the only one that reads the host's clock).
+ * v3.6.3 — and SAY why the others were refused. The first field report
+ * with the gates live read `Rutube[q=4 hits=120 matched=0]`: 120 real
+ * results, none accepted, and no way to tell whether the titles were
+ * Russian, transliterated, or simply the wrong show. `rejects` + `sample`
+ * answer that from a single screenshot.
  */
-export const pickOpenHostHit = (
+export const selectOpenHostHit = (
   hits: OpenHostHit[],
   meta: TmdbMeta,
   names?: string[],
-): OpenHostHit | null => {
+): OpenHostSelection => {
   const wanted = names?.length ? names : nameCandidates(meta);
-  if (!wanted.length) return null;
+  const rejects: Partial<Record<OpenHostReject, number>> = {};
+  const bump = (reason: OpenHostReject) => {
+    rejects[reason] = (rejects[reason] ?? 0) + 1;
+  };
+  let sample: string | null = null;
+  if (!wanted.length) return { hit: null, rejects, sample };
   const isTv = meta.mediaType === 'tv';
   const minSec = isTv ? MIN_EPISODE_SEC : MIN_MOVIE_SEC;
   for (const hit of hits) {
-    if (!hit.title || !hit.id) continue;
-    if (isWrongContentDub(hit.title, hit.channel, meta)) continue;
-    if (yearConflicts(hit.title, meta)) continue;
+    if (!hit.title || !hit.id) {
+      bump('empty');
+      continue;
+    }
+    if (!sample) sample = hit.title.slice(0, 70);
+    // The NAME gate reads the title without a foreign episode marker; the
+    // EPISODE gate still reads the original (where the number lives).
+    const gatedTitle = stripForeignEpisodeMarkers(hit.title);
+    if (isWrongContentDub(hit.title, hit.channel, meta)) {
+      bump('dub');
+      continue;
+    }
+    if (yearConflicts(hit.title, meta)) {
+      bump('year');
+      continue;
+    }
     if (hit.year != null && meta.year != null && Math.abs(hit.year - meta.year) > 4) {
+      bump('year');
       continue;
     }
     const matchedName = wanted.find((name) =>
-      fallbackTitleMatches(hit.title, name, {
+      fallbackTitleMatches(gatedTitle, name, {
         mediaType: isTv ? 'tv' : 'movie',
         season: meta.season,
       }),
     );
-    if (!matchedName) continue;
-    if (isTv && !episodeAndSeasonPass(hit.title, matchedName, meta)) continue;
-    if (hit.durationSec != null) {
-      if (hit.durationSec < minSec || hit.durationSec > MAX_OPEN_SEC) continue;
+    if (!matchedName) {
+      bump('name');
+      continue;
     }
-    return hit;
+    if (isTv && !episodeAndSeasonPass(hit.title, matchedName, meta)) {
+      bump('episode');
+      continue;
+    }
+    if (hit.durationSec != null) {
+      if (hit.durationSec < minSec || hit.durationSec > MAX_OPEN_SEC) {
+        bump('duration');
+        continue;
+      }
+    }
+    return { hit, rejects, sample };
   }
-  return null;
+  return { hit: null, rejects, sample };
 };
+
+/** The hit alone (the shape most callers want). */
+export const pickOpenHostHit = (
+  hits: OpenHostHit[],
+  meta: TmdbMeta,
+  names?: string[],
+): OpenHostHit | null => selectOpenHostHit(hits, meta, names).hit;
 
 /**
  * v3.6.2 — a ONE-TOKEN verdict from a thrown error.
