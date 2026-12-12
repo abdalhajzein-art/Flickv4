@@ -391,6 +391,10 @@ const STRINGS = {
     ar: 'يوتيوب في فترة تهدئة بعد فشلين متتاليين — تُخطّي هذه الجولة.',
     en: 'YouTube is cooling down after two straight mint failures — skipped this pass.',
   },
+  'src.diag.loginRequired': {
+    ar: 'يوتيوب يطلب تسجيل دخول لهذه الحلقة من كل عملاء التطبيق (فحص بوت). لا حل من داخل التطبيق وحده: سيرفر PO-token خاص بك، أو نسخة من الحلقة على ديلي موشن/عرب سيد.',
+    en: 'YouTube demands a sign-in for this episode on every client we ship (bot check). Nothing in-app alone can clear it: a self-hosted PO-token server, or the same episode on Dailymotion/عرب سيد.',
+  },
   'src.diag.mirror': {
     ar: 'مسار المرايا (Piped/Invidious): {diag}',
     en: 'Mirror lane (Piped/Invidious): {diag}',
