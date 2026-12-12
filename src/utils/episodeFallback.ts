@@ -50,3 +50,81 @@ export const synthesizeEpisodes = (
   }
   return out.sort((a, b) => a.episode_number - b.episode_number);
 };
+
+/** A YouTube upload that proves an episode exists (see ytCatalog). */
+export interface DiscoveredEpisodeLike {
+  number: number;
+  /** The upload's own title — used as the episode's name. */
+  title: string;
+}
+
+/**
+ * v3.7.5 — merge TMDB's rows with the episodes YouTube proved exist.
+ *
+ * The v3.7.3 version synthesised bare numbers («الحلقة 7»): the list was
+ * reachable but anonymous, and the field report called it out — «لا تملك
+ * الحلقات المزوّدة عناوين». The upload title is sitting right there in the
+ * search row, so it becomes the name; the invented «الحلقة N» label is now
+ * only the last resort for a number nobody could name.
+ *
+ * Order of authority: TMDB rows keep their curated name/still (never
+ * replaced); discovered rows fill the gaps with their real titles; and only
+ * numbers beyond every discovered upload get the generic label — up to
+ * `expectedCount` (the season's own aired count) or the highest discovered
+ * number, whichever is larger.
+ *
+ * Pure (no React/i18n) for the offline suite.
+ */
+export const mergeDiscoveredEpisodes = (
+  seasonNumber: number,
+  expectedCount: number | null | undefined,
+  current: Episode[],
+  discovered: DiscoveredEpisodeLike[],
+  nameFor: (n: number) => string = (n) => `الحلقة ${n}`,
+): Episode[] => {
+  const byNumber = new Map<number, Episode>();
+  for (const episode of current) byNumber.set(episode.episode_number, episode);
+
+  const discoveredByNumber = new Map<number, DiscoveredEpisodeLike>();
+  for (const item of discovered) {
+    const previous = discoveredByNumber.get(item.number);
+    // Prefer the richer title (the longer one usually carries the episode
+    // name too: «مسلسل شيفون ـ الحلقة 1 الأولى كاملة HD»).
+    if (previous && previous.title.length >= item.title.length) continue;
+    discoveredByNumber.set(item.number, item);
+  }
+
+  for (const [number, item] of discoveredByNumber) {
+    if (byNumber.has(number)) continue;
+    byNumber.set(number, {
+      id: -(seasonNumber * 1000 + number),
+      episode_number: number,
+      season_number: seasonNumber,
+      name: item.title,
+      overview: '',
+      still_path: null,
+    });
+  }
+
+  // v3.7.5 — pad to TMDB's OWN aired count only. The first cut padded to the
+  // highest discovered number, which the simulation exposed: بقعة ضوء's S3
+  // knows episodes 1 and 10 on YouTube, so the list invented 2…9 — nine rows
+  // that open nothing. A number no source proved and TMDB never claimed is a
+  // phantom, and a wrong row is worse than a gap.
+  const target = expectedCount ?? 0;
+  for (let number = 1; number <= target; number += 1) {
+    if (byNumber.has(number)) continue;
+    byNumber.set(number, {
+      id: -(seasonNumber * 1000 + number),
+      episode_number: number,
+      season_number: seasonNumber,
+      name: nameFor(number),
+      overview: '',
+      still_path: null,
+    });
+  }
+
+  return [...byNumber.values()].sort(
+    (a, b) => a.episode_number - b.episode_number,
+  );
+};

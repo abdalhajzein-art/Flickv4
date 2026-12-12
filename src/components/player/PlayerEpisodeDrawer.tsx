@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { Pressable, ScrollView, StyleSheet } from 'react-native';
 import { X } from 'lucide-react-native';
 import { Box } from '@/components/ui/box';
@@ -15,7 +15,7 @@ import { SheetFrame } from '@/src/components/player/SheetFrame';
 import { useLanguage } from '@/src/i18n';
 import { useSeasonEpisodes } from '@/src/hooks/useDetailData';
 import { TMDBService } from '@/src/services/TMDBService';
-import type { Episode, MediaItem, Season, TVShowDetails } from '@/src/types';
+import { getTitle, type Episode, type MediaItem, type Season, type TVShowDetails } from '@/src/types';
 import { TV_FOCUS_BORDER_CLASSNAME } from '@/src/utils/tv';
 
 interface PlayerEpisodeDrawerProps {
@@ -83,9 +83,24 @@ export const PlayerEpisodeDrawer = ({
     };
   }, [item.id, visible, currentSeason]);
 
+  /**
+   * v3.7.5 — the drawer is where the field report looked for the episodes
+   * the detail screen had just discovered and found none: this call passed
+   * neither the show title (so discovery never ran) nor the season's aired
+   * count (so nothing filled the gaps). Both now come from the props it
+   * already had, and the discovered rows carry their real YouTube titles.
+   */
+  const expectedCount = useMemo(
+    () =>
+      seasons.find((season) => season.season_number === selectedSeason)
+        ?.episode_count ?? null,
+    [seasons, selectedSeason],
+  );
   const { episodes, loading: episodesLoading } = useSeasonEpisodes(
     item.id,
     selectedSeason,
+    expectedCount,
+    getTitle(item),
   );
 
   if (!visible) return null;

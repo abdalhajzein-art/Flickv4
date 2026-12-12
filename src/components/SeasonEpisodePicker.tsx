@@ -34,6 +34,13 @@ export type EpisodeDownloadState = {
 
 interface SeasonEpisodePickerProps {
   seasons: Season[];
+  /**
+   * v3.7.5 — episodes YouTube proved exist, per season (see
+   * `useShowEpisodeCounts`). The label shows the TRUTHFUL count — TMDB's
+   * `episode_count` when it is complete, the discovered one when it is not —
+   * so a completed season reads «31 حلقة» instead of «2».
+   */
+  seasonCounts?: Record<number, number>;
   selectedSeason: number | null;
   onSelectSeason: (seasonNumber: number) => void;
   episodes: Episode[];
@@ -47,6 +54,7 @@ interface SeasonEpisodePickerProps {
 
 export const SeasonEpisodePicker = ({
   seasons,
+  seasonCounts,
   selectedSeason,
   onSelectSeason,
   episodes,
@@ -129,11 +137,22 @@ export const SeasonEpisodePicker = ({
                             }
                           >
                             {tt('sep.season', { n: season.season_number })}
-                            {season.episode_count != null
-                              ? ` (${tt('sep.episodesCount', {
-                                  n: season.episode_count,
-                                })})`
-                              : ''}
+                            {(() => {
+                              const discovered =
+                                seasonCounts?.[season.season_number] ?? 0;
+                              const count = Math.max(
+                                season.episode_count ?? 0,
+                                discovered,
+                              );
+                              if (!count) return '';
+                              const suffix =
+                                discovered > (season.episode_count ?? 0)
+                                  ? ' ·+'
+                                  : '';
+                              return ` (${tt('sep.episodesCount', {
+                                n: count,
+                              })}${suffix})`;
+                            })()}
                           </Text>
                         </Focusable>
                       );
