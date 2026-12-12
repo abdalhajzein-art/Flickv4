@@ -304,8 +304,16 @@ const SEARCH_API_KEY = 'AIzaSyAO_FJ2SlqU8Q4STEHLGCilw_Y9_11qcW8';
  * IOS 19.29.1-era — answered HTTP 400 "request malformed" from EVERY IP,
  * so the last-ditch lane could never succeed even on a clean residential
  * device IP; the refreshed specs answer a proper playability verdict).
- * ANDROID_VR stays first (NewPipe's own tokenless client — the only one
- * that sometimes answers OK without a PO token from residential IPs).
+ * ANDROID_VR stays the first of the app-style clients (NewPipe's own
+ * tokenless client — the only one that sometimes answers OK without a PO
+ * token from residential IPs).
+ *
+ * v3.7.5 — the EMBEDDED clients run FIRST. The بقعة ضوء/أهل الراية reports
+ * showed every app-style client answering LOGIN_REQUIRED while the uploads
+ * themselves are ordinary public videos: the gate is on the app clients, and
+ * embedding is the one route that still clears it without a token. Running
+ * them first means the working route answers before five refusals are paid
+ * for — the same wall clock, minus most of it.
  */
 const INNERTUBE_CLIENTS: {
   /** v3.7.4 — the name the trace reports. */
@@ -324,6 +332,38 @@ const INNERTUBE_CLIENTS: {
    */
   embed?: boolean;
 }[] = [
+  {
+    name: 'TVHTML5_EMBED',
+    embed: true,
+    key: 'AIzaSyAO_FJ2SlqU8Q4STEHLGCilw_Y9_11qcW8',
+    headers: {
+      'User-Agent':
+        'Mozilla/5.0 (PlayStation; PlayStation 4/12.00) AppleWebKit/605.1.15 (KHTML, like Gecko)',
+      'Content-Type': 'application/json',
+      Origin: 'https://www.youtube.com',
+    },
+    client: {
+      clientName: 'TVHTML5_SIMPLY_EMBEDDED_PLAYER',
+      clientVersion: '2.0',
+      hl: 'ar',
+    },
+  },
+  {
+    name: 'WEB_EMBED',
+    embed: true,
+    key: 'AIzaSyAO_FJ2SlqU8Q4STEHLGCilw_Y9_11qcW8',
+    headers: {
+      'User-Agent':
+        'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36',
+      'Content-Type': 'application/json',
+      Origin: 'https://www.youtube.com',
+    },
+    client: {
+      clientName: 'WEB_EMBEDDED_PLAYER',
+      clientVersion: '1.20241201.01.00',
+      hl: 'ar',
+    },
+  },
   {
     name: 'ANDROID_VR',
     key: 'AIzaSyA8eiZmM1FaDVjRy-df2KTyQ_vz_yYM39w',
@@ -375,41 +415,6 @@ const INNERTUBE_CLIENTS: {
       deviceModel: 'iPhone17,3',
       osName: 'iPhone',
       osVersion: '18.3.2.22D86',
-      hl: 'ar',
-    },
-  },
-  // v3.7.4 — the embedded ladder (see `embed` above). Order: TV-embedded
-  // first (it is the client yt-dlp proves most durable), then the web
-  // embed, then MWEB as the quiet last resort.
-  {
-    name: 'TVHTML5_EMBED',
-    embed: true,
-    key: 'AIzaSyAO_FJ2SlqU8Q4STEHLGCilw_Y9_11qcW8',
-    headers: {
-      'User-Agent':
-        'Mozilla/5.0 (PlayStation; PlayStation 4/12.00) AppleWebKit/605.1.15 (KHTML, like Gecko)',
-      'Content-Type': 'application/json',
-      Origin: 'https://www.youtube.com',
-    },
-    client: {
-      clientName: 'TVHTML5_SIMPLY_EMBEDDED_PLAYER',
-      clientVersion: '2.0',
-      hl: 'ar',
-    },
-  },
-  {
-    name: 'WEB_EMBED',
-    embed: true,
-    key: 'AIzaSyAO_FJ2SlqU8Q4STEHLGCilw_Y9_11qcW8',
-    headers: {
-      'User-Agent':
-        'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36',
-      'Content-Type': 'application/json',
-      Origin: 'https://www.youtube.com',
-    },
-    client: {
-      clientName: 'WEB_EMBEDDED_PLAYER',
-      clientVersion: '1.20241201.01.00',
       hl: 'ar',
     },
   },
@@ -641,6 +646,17 @@ export const extractYouTubeStream = async (
  * the other way too: hard content answers LOGIN_REQUIRED, so the lane
  * fails fast and hands over to the mint). */
 let tokenlessDiagnostic: string | null = null;
+/**
+ * v3.7.5 — consecutive candidates whose every client answered a HARD gate
+ * (`LOGIN_REQUIRED` / `UNPLAYABLE`). The بقعة ضوء report spent eight to
+ * thirteen full ladders — each with the mirror retry, the redirect probe,
+ * seven clients and the mint — to learn the same thing thirteen times, and
+ * the screen showed nothing for ~a minute («التطبيق صار يتأخر عند يوتيوب
+ * وفي النهاية يفشل»). Two confirmations are enough to call it: the third
+ * candidate is a different video, but the gate that refused the first two is
+ * the same wall.
+ */
+let hardGateStreak = 0;
 /** v3.7.1 — `unconfigured` | `ok` | `no-stream` | `net`. */
 let potServerDiagnostic: string | null = null;
 
@@ -904,6 +920,7 @@ export const youtubeProvider: TmdbDirectProvider = {
     }
 
     trace.queries = [...queries];
+    hardGateStreak = 0;
     const minSec = isTv ? MIN_EPISODE_SEC : MIN_MOVIE_SEC;
     const maxSec = isTv ? MAX_EPISODE_SEC : MAX_MOVIE_SEC;
 
@@ -1005,6 +1022,16 @@ export const youtubeProvider: TmdbDirectProvider = {
           trace.mintLast = getYouTubeMintDiagnostic();
         }
         if (!stream) {
+          // v3.7.5 — the sign-in wall, counted (see hardGateStreak).
+          if (/LOGIN_REQUIRED|UNPLAYABLE/.test(tokenlessDiagnostic ?? '')) {
+            hardGateStreak += 1;
+          } else {
+            hardGateStreak = 0;
+          }
+          if (hardGateStreak >= 2) {
+            trace.mint = 'sign-in-wall';
+            break;
+          }
           // v2.7.4 — the v2.7.3 embed fallback is REVERSED: the field
           // verdict is that a WebView playback surface is rejected
           // outright (it desyncs watch-party rooms and splits the player
@@ -1042,6 +1069,9 @@ export const youtubeProvider: TmdbDirectProvider = {
         emitted.forEach(onLink);
         return; // First query variant that yields results wins.
       }
+      // v3.7.5 — the wall answered twice for this query: further variants
+      // would pay the same cost for the same refusal.
+      if (trace.mint === 'sign-in-wall') break;
     }
   },
 };

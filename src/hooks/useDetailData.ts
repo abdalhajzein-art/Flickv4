@@ -1,8 +1,14 @@
 import { useCallback, useEffect, useState } from 'react';
 import { pickTrailerKey, TMDBService } from '@/src/services/TMDBService';
 import { t } from '@/src/i18n';
-import { synthesizeEpisodes } from '@/src/utils/episodeFallback';
-import { discoverEpisodesViaMirror } from '@/src/providers/arabic/ytCatalog';
+import {
+  mergeDiscoveredEpisodes,
+  synthesizeEpisodes,
+} from '@/src/utils/episodeFallback';
+import {
+  discoverCatalogViaMirror,
+  type DiscoveredEpisode,
+} from '@/src/providers/arabic/ytCatalog';
 import {
   isMovie,
   type CastMember,
@@ -163,11 +169,18 @@ export const useSeasonEpisodes = (
    * thin (بقعة ضوء has two seasons of a thirty-season run; بكرا أحلى lists
    * one episode), the missing numbers are discovered from YouTube through
    * the mirror's search API — the same source the player now resolves.
+   *
+   * v3.7.5 — every caller passes it now. The player's episode drawer used to
+   * call this hook without a title, so the episodes the detail screen had
+   * just discovered were invisible one screen away.
    */
   showTitle?: string | null,
+  /** v3.7.5 — other known spellings (TMDB alt titles), Arabic first. */
+  altTitles?: string[] | null,
 ) => {
   const [episodes, setEpisodes] = useState<Episode[]>([]);
   const [loading, setLoading] = useState(false);
+  const [discovered, setDiscovered] = useState<DiscoveredEpisode[]>([]);
 
   const load = useCallback(async () => {
     if (seasonNumber == null) return;
@@ -177,25 +190,33 @@ export const useSeasonEpisodes = (
       const tmdbEpisodes = data.episodes ?? [];
       const nameFor = (n: number) => t('episodes.fallbackName', { n });
       // A list is "thin" when TMDB returned nothing usable, or fewer
-      // episodes than the season is known to have.
+      // episodes than the season is known to have — a single episode is
+      // always thin (just one aired episode is not a thing for a 30-part
+      // Syrian series, and the cost is one cached search).
       const thin =
         tmdbEpisodes.length <= 1 ||
         (expectedCount != null && tmdbEpisodes.length < expectedCount);
       if (thin && showTitle && seasonNumber > 0) {
-        const discovered = await discoverEpisodesViaMirror({
+        const catalog = await discoverCatalogViaMirror({
           tmdbId: tvId,
           title: showTitle,
+          arabicTitle: showTitle,
           mediaType: 'tv',
           season: seasonNumber,
           episode: 1,
-        }).catch(() => [] as number[]);
-        if (discovered.length) {
-          const highest = discovered[discovered.length - 1];
+          altTitles: altTitles?.length ? altTitles : undefined,
+        }).catch(() => [] as DiscoveredEpisode[]);
+        const forSeason = catalog.filter(
+          (episode) => episode.season === seasonNumber,
+        );
+        if (forSeason.length) {
+          setDiscovered(forSeason);
           setEpisodes(
-            synthesizeEpisodes(
+            mergeDiscoveredEpisodes(
               seasonNumber,
-              Math.max(expectedCount ?? 0, highest),
+              expectedCount,
               tmdbEpisodes,
+              forSeason,
               nameFor,
             ),
           );
@@ -216,11 +237,70 @@ export const useSeasonEpisodes = (
     } finally {
       setLoading(false);
     }
-  }, [tvId, seasonNumber, expectedCount]);
+  }, [tvId, seasonNumber, expectedCount, showTitle, altTitles]);
 
   useEffect(() => {
     load();
   }, [load]);
 
-  return { episodes, loading };
+  return { episodes, loading, discovered };
+};
+
+/**
+ * v3.7.5 — the show's YouTube catalog, once per show, for the season picker.
+ *
+ * The picker listed TMDB's season counts only, so a season whose episodes we
+ * had just discovered still read «0» beside it (the field report: «لا يظهر
+ * تعداد الحلقات … بجانب كل موسم»). This hook returns `{ season: count }`
+ * where the count is `max(TMDB's episode_count, what YouTube proved)`, plus
+ * the seasons YouTube knows and TMDB does not (شيفون's TMDB entry has none —
+ * the show simply had no episodes at all).
+ *
+ * Runs in the background after the screen settles; a failure changes nothing.
+ */
+export const useShowEpisodeCounts = (
+  tvId: number,
+  showTitle?: string | null,
+  altTitles?: string[] | null,
+  enabled = true,
+) => {
+  const [counts, setCounts] = useState<Record<number, number>>({});
+  const [extraSeasons, setExtraSeasons] = useState<number[]>([]);
+
+  useEffect(() => {
+    if (!enabled || !showTitle) return;
+    let cancelled = false;
+    discoverCatalogViaMirror({
+      tmdbId: tvId,
+      title: showTitle,
+      arabicTitle: showTitle,
+      mediaType: 'tv',
+      season: 1,
+      episode: 1,
+      altTitles: altTitles?.length ? altTitles : undefined,
+    })
+      .then((catalog) => {
+        if (cancelled || !catalog.length) return;
+        const next: Record<number, number> = {};
+        for (const episode of catalog) {
+          next[episode.season] = Math.max(
+            next[episode.season] ?? 0,
+            episode.number,
+          );
+        }
+        setCounts(next);
+        setExtraSeasons(
+          Object.keys(next)
+            .map(Number)
+            .filter((season) => season > 0)
+            .sort((a, b) => a - b),
+        );
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [tvId, showTitle, altTitles, enabled]);
+
+  return { counts, extraSeasons };
 };

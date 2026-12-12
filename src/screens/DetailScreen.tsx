@@ -64,7 +64,11 @@ import { ContentCard } from '@/src/components/ContentCard';
 import { getGridColumns } from '@/src/utils/responsive';
 import { SeasonEpisodePicker } from '@/src/components/SeasonEpisodePicker';
 import { Focusable } from '@/src/components/Focusable';
-import { useDetailData, useSeasonEpisodes } from '@/src/hooks/useDetailData';
+import {
+  useDetailData,
+  useSeasonEpisodes,
+  useShowEpisodeCounts,
+} from '@/src/hooks/useDetailData';
 import { useTransitionSettled } from '@/src/hooks/useTransitionSettled';
 import { useMyList } from '@/src/hooks/useMyList';
 import { useDeviceKind } from '@/src/hooks/useDeviceKind';
@@ -162,20 +166,59 @@ export const DetailScreen = ({
   const [resolvingEpisodeKey, setResolvingEpisodeKey] = useState<
     string | null
   >(null);
+  // v3.7.3 — thin TMDB seasons are completed from YouTube; v3.7.5 — the
+  // catalog is discovered ONCE per show and shared with the season picker
+  // (the counts beside each season) and the in-player drawer.
+  const showTitle = getTitle(item);
+  const altTitles = useMemo(() => {
+    const original = (item as { original_name?: string }).original_name;
+    return original && original !== showTitle ? [original] : undefined;
+  }, [item, showTitle]);
+  const { counts: youtubeCounts, extraSeasons } = useShowEpisodeCounts(
+    item.id,
+    showTitle,
+    altTitles,
+    !movie && transitionSettled,
+  );
+
+  /**
+   * v3.7.5 — seasons YouTube knows and TMDB does not. «شيفون» has no season
+   * rows at all in TMDB, so the picker drew nothing and the show looked
+   * episode-less while every episode sat on YouTube.
+   */
+  const allSeasons = useMemo(() => {
+    if (movie || !extraSeasons.length) return seasons;
+    const known = new Set(seasons.map((season) => season.season_number));
+    const missing = extraSeasons
+      .filter((season) => !known.has(season))
+      .map((season) => ({
+        id: -(1000 + season),
+        season_number: season,
+        name: String(season),
+        episode_count: youtubeCounts[season] ?? 0,
+        poster_path: null,
+      }));
+    return missing.length
+      ? [...seasons, ...missing].sort(
+          (a, b) => a.season_number - b.season_number,
+        )
+      : seasons;
+  }, [movie, seasons, extraSeasons, youtubeCounts]);
+
   // v3.4.1 — the season's `episode_count` completes the list when TMDB's
   // season payload is incomplete/empty (بقعة ضوء).
   const selectedSeasonCount = useMemo(
     () =>
-      seasons.find((season) => season.season_number === selectedSeason)
+      allSeasons.find((season) => season.season_number === selectedSeason)
         ?.episode_count ?? null,
-    [seasons, selectedSeason],
+    [allSeasons, selectedSeason],
   );
   const { episodes, loading: loadingEpisodes } = useSeasonEpisodes(
     item.id,
     selectedSeason,
     selectedSeasonCount,
-    // v3.7.3 — thin TMDB seasons are completed from YouTube.
-    getTitle(item),
+    showTitle,
+    altTitles,
   );
 
   useEffect(() => {
@@ -201,10 +244,10 @@ export const DetailScreen = ({
   }, [item.id, movie, transitionSettled]);
 
   useEffect(() => {
-    if (!movie && seasons.length && selectedSeason == null) {
-      setSelectedSeason(seasons[0].season_number);
+    if (!movie && allSeasons.length && selectedSeason == null) {
+      setSelectedSeason(allSeasons[0].season_number);
     }
-  }, [movie, seasons, selectedSeason]);
+  }, [movie, allSeasons, selectedSeason]);
 
   const year = (() => {
     const d = getReleaseDate(item);
@@ -863,7 +906,8 @@ export const DetailScreen = ({
 
           {!loading && !error && tab === 'episodes' && !movie && (
             <SeasonEpisodePicker
-              seasons={seasons}
+              seasons={allSeasons}
+              seasonCounts={youtubeCounts}
               selectedSeason={selectedSeason}
               onSelectSeason={setSelectedSeason}
               episodes={episodes}

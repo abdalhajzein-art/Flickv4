@@ -41,7 +41,11 @@ import {
   shortVerdict,
 } from '../src/providers/arabic/gates';
 import { readFileSync } from 'node:fs';
-import { episodesFromTitles } from '../src/providers/arabic/ytCatalog';
+import {
+  catalogFromRows,
+  episodesFromTitles,
+} from '../src/providers/arabic/ytCatalog';
+import { mergeDiscoveredEpisodes } from '../src/utils/episodeFallback';
 import { synthesizeEpisodes } from '../src/utils/episodeFallback';
 import type { Episode } from '../src/types';
 import {
@@ -698,6 +702,103 @@ block('in-page search snippet', () => {
   ok('ftyp sniff when type is missing', isMediaResponse(200, '', '\u0000\u0000\u0000 ftypisom'));
   ok('hls marker when type is missing', isMediaResponse(200, '', '#EXTM3U\n#EXT-X-VERSION:3'));
   ok('json error body is not media', !isMediaResponse(200, 'application/json', '{"error":"no"}'));
+}
+
+// ------------------------------------------------- v3.7.5 (YouTube catalog)
+{
+  // Every title below is a REAL mirror search row (captured 2026-12-11).
+  const show = (title: string, season = 1): TmdbMeta => ({
+    tmdbId: 1,
+    title,
+    arabicTitle: title,
+    mediaType: 'tv',
+    season,
+    episode: 1,
+  });
+  const rows = (list: Array<[string, string, number]>) =>
+    list.map(([title, videoId, lengthSeconds]) => ({
+      type: 'video',
+      title,
+      videoId,
+      lengthSeconds,
+    }));
+
+  const shefon = catalogFromRows(
+    rows([
+      ['مسلسل شيفون ـ الحلقة 1 الأولى كاملة HD ـ Shefon', 'V_1nkUxThZg', 2813],
+      ['مسلسل شيفون ـ الحلقة 2 الثانية كاملة HD ـ Shefon', '3WiDJAiw_dg', 2760],
+      ['اخدها على بيت فاضي ليعلمها الحب - مسلسل شيفون', '_TvVzacmqbM', 371],
+    ]),
+    show('شيفون'),
+  );
+  ok('catalog: شيفون episode 1 (tatweel + HD + latin name)', shefon.some((e) => e.number === 1));
+  ok('catalog: شيفون episode 2', shefon.some((e) => e.number === 2));
+  ok('catalog: promos under 10 min are refused', !shefon.some((e) => e.videoId === '_TvVzacmqbM'));
+  ok('catalog: the upload title is the episode name',
+    shefon.find((e) => e.number === 1)?.title.startsWith('مسلسل شيفون ـ الحلقة 1') === true);
+
+  // «بكرًا أحلى» (tanween) vs YouTube «بكرا احلى» — the spelling drift the
+  // field report suspected.
+  const bokra = catalogFromRows(
+    rows([
+      ['مسلسل بكرا احلى الحلقة 1 الأولى بطولة سلاف فواخرجي', 'pgFFUs9-uco', 2767],
+      ['مسلسل بكرا احلى الحلقة 27 السابعة والعشرون الاخيرة', 'lpal3G7VUgE', 2760],
+      ['أغنية بكرا أحلى - يازمن مالو أمان', 'RfPpB_JQjkg', 183],
+    ]),
+    show('بكرًا أحلى'),
+  );
+  ok('catalog: tanween name drift matches', bokra.some((e) => e.number === 1));
+  ok('catalog: last episode found (27)', bokra.some((e) => e.number === 27));
+  ok('catalog: songs are refused', !bokra.some((e) => e.videoId === 'RfPpB_JQjkg'));
+
+  // Seasons inside one catalog: بقعة ضوء S1 and S3 uploads coexist.
+  const spotlight = catalogFromRows(
+    rows([
+      ['مسلسل بقعة ضوء  الجزء 3  الحلقة الاولي -  Spot Light Ep1   S3', 'xkKtB6VpjpM', 2504],
+      ['بقعة ضوء الجزء الأول - الحلقة الاولى', 'x2pcu18', 1677],
+    ]),
+    show('بقعة ضوء', 3),
+  );
+  ok('catalog: «الجزء 3» attributed to season 3',
+    spotlight.some((e) => e.season === 3 && e.number === 1));
+  ok('catalog: «الجزء الأول» stays season 1',
+    spotlight.some((e) => e.season === 1 && e.number === 1));
+
+  const ahl = catalogFromRows(
+    rows([
+      ['#مسلسل #أهل_الراية الجزء الأول الحلقة 31', 'kikYjS1vtMw', 2140],
+      ['مسلسل أهل الراية الجزء الثاني الحلقة 6', 'x3sf18y', 2355],
+    ]),
+    show('أهل الراية', 2),
+  );
+  ok('catalog: hashtag+underscore title parses', ahl.some((e) => e.season === 1 && e.number === 31));
+  ok('catalog: «الجزء الثاني» attributed to season 2',
+    ahl.some((e) => e.season === 2 && e.number === 6));
+
+  // The merge: real titles, TMDB rows untouched, no invented numbers.
+  const tmdbRow = {
+    id: 1,
+    episode_number: 1,
+    season_number: 1,
+    name: 'الحلقة الأولى — TMDB',
+    overview: '',
+    still_path: '/still.jpg',
+  };
+  const merged = mergeDiscoveredEpisodes(
+    1,
+    1,
+    [tmdbRow],
+    [
+      { number: 1, title: 'مسلسل شيفون ـ الحلقة 1 الأولى كاملة HD' },
+      { number: 2, title: 'مسلسل شيفون ـ الحلقة 2 الثانية كاملة HD' },
+      { number: 10, title: 'مسلسل شيفون ـ الحلقة 10 العاشرة' },
+    ],
+  );
+  ok('merge: TMDB row keeps its curated name', merged[0].name === tmdbRow.name);
+  ok('merge: discovered row carries the YouTube title',
+    merged.find((e) => e.episode_number === 2)?.name === 'مسلسل شيفون ـ الحلقة 2 الثانية كاملة HD');
+  ok('merge: no phantom episodes are invented', merged.length === 3);
+  ok('merge: rows stay ordered', merged.map((e) => e.episode_number).join() === '1,2,10');
 }
 
 // ----------------------------------------------------------------- summary
