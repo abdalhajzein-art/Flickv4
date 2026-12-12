@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from 'react';
 import { pickTrailerKey, TMDBService } from '@/src/services/TMDBService';
 import { t } from '@/src/i18n';
 import { synthesizeEpisodes } from '@/src/utils/episodeFallback';
+import { discoverEpisodesViaMirror } from '@/src/providers/arabic/ytCatalog';
 import {
   isMovie,
   type CastMember,
@@ -157,6 +158,13 @@ export const useSeasonEpisodes = (
   tvId: number,
   seasonNumber: number | null,
   expectedCount?: number | null,
+  /**
+   * v3.7.3 — the show's title. When TMDB's episode list for this season is
+   * thin (بقعة ضوء has two seasons of a thirty-season run; بكرا أحلى lists
+   * one episode), the missing numbers are discovered from YouTube through
+   * the mirror's search API — the same source the player now resolves.
+   */
+  showTitle?: string | null,
 ) => {
   const [episodes, setEpisodes] = useState<Episode[]>([]);
   const [loading, setLoading] = useState(false);
@@ -166,10 +174,36 @@ export const useSeasonEpisodes = (
     setLoading(true);
     try {
       const data = await TMDBService.getSeasonDetails(tvId, seasonNumber);
+      const tmdbEpisodes = data.episodes ?? [];
+      const nameFor = (n: number) => t('episodes.fallbackName', { n });
+      // A list is "thin" when TMDB returned nothing usable, or fewer
+      // episodes than the season is known to have.
+      const thin =
+        tmdbEpisodes.length <= 1 ||
+        (expectedCount != null && tmdbEpisodes.length < expectedCount);
+      if (thin && showTitle && seasonNumber > 0) {
+        const discovered = await discoverEpisodesViaMirror({
+          tmdbId: tvId,
+          title: showTitle,
+          mediaType: 'tv',
+          season: seasonNumber,
+          episode: 1,
+        }).catch(() => [] as number[]);
+        if (discovered.length) {
+          const highest = discovered[discovered.length - 1];
+          setEpisodes(
+            synthesizeEpisodes(
+              seasonNumber,
+              Math.max(expectedCount ?? 0, highest),
+              tmdbEpisodes,
+              nameFor,
+            ),
+          );
+          return;
+        }
+      }
       setEpisodes(
-        synthesizeEpisodes(seasonNumber, expectedCount, data.episodes ?? [], (n) =>
-          t('episodes.fallbackName', { n }),
-        ),
+        synthesizeEpisodes(seasonNumber, expectedCount, tmdbEpisodes, nameFor),
       );
     } catch {
       // A failed request must not leave the season empty when we know how

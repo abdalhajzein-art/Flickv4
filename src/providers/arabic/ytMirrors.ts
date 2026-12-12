@@ -32,6 +32,7 @@
  */
 
 import { http } from '../http';
+import { loadRemoteConfig } from '../remoteConfig';
 
 export interface MirrorStream {
   url: string;
@@ -93,6 +94,26 @@ export const parseInvidiousInstanceList = (json: unknown): string[] => {
     if (!out.includes(uri)) out.push(uri);
   }
   return out;
+};
+
+/**
+ * v3.7.3 — a mirror can be supplied from `providers.json` (the same remote
+ * file that already carries the pot server). A user who runs their own
+ * Invidious instance gets it tried FIRST, without waiting for a release.
+ * Shape: `{ "id": "mirror", "mainUrl": "https://inv.example" }`.
+ */
+const configuredMirrors = async (): Promise<MirrorInstance[]> => {
+  try {
+    const overrides = await loadRemoteConfig();
+    return overrides
+      .filter((entry) => entry.id === 'mirror' && entry.mainUrl)
+      .map((entry) => ({
+        kind: 'invidious' as const,
+        base: String(entry.mainUrl).replace(/\/$/, ''),
+      }));
+  } catch {
+    return [];
+  }
 };
 
 let discoveredInstances: string[] = [];
@@ -227,9 +248,13 @@ export const resolveYouTubeViaMirrors = async (
   mirrorDiagnostic = 'none';
   const attempts: string[] = [];
   // Discovered (api:true, health-sorted) first, then the verified seeds.
+  const configured = await configuredMirrors();
   const discovered = await discoverInvidiousInstances();
   const bases: MirrorInstance[] = [
-    ...discovered
+    ...configured,
+    ...discovered.filter(
+      (base) => !configured.some((entry) => entry.base === base),
+    )
       .filter((base) => !MIRROR_INSTANCES.some((seed) => seed.base === base))
       .map((base) => ({ kind: 'invidious' as const, base })),
     ...MIRROR_INSTANCES,
@@ -245,10 +270,20 @@ export const resolveYouTubeViaMirrors = async (
           // never touches a googlevideo URL signed for the server's IP.
           `${instance.base}/api/v1/videos/${encodeURIComponent(videoId)}?local=true`;
     try {
-      const res = await http(url, {
+      // v3.7.3 — one retry on a 5xx. The field report's `500` came from a
+      // single request each: instances answer 500 transiently (their own
+      // upstream token failure), and a second ask usually succeeds.
+      let res = await http(url, {
         headers: { Accept: 'application/json' },
         timeoutMs,
       });
+      if (res.status >= 500) {
+        await new Promise((resolve) => setTimeout(resolve, 800));
+        res = await http(url, {
+          headers: { Accept: 'application/json' },
+          timeoutMs,
+        });
+      }
       if (!res.ok) {
         attempts.push(`http=${res.status}@${host}`);
         mirrorDiagnostic = attempts.join('|');
@@ -286,6 +321,24 @@ export const resolveYouTubeViaMirrors = async (
       );
       mirrorDiagnostic = attempts.join('|');
     }
+  }
+  // v3.7.3 — LAST RESORT: the instance's redirect endpoint. It streams the
+  // muxed 360p track without needing the full video document, which is
+  // precisely what fails for some ids (verified: mdvsxRsXvFY 500s on the
+  // API while the upload itself is a normal 37-minute episode).
+  //
+  // The URL is emitted unverified on purpose: the walk's health probe
+  // fetches real bytes before the player ever sees a link, so a dead
+  // endpoint costs one probe, not a broken playback.
+  const seed = configured[0] ?? MIRROR_INSTANCES[0];
+  if (seed) {
+    const host = seed.base.replace(/^https?:\/\//, '');
+    const fallback = `${seed.base}/latest_version?id=${encodeURIComponent(
+      videoId,
+    )}&itag=18&local=true`;
+    attempts.push(`latest_version@${host}`);
+    mirrorDiagnostic = attempts.join('|').slice(0, 160);
+    return { url: fallback, type: 'mp4', quality: 360 };
   }
   mirrorDiagnostic = attempts.join('|').slice(0, 160) || 'none';
   return null;

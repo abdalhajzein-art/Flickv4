@@ -41,6 +41,7 @@ import {
   shortVerdict,
 } from '../src/providers/arabic/gates';
 import { readFileSync } from 'node:fs';
+import { episodesFromTitles } from '../src/providers/arabic/ytCatalog';
 import { synthesizeEpisodes } from '../src/utils/episodeFallback';
 import type { Episode } from '../src/types';
 import {
@@ -606,6 +607,61 @@ block('mirror lane parsing', () => {
   ok(
     'absolute stream untouched',
     absolutize('https://cdn/x.mp4', 'https://inst.example') === 'https://cdn/x.mp4',
+  );
+});
+
+// ------------------------------------------- 3g. YouTube episode discovery
+// v3.7.3 — TMDB's partial seasons (بقعة ضوء: two seasons of a thirty-year
+// run) are completed from the titles YouTube actually carries.
+block('episode discovery', () => {
+  const s1 = tvMeta({
+    title: 'أهل الراية',
+    arabicTitle: 'أهل الراية',
+    season: 1,
+    episode: 1,
+  });
+  const found = episodesFromTitles(
+    [
+      'Ahel El Raya S1 EP 1 | أهل الراية ج1 الحلقة 1',
+      'مسلسل أهل الراية الحلقة 2 كاملة',
+      '#مسلسل #أهل_الراية الجزء الأول الحلقة 31',
+      'أهل الراية الحلقة 2', // duplicate number
+      'لقاء أبو الحسن بابنته قطر الندى - أهل الراية', // no episode number
+      'مسلسل أهل الراية الحلقة 5 | إعلان', // promo: correctly refused
+      'مسلسل آخر الحلقة 7', // other show
+    ],
+    s1,
+  );
+  ok('numbers found', JSON.stringify(found) === JSON.stringify([1, 2, 31]));
+  ok(
+    'a clean episode-5 upload counts',
+    episodesFromTitles(['مسلسل أهل الراية الحلقة 5'], s1).join() === '5',
+  );
+  ok('no episode, no entry', episodesFromTitles(['أهل الراية كواليس'], s1).length === 0);
+  ok('other show ignored', episodesFromTitles(['مسلسل آخر الحلقة 3'], s1).length === 0);
+
+  // Season > 1 needs a positive season signal — an unmarked upload is
+  // ambiguous (S1 re-uploads are the classic wrong-season trap).
+  const s2 = tvMeta({
+    title: 'أهل الراية',
+    arabicTitle: 'أهل الراية',
+    season: 2,
+    episode: 1,
+  });
+  ok(
+    'season 2 ignores unmarked uploads',
+    episodesFromTitles(['أهل الراية الحلقة 4'], s2).length === 0,
+  );
+  ok(
+    'season 2 accepts an explicit marker',
+    JSON.stringify(
+      episodesFromTitles(['مسلسل أهل الراية الموسم 2 الحلقة 4'], s2),
+    ) === JSON.stringify([4]),
+  );
+  ok(
+    'season 2 accepts the sequel-digit marker',
+    JSON.stringify(episodesFromTitles(['أهل الراية 2 الحلقة 6'], s2)) ===
+      JSON.stringify([6]),
   );
 });
 
