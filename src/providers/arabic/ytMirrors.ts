@@ -47,13 +47,82 @@ export interface MirrorInstance {
   base: string;
 }
 
+/**
+ * v3.7.2 — STATIC SEEDS (verified 2026-12-12 from this sandbox).
+ *
+ * The 3.7.0 list was a guess and the report proved it: 502, 403, 410,
+ * 401, 403 — five dead ends in a row. The reason is now known:
+ * `api.invidious.io/instances.json` marks most public Invidious instances
+ * `"api": false`, and those answer 401/403 by design. Only instances with
+ * `api: true` can serve `/api/v1/videos`.
+ *
+ * `yt.chocolatemoo53.com` was verified end-to-end: it returns the real
+ * stream for «ورود في تربة مالحة الحلقة ١» (videoId pCUJqqLxDzQ), and
+ * with `local=true` every media URL is proxied by the instance itself
+ * (`https://instance/videoplayback?...`), which is exactly what the phone
+ * needs — no IP binding, no PO token, no WebView.
+ *
+ * The seeds are a floor, not the plan: `discoverInvidiousInstances()`
+ * reads the live health-sorted list at runtime and prefers it.
+ */
 export const MIRROR_INSTANCES: MirrorInstance[] = [
-  { kind: 'piped', base: 'https://pipedapi.kavin.rocks' },
-  { kind: 'invidious', base: 'https://inv.nadeko.net' },
-  { kind: 'piped', base: 'https://pipedapi.adminforge.de' },
-  { kind: 'invidious', base: 'https://invidious.nerdvpn.de' },
-  { kind: 'invidious', base: 'https://yewtu.be' },
+  { kind: 'invidious', base: 'https://yt.chocolatemoo53.com' },
 ];
+
+/** The public health feed: `[[name, {api, type, uri}], …]`. */
+const INVIDIOUS_DISCOVERY =
+  'https://api.invidious.io/instances.json?sort_by=health';
+
+/**
+ * Keep only instances that can actually serve the API. `api !== true`
+ * is the 401/403 trap the field report walked into.
+ */
+export const parseInvidiousInstanceList = (json: unknown): string[] => {
+  if (!Array.isArray(json)) return [];
+  const out: string[] = [];
+  for (const row of json) {
+    if (!Array.isArray(row)) continue;
+    const info = row[1] as
+      | { api?: boolean; type?: string; uri?: string }
+      | undefined;
+    if (!info?.uri) continue;
+    if (info.type !== 'https') continue;
+    if (info.api !== true) continue;
+    const uri = String(info.uri).replace(/\/$/, '');
+    if (/(\.onion|\.i2p|\.ygg)/.test(uri)) continue;
+    if (!out.includes(uri)) out.push(uri);
+  }
+  return out;
+};
+
+let discoveredInstances: string[] = [];
+let discoveredAt = 0;
+
+/** Runtime discovery, cached 30 min; failures keep the last good list. */
+const discoverInvidiousInstances = async (): Promise<string[]> => {
+  if (discoveredInstances.length && Date.now() - discoveredAt < 30 * 60_000) {
+    return discoveredInstances;
+  }
+  try {
+    const res = await http(INVIDIOUS_DISCOVERY, {
+      headers: { Accept: 'application/json' },
+      timeoutMs: 6_000,
+    });
+    if (!res.ok) return discoveredInstances;
+    const list = parseInvidiousInstanceList(JSON.parse(res.text));
+    if (list.length) {
+      discoveredInstances = list;
+      discoveredAt = Date.now();
+    }
+  } catch {
+    // keep the last good list / the static seed
+  }
+  return discoveredInstances;
+};
+
+/** Absolute URL from an instance-relative one (`/videoplayback?…`). */
+export const absolutize = (url: string, base: string): string =>
+  url.startsWith('/') ? `${base}${url}` : url;
 
 /**
  * googlevideo URLs minted on an instance can carry `ip=<instance ip>`,
@@ -153,19 +222,28 @@ export const resetMirrorDiagnostic = (): void => {
  */
 export const resolveYouTubeViaMirrors = async (
   videoId: string,
-  timeoutMs = 7_000,
+  timeoutMs = 8_000,
 ): Promise<MirrorStream | null> => {
   mirrorDiagnostic = 'none';
-  // v3.7.1 — every verdict is kept. The 3.7.0 report showed only
-  // `http=403@https://yewtu.be` (the LAST instance tried) which reads as
-  // "one instance refused" when in fact all five had failed.
   const attempts: string[] = [];
-  for (const instance of MIRROR_INSTANCES) {
+  // Discovered (api:true, health-sorted) first, then the verified seeds.
+  const discovered = await discoverInvidiousInstances();
+  const bases: MirrorInstance[] = [
+    ...discovered
+      .filter((base) => !MIRROR_INSTANCES.some((seed) => seed.base === base))
+      .map((base) => ({ kind: 'invidious' as const, base })),
+    ...MIRROR_INSTANCES,
+  ].slice(0, 6);
+
+  for (const instance of bases) {
     const host = instance.base.replace(/^https?:\/\//, '');
     const url =
       instance.kind === 'piped'
         ? `${instance.base}/streams/${encodeURIComponent(videoId)}`
-        : `${instance.base}/api/v1/videos/${encodeURIComponent(videoId)}?fields=formatStreams,hlsUrl,title`;
+        : // `local=true` is the whole trick: the instance proxies every
+          // media URL (`/videoplayback?…`, `/api/manifest/…`) so the phone
+          // never touches a googlevideo URL signed for the server's IP.
+          `${instance.base}/api/v1/videos/${encodeURIComponent(videoId)}?local=true`;
     try {
       const res = await http(url, {
         headers: { Accept: 'application/json' },
@@ -188,9 +266,16 @@ export const resolveYouTubeViaMirrors = async (
         instance.kind === 'piped'
           ? parsePipedStreams(json)
           : parseInvidiousFormats(json);
-      if (streams.length) {
+      const playable = streams
+        .map((stream) => ({
+          ...stream,
+          url: absolutize(stream.url, instance.base),
+        }))
+        // Muxed mp4 first (one URL, sound included), manifest second.
+        .sort((a, b) => Number(a.type === 'hls') - Number(b.type === 'hls'));
+      if (playable.length) {
         mirrorDiagnostic = `ok:${host}`;
-        return streams[0]; // highest quality (or the manifest fallback)
+        return playable[0];
       }
       attempts.push(`empty@${host}`);
       mirrorDiagnostic = attempts.join('|');
