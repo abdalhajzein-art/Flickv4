@@ -156,7 +156,12 @@ export const resolveYouTubeViaMirrors = async (
   timeoutMs = 7_000,
 ): Promise<MirrorStream | null> => {
   mirrorDiagnostic = 'none';
+  // v3.7.1 — every verdict is kept. The 3.7.0 report showed only
+  // `http=403@https://yewtu.be` (the LAST instance tried) which reads as
+  // "one instance refused" when in fact all five had failed.
+  const attempts: string[] = [];
   for (const instance of MIRROR_INSTANCES) {
+    const host = instance.base.replace(/^https?:\/\//, '');
     const url =
       instance.kind === 'piped'
         ? `${instance.base}/streams/${encodeURIComponent(videoId)}`
@@ -167,14 +172,16 @@ export const resolveYouTubeViaMirrors = async (
         timeoutMs,
       });
       if (!res.ok) {
-        mirrorDiagnostic = `http=${res.status}@${instance.base}`;
+        attempts.push(`http=${res.status}@${host}`);
+        mirrorDiagnostic = attempts.join('|');
         continue;
       }
       let json: unknown;
       try {
         json = JSON.parse(res.text);
       } catch {
-        mirrorDiagnostic = `json@${instance.base}`;
+        attempts.push(`json@${host}`);
+        mirrorDiagnostic = attempts.join('|');
         continue;
       }
       const streams =
@@ -182,16 +189,19 @@ export const resolveYouTubeViaMirrors = async (
           ? parsePipedStreams(json)
           : parseInvidiousFormats(json);
       if (streams.length) {
-        mirrorDiagnostic = `ok:${instance.base.replace(/^https?:\/\//, '')}`;
+        mirrorDiagnostic = `ok:${host}`;
         return streams[0]; // highest quality (or the manifest fallback)
       }
-      mirrorDiagnostic = `empty@${instance.base}`;
+      attempts.push(`empty@${host}`);
+      mirrorDiagnostic = attempts.join('|');
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
-      mirrorDiagnostic = /timeout|abort/i.test(message)
-        ? `timeout@${instance.base}`
-        : `net@${instance.base}`;
+      attempts.push(
+        /timeout|abort/i.test(message) ? `timeout@${host}` : `net@${host}`,
+      );
+      mirrorDiagnostic = attempts.join('|');
     }
   }
+  mirrorDiagnostic = attempts.join('|').slice(0, 160) || 'none';
   return null;
 };

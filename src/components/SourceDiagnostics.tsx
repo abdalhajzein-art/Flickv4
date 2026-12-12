@@ -139,6 +139,7 @@ export const SourceDiagnostics = ({
       trace?.mint ? `youtube.mint: ${trace.mint}` : null,
       trace?.mintLast ? `youtube.mintLast: ${trace.mintLast}` : null,
       trace?.mirror ? `youtube.mirror: ${trace.mirror}` : null,
+      trace?.potServer ? `youtube.potServer: ${trace.potServer}` : null,
       trace?.tokenless ? `youtube.tokenless: ${trace.tokenless}` : null,
     ].filter(Boolean);
     return lines.join('\n');

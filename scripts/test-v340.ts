@@ -267,46 +267,49 @@ block('FOCUS strategy routing', () => {
   ok('arabic detected', isArabicOriginContent(ar));
   ok('arabseed wave 1', strategyWaveFor(provider('arabseed'), true) === 1);
   ok('dailymotion wave 1', strategyWaveFor(provider('dailymotion'), true) === 1);
-  ok('youtube wave 4 (last resort)', strategyWaveFor(provider('youtube'), true) === 4);
-  ok('mycima wave 3', strategyWaveFor(provider('mycima'), true) === 3);
+  // v3.7.1 — the user's rule: THREE sources for Arabic, in this order.
+  ok('youtube wave 2 (second source)', strategyWaveFor(provider('youtube'), true) === 2);
+  ok('mycima skipped for arabic', strategyWaveFor(provider('mycima'), true) === null);
   ok('vidrock skipped for arabic', strategyWaveFor(provider('vidrock'), true) === null);
   ok(
-    'embed wave 3 for arabic',
-    strategyWaveFor(provider('embed:rive'), true) === 3,
+    'embed skipped for arabic',
+    strategyWaveFor(provider('embed:rive'), true) === null,
   );
   ok(
-    'embed wave 3 for foreign',
-    strategyWaveFor(provider('embed:vidsrc'), false) === 3,
+    'embed wave 2 for foreign',
+    strategyWaveFor(provider('embed:vidsrc'), false) === 2,
   );
   ok(
     'embed-server kind routed by kind, not id',
     strategyWaveFor(
       { ...provider('ext-1'), kind: 'embed-server' } as Provider,
-      true,
-    ) === 3,
+      false,
+    ) === 2,
   );
   ok(
-    'each embed server lands in wave 3',
+    'each embed server lands in wave 2 (foreign only)',
     ['vidlink', 'videasy', 'cinejoy', 'vidfast', 'cinesrc', 'screenscape'].every(
-      (id) => strategyWaveFor(provider(`embed:${id}`), true) === 3,
+      (id) =>
+        strategyWaveFor(provider(`embed:${id}`), false) === 2 &&
+        strategyWaveFor(provider(`embed:${id}`), true) === null,
     ),
   );
   // v3.6.0 — the open hosts (Archive/Rutube/OK) run BEFORE the embed
   // fleet: they are the lanes that answered in the field.
   ok(
-    'open hosts wave 2 for arabic',
+    'open hosts skipped for arabic',
     ['open:archive', 'open:rutube', 'open:okru'].every(
-      (id) => strategyWaveFor(provider(id), true) === 2,
+      (id) => strategyWaveFor(provider(id), true) === null,
     ),
   );
   ok(
-    'open hosts wave 2 for foreign',
-    strategyWaveFor(provider('open:archive'), false) === 2,
+    'open hosts wave 3 for foreign',
+    strategyWaveFor(provider('open:archive'), false) === 3,
   );
   ok(
-    'open host beats embed in the walk',
-    (strategyWaveFor(provider('open:archive'), true) ?? 9) <
-      (strategyWaveFor(provider('embed:rive'), true) ?? 0),
+    'foreign: open hosts run after embeds',
+    (strategyWaveFor(provider('open:archive'), false) ?? 9) >
+      (strategyWaveFor(provider('embed:rive'), false) ?? 0),
   );
   ok('flq skipped for arabic', strategyWaveFor(provider('fq:rive'), true) === null);
   ok('vidrock wave 1 for foreign', strategyWaveFor(provider('vidrock'), false) === 1);
@@ -529,8 +532,8 @@ block('fleet wiring', () => {
   );
   ok('three open hosts are declared', ids.length >= 3);
   ok(
-    'every declared open host has a wave',
-    ids.every((id) => strategyWaveFor(provider(id), true) === 2),
+    'every declared open host has a wave (foreign)',
+    ids.every((id) => strategyWaveFor(provider(id), false) === 3),
   );
 });
 
