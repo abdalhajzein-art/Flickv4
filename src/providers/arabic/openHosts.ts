@@ -43,6 +43,7 @@ import { httpGet } from '../http';
 import { parse } from '../html';
 import { nameCandidates } from '../tmdbBridge';
 import {
+  queryEchoRatio,
   secondsFromText,
   selectOpenHostHit,
   shortVerdict,
@@ -284,13 +285,30 @@ const rutubeAdapter: OpenHostAdapter = {
   mainUrl: 'https://rutube.ru',
   priority: 58,
   async search(query) {
-    const data = await fetchJson<{ results?: RutubeHit[] }>(
+    // v3.7.0 — Rutube's first endpoint answered thirty unrelated Russian
+    // channels for an Arabic query (`sample: Телеканал "Беларусь 1"`):
+    // the query was ignored, not searched. Three endpoint shapes are
+    // tried, and a response is only accepted when at least one returned
+    // title actually echoes a word from the query.
+    const endpoints = [
       `https://rutube.ru/api/search/video/?query=${encodeURIComponent(query)}&limit=30&offset=0`,
-      { referer: 'https://rutube.ru/' },
-    );
-    return (data?.results ?? [])
-      .filter((row) => !!row.id)
-      .map((row) => ({
+      `https://rutube.ru/api/search/video/?q=${encodeURIComponent(query)}&limit=30`,
+      `https://rutube.ru/api/search/?query=${encodeURIComponent(query)}&limit=30`,
+    ];
+    let lastError: string | null = null;
+    for (const url of endpoints) {
+      let data: { results?: RutubeHit[] } | null = null;
+      try {
+        data = await fetchJson<{ results?: RutubeHit[] }>(url, {
+          referer: 'https://rutube.ru/',
+        });
+      } catch (error) {
+        lastError = shortVerdict(error);
+        continue;
+      }
+      const rows = (data?.results ?? []).filter((row) => !!row.id);
+      if (!rows.length) continue;
+      const hits: OpenHostHit[] = rows.map((row) => ({
         id: String(row.id),
         title: String(row.title ?? ''),
         channel: String(row.author?.name ?? 'Rutube'),
@@ -299,6 +317,13 @@ const rutubeAdapter: OpenHostAdapter = {
             ? row.duration
             : null,
       }));
+      if (queryEchoRatio(hits.map((hit) => hit.title), query) < 0.1) {
+        lastError = 'query-ignored';
+        continue;
+      }
+      return hits;
+    }
+    throw new Error(lastError ?? 'empty');
   },
   async resolve(hit) {
     const data = await fetchJson<{
@@ -379,7 +404,10 @@ const okruAdapter: OpenHostAdapter = {
       const hits = parseOkruAnchors(res.text);
       if (hits.length) return hits;
     }
-    return [];
+    // v3.7.0 — both endpoints answered and neither had a video row: the
+    // page is a SPA (or the query matched nothing). Either way the typed
+    // verdict belongs in the report; `0` alone says nothing.
+    throw new Error('no-anchors');
   },
   async resolve(hit) {
     const data = await fetchJson<{

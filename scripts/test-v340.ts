@@ -35,6 +35,7 @@ import {
 import {
   episodeFromTitle,
   pickOpenHostHit,
+  queryEchoRatio,
   secondsFromText,
   selectOpenHostHit,
   shortVerdict,
@@ -49,6 +50,11 @@ import {
   strategyWaveFor,
 } from '../src/providers/strategy';
 import { searchResultsJs } from '../src/providers/arabic/youtubePot';
+import {
+  parseInvidiousFormats,
+  parsePipedStreams,
+  stripIpBinding,
+} from '../src/providers/arabic/ytMirrors';
 import type { Provider, TmdbMeta } from '../src/providers/types';
 
 let failures = 0;
@@ -526,6 +532,53 @@ block('fleet wiring', () => {
     'every declared open host has a wave',
     ids.every((id) => strategyWaveFor(provider(id), true) === 2),
   );
+});
+
+// --------------------------------------------- 3f. mirror lane + query echo
+block('mirror lane parsing', () => {
+  // Piped: muxed rows only; video-only rows cannot play alone.
+  const piped = parsePipedStreams({
+    videoStreams: [
+      { url: 'https://x/1.mp4', quality: '720p', videoOnly: false },
+      { url: 'https://x/2.mp4', quality: '1080p', videoOnly: true },
+      { url: 'https://x/3.mp4', quality: '360p', videoOnly: false },
+    ],
+    hls: 'https://x/master.m3u8',
+  });
+  ok('piped keeps muxed only', piped.filter((s) => s.type === 'mp4').length === 2);
+  ok('piped best first', piped[0].quality === 720);
+  ok('piped hls fallback last', piped[piped.length - 1].type === 'hls');
+
+  const invidious = parseInvidiousFormats({
+    formatStreams: [
+      { url: 'https://y/1.mp4', qualityLabel: '480p', type: 'video/mp4' },
+      { url: 'https://y/2.mp4', qualityLabel: '720p', type: 'video/mp4' },
+    ],
+    hlsUrl: 'https://y/hls.m3u8',
+  });
+  ok('invidious sorted', invidious[0].quality === 720);
+  ok('invidious hls present', invidious.some((s) => s.type === 'hls'));
+
+  // An IP-bound URL minted on the instance must play on the PHONE.
+  const bound =
+    'https://rr1---sn-x.googlevideo.com/videoplayback?id=1&ip=203.0.113.9&itag=18';
+  ok('ip binding stripped', !stripIpBinding(bound).includes('ip='));
+  ok('other params kept', stripIpBinding(bound).includes('itag=18'));
+  ok(
+    'non-googlevideo untouched',
+    stripIpBinding('https://cdn.example/a.mp4?ip=1') === 'https://cdn.example/a.mp4?ip=1',
+  );
+
+  // v3.7.0 — "the host did not search" vs "the host has nothing".
+  ok(
+    'echo high for real results',
+    queryEchoRatio(['ورود في تربة مالحة الحلقة 1', 'ورود في تربة مالحة 2'], 'ورود في تربة مالحة الحلقة 1') > 0.9,
+  );
+  ok(
+    'echo zero for a trending page',
+    queryEchoRatio(['Телеканал Беларусь 1', 'Новости'], 'ورود في تربة مالحة الحلقة 1') === 0,
+  );
+  ok('echo empty list', queryEchoRatio([], 'x') === 0);
 });
 
 // --------------------------------------------------- 4. in-page search snippet

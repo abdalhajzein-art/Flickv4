@@ -267,6 +267,31 @@ export const pickOpenHostHit = (
 ): OpenHostHit | null => selectOpenHostHit(hits, meta, names).hit;
 
 /**
+ * v3.7.0 — DOES THE HOST HONOUR THE QUERY?
+ *
+ * The Rutube report read `hits=120` with `sample: Телеканал "Беларусь 1"`
+ * for an Arabic query — thirty unrelated Russian channels per request.
+ * That is not a matching problem, it is a search API silently ignoring
+ * the query (or an endpoint that answers a "trending" list). This ratio
+ * separates "the host has nothing" from "the host did not search".
+ *
+ * Pure: the caller passes the titles it got back.
+ */
+export const queryEchoRatio = (titles: string[], query: string): number => {
+  if (!titles.length) return 0;
+  const words = query
+    .split(/\s+/)
+    .map((word) => word.replace(/[^\p{L}\p{N}]/gu, ''))
+    .filter((word) => word.length > 2);
+  if (!words.length) return 1;
+  const hit = titles.filter((title) => {
+    const normalized = title.toLowerCase();
+    return words.some((word) => normalized.includes(word.toLowerCase()));
+  }).length;
+  return hit / titles.length;
+};
+
+/**
  * v3.6.2 — a ONE-TOKEN verdict from a thrown error.
  *
  * The report has one line per host, so the verdict must be short and
