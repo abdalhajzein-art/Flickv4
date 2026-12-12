@@ -52,6 +52,15 @@ interface MirrorSearchRow {
 /** A real episode is ≥10 min (clips/promos are not). */
 const MIN_EPISODE_SEC = 600;
 
+/**
+ * v3.7.6 — clips/songs/promos that still carry a number in their title
+ * («إعلان الحلقة 5», «مقدمة مسلسل شيفون 1»). The runtime filter catches most
+ * of them, but a search row without `lengthSeconds` slips through — and the
+ * شيفون report showed exactly one row: the promo, and none of the episodes.
+ */
+const CLIP_NOISE =
+  /شارة|مقدمة|اغنية|أغنية|أغنيّه|استعراض|مقتطف|لقطات|تقرير|مقابلة|بودكاست|تحليل|اعلان|إعلان|برومو|ترايلر|trailer|teaser|كليب|مقطع|حفل|لقاء/i;
+
 /** One real upload, parsed and attributed to a season + episode. */
 export interface DiscoveredEpisode {
   season: number;
@@ -89,7 +98,7 @@ export const catalogFromRows = (
   for (const row of rows) {
     if (row.type && row.type !== 'video') continue;
     const title = typeof row.title === 'string' ? row.title : '';
-    if (!title) continue;
+    if (!title || CLIP_NOISE.test(title)) continue;
     const seconds = typeof row.lengthSeconds === 'number' ? row.lengthSeconds : 0;
     if (seconds && seconds < MIN_EPISODE_SEC) continue;
     // Name first (the containment gate is what keeps a look-alike out),
@@ -167,8 +176,35 @@ const seasonWordAr = (n: number): string | null => {
     'الثامن',
     'التاسع',
     'العاشر',
+    'الحادي عشر',
+    'الثاني عشر',
+    'الثالث عشر',
+    'الرابع عشر',
+    'الخامس عشر',
+    'السادس عشر',
+    'السابع عشر',
+    'الثامن عشر',
+    'التاسع عشر',
+    'العشرون',
   ];
   return words[n - 1] ?? null;
+};
+
+/**
+ * v3.7.6 — the Arabic name of a show from whatever the caller has.
+ *
+ * The field report's drawer defect: the player's MediaItem carries the
+ * ENGLISH title the user tapped through («Bakran Ahla»), so the discovery
+ * gate (Arabic names only) saw nothing and the drawer listed TMDB's one
+ * episode. The other spellings were right there on the same object.
+ */
+export const arabicShowName = (
+  ...candidates: Array<string | null | undefined>
+): string | null => {
+  for (const value of candidates) {
+    if (value && isArabicName(value)) return value.trim();
+  }
+  return null;
 };
 
 /**
