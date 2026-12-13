@@ -42,10 +42,6 @@
 
 import { http, httpGet } from '../http';
 import {
-  getMirrorDiagnostic,
-  resolveYouTubeViaMirrors,
-} from './ytMirrors';
-import {
   getNsigDiagnostic,
   solveStreamNChallenges,
 } from './ytNsig';
@@ -305,69 +301,89 @@ const SEARCH_ENDPOINT = 'https://www.youtube.com/youtubei/v1/search';
 const SEARCH_API_KEY = 'AIzaSyAO_FJ2SlqU8Q4STEHLGCilw_Y9_11qcW8';
 
 /**
- * v2.7.3 — the tokenless innertube clients, refreshed to the 2026-era
- * constants that YouTube's /player endpoint still accepts as
- * well-formed requests (field-verified live 2026-12: the previous specs —
- * IOS 19.29.1-era — answered HTTP 400 "request malformed" from EVERY IP,
- * so the last-ditch lane could never succeed even on a clean residential
- * device IP; the refreshed specs answer a proper playability verdict).
- * ANDROID_VR stays the first of the app-style clients (NewPipe's own
- * tokenless client — the only one that sometimes answers OK without a PO
- * token from residential IPs).
+ * v4.0.0 — THE TRADITIONAL FETCH (the field directive, verbatim:
+ * «نجلب من يوتيوب جلب طبيعي تقليدي بدون تعقيدات وبدون ويب فيو»).
  *
- * v3.7.5 — the EMBEDDED clients run FIRST. The بقعة ضوء/أهل الراية reports
- * showed every app-style client answering LOGIN_REQUIRED while the uploads
- * themselves are ordinary public videos: the gate is on the app clients, and
- * embedding is the one route that still clears it without a token. Running
- * them first means the working route answers before five refusals are paid
- * for — the same wall clock, minus most of it.
+ * The tokenless lane below is rebuilt as the honest signed-out browser
+ * pipeline, nothing else: ONE homepage GET through the app's own cookie
+ * jar (its Set-Cookie — VISITOR_INFO1_LIVE, consent state — persists
+ * and rides every later /player call automatically), the page's OWN
+ * ytcfg for today's clientVersion + visitorData, then the /player call
+ * with the visitor header a browser sends. No PO token, no WebView, no
+ * mirror instances — exactly what a NewPipe-class client does, and what
+ * a lenient network answers with direct streamingData.
+ *
+ * The client ladder is refreshed to the 2026-12 state of the art
+ * (yt-dlp 2026.12.12's own list): the EMBEDDED family — the app's FIRST
+ * two clients until v3.9.1 — is dead since late 2026 (every /player call
+ * answers ERROR «لم يعد YouTube متاحًا في هذا التطبيق»; live-verified
+ * 2026-12-14 sandbox-side AND in the field trace), and each one burned
+ * 8s of budget before dying. WEB now leads — the HLS-friendly client
+ * whose own PO-token policy leaves the hlsManifestUrl UNGATED (token
+ * required only for HTTPS/DASH; HLS is «recommended», not required) —
+ * then the app-family ladder NewPipe/yt-dlp still ship.
  */
+interface YtBrowserSession {
+  clientVersion: string | null;
+  visitorData: string | null;
+  at: number;
+}
+let ytBrowserSession: YtBrowserSession | null = null;
+const YT_SESSION_TTL_MS = 10 * 60 * 1000;
+
+/** Prime the signed-out browser session the traditional lane speaks. */
+const primeYoutubeSession = async (): Promise<YtBrowserSession | null> => {
+  if (
+    ytBrowserSession &&
+    Date.now() - ytBrowserSession.at < YT_SESSION_TTL_MS
+  ) {
+    return ytBrowserSession;
+  }
+  try {
+    // http() persists the response's Set-Cookie into the app's cookie
+    // jar, and SOCS=CAI (in ytHeaders) clears the EU consent wall on the
+    // way in — the jar then feeds every later same-host request.
+    const res = await httpGet('https://www.youtube.com/', {
+      headers: ytHeaders,
+      timeoutMs: 12_000,
+    });
+    if (!res.ok || !res.text) return null;
+    const clientVersion =
+      /"INNERTUBE_CONTEXT_CLIENT_VERSION":"([^"]+)"/.exec(res.text)?.[1] ??
+      null;
+    const visitorData =
+      /"visitorData":"([^"]+)"/.exec(res.text)?.[1]?.replace(
+        /\\u0026/g,
+        '&',
+      ) ?? null;
+    ytBrowserSession = { clientVersion, visitorData, at: Date.now() };
+    return ytBrowserSession;
+  } catch {
+    return null;
+  }
+};
+
 const INNERTUBE_CLIENTS: {
-  /** v3.7.4 — the name the trace reports. */
   name: string;
   key: string;
   headers: Record<string, string>;
   client: Record<string, unknown>;
-  /**
-   * v3.7.4 — the EMBEDDED player family. YouTube's `/player` accepts an
-   * `embedUrl` in `context.thirdParty` for these, and the embedded
-   * licensing path is the ONE route that still answers OK for
-   * age/member/bot-gated videos without a PO token (yt-dlp's own
-   * long-standing age-gate bypass). The field reports for بقعة ضوء and
-   * أهل الراية are exactly this class: `LOGIN_REQUIRED` on every
-   * app-style client, while the same upload plays fine in an embed.
-   */
-  embed?: boolean;
+  /** The WEB family — speaks through the primed browser session. */
+  web?: boolean;
 }[] = [
   {
-    name: 'TVHTML5_EMBED',
-    embed: true,
+    name: 'WEB',
+    web: true,
     key: 'AIzaSyAO_FJ2SlqU8Q4STEHLGCilw_Y9_11qcW8',
     headers: {
       'User-Agent':
-        'Mozilla/5.0 (PlayStation; PlayStation 4/12.00) AppleWebKit/605.1.15 (KHTML, like Gecko)',
+        'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0 Safari/537.36',
       'Content-Type': 'application/json',
       Origin: 'https://www.youtube.com',
     },
     client: {
-      clientName: 'TVHTML5_SIMPLY_EMBEDDED_PLAYER',
-      clientVersion: '2.0',
-      hl: 'ar',
-    },
-  },
-  {
-    name: 'WEB_EMBED',
-    embed: true,
-    key: 'AIzaSyAO_FJ2SlqU8Q4STEHLGCilw_Y9_11qcW8',
-    headers: {
-      'User-Agent':
-        'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36',
-      'Content-Type': 'application/json',
-      Origin: 'https://www.youtube.com',
-    },
-    client: {
-      clientName: 'WEB_EMBEDDED_PLAYER',
-      clientVersion: '1.20241201.01.00',
+      clientName: 'WEB',
+      clientVersion: '2.20260817.01.00',
       hl: 'ar',
     },
   },
@@ -426,6 +442,21 @@ const INNERTUBE_CLIENTS: {
     },
   },
   {
+    name: 'TVHTML5',
+    key: 'AIzaSyAO_FJ2SlqU8Q4STEHLGCilw_Y9_11qcW8',
+    headers: {
+      // yt-dlp's cobalt UA — the TV app's own stack.
+      'User-Agent':
+        'Mozilla/5.0 (ChromiumStylePlatform) Cobalt/25.lts.30.1034943-gold (unlike Gecko), Unknown_TV_Unknown_0/Unknown (Unknown, Unknown)',
+      'Content-Type': 'application/json',
+    },
+    client: {
+      clientName: 'TVHTML5',
+      clientVersion: '7.20260707.07.00',
+      hl: 'ar',
+    },
+  },
+  {
     name: 'MWEB',
     key: 'AIzaSyAO_FJ2SlqU8Q4STEHLGCilw_Y9_11qcW8',
     headers: {
@@ -457,7 +488,61 @@ export interface YtStream {
   mp4Url?: string;
   /** Vertical resolution of the mp4 (drives sorting + the drawer). */
   mp4Quality: number;
+  /**
+   * v4.0.0 — EVERY muxed rung the lane answered, quality ascending.
+   * Each becomes its own engine link downstream, so the start-low law,
+   * the drawer's per-quality rows and the position-preserving quality
+   * swap all work on YouTube MP4s exactly like the Arab sites' separate
+   * 480/720/1080 files (the «يجب البدء بالمنخفضة» directive end-to-end).
+   */
+  formats?: YtFormatRung[];
 }
+
+/** One muxed mp4 rung, labeled by its own vertical resolution. */
+export interface YtFormatRung {
+  url: string;
+  itag?: number;
+  mimeType?: string;
+  qualityLabel?: string;
+  /** Parsed height («720p» → 720; 360 when the label is missing). */
+  quality: number;
+}
+
+/** Parse a rung's height from its label («720p» → 720). */
+const labelQuality = (label?: string): number => {
+  const m = /(\d{3,4})/.exec(label ?? '');
+  return m ? Number(m[1]) : 0;
+};
+
+/**
+ * v4.0.0 — build the stream from a streamingData answer: the HLS master
+ * when present, plus EVERY muxed mp4 as its own rung (quality ascending,
+ * the best rung kept as the classic mp4Url/mp4Quality pair for callers
+ * that still read those). Exported for the sandbox test suite
+ * (test-v340.ts) — the same export precedent as attachPotToStream.
+ */
+export const formatsToYtStream = (
+  hlsUrl: string | undefined,
+  muxed: { url: string; itag?: number; mimeType?: string; qualityLabel?: string }[],
+): YtStream => {
+  const formats: YtFormatRung[] = muxed
+    .filter((f) => f.url)
+    .map((f) => ({
+      url: f.url as string,
+      itag: f.itag,
+      mimeType: f.mimeType,
+      qualityLabel: f.qualityLabel,
+      quality: labelQuality(f.qualityLabel) || 360,
+    }))
+    .sort((a, b) => a.quality - b.quality);
+  const best = formats[formats.length - 1];
+  return {
+    hlsUrl,
+    mp4Url: best?.url,
+    mp4Quality: best?.quality ?? 360,
+    formats,
+  };
+};
 
 /**
  * v2.6.44 — attach the minted PO token to the googlevideo URLs.
@@ -519,17 +604,9 @@ const potToYtStream = (
 ): YtStream | null => {
   const armed = poToken ? attachPotToStream(pot, poToken) : pot;
   const muxed = armed.formats.filter((f) => (f.mimeType ?? '').startsWith('video/mp4'));
-  const best =
-    muxed.find((f) => f.qualityLabel?.startsWith('1080')) ??
-    muxed.find((f) => f.qualityLabel?.startsWith('720')) ??
-    muxed[muxed.length - 1];
-  const quality = best?.qualityLabel ? parseInt(best.qualityLabel, 10) || 720 : 720;
-  if (armed.hls || best?.url) {
-    return {
-      hlsUrl: armed.hls ?? undefined,
-      mp4Url: best?.url,
-      mp4Quality: quality,
-    };
+  if (armed.hls || muxed.length) {
+    // v4.0.0 — every muxed rung becomes an engine link (see YtStream).
+    return formatsToYtStream(armed.hls ?? undefined, muxed);
   }
   return null;
 };
@@ -571,14 +648,11 @@ export interface YtLaneBudget {
    * 0/14 with 115 matches).
    */
   mintAttempts: number;
-  /** v3.7.0 — Piped/Invidious mirrors (cheap HTTP, server-side token). */
-  allowMirrors: boolean;
 }
 export const newYtLaneBudget = (): YtLaneBudget => ({
   allowTokenless: true,
   allowPotServer: true,
   mintAttempts: 2,
-  allowMirrors: true,
 });
 
 /**
@@ -586,41 +660,36 @@ export const newYtLaneBudget = (): YtLaneBudget => ({
  * `lanes` is the shared per-resolution budget (see YtLaneBudget) —
  * pass the object returned by newYtLaneBudget() and keep the reference
  * across the candidate loop; failed lanes disable themselves inside it.
+ *
+ * v4.0.0 — the MIRROR lane is GONE. Every public Piped/Invidious
+ * instance answered 403/dead on the live sweep (2026-12-14, and the
+ * same verdict from the user's device in the field report), so the lane
+ * was pure dead weight: two instance fetches per candidate, zero
+ * rescues ever. TWO lanes remain, in the order the user directed —
+ * the traditional native fetch first, the attestation last.
  */
 export const extractYouTubeStream = async (
   videoId: string,
   lanes: YtLaneBudget = newYtLaneBudget(),
 ): Promise<YtStream | null> => {
-  // Lane 1 — tokenless innertube (cheap; sometimes enough).
+  // Lane 1 — THE TRADITIONAL FETCH (v4.0.0): the primed, browser-faithful
+  // tokenless call — no token, no WebView, no mirror. On a lenient
+  // network this alone answers; on a gated one it fails fast (≤8s per
+  // client, hard verdicts in ~1s) and hands the wall clock to the lanes
+  // that CAN clear a wall.
   if (lanes.allowTokenless) {
     const tokenless = await extractYouTubeStreamTokenless(videoId);
     // v3.9.1 — solve the n-challenges on whatever URLs this lane answered
     // with (web-family client URLs carry them even on OK playability):
-    // an unsolved n throttles the very playback the link promises.
+    // an unsolved n throttles the very playback the link promises. No
+    // WebView page live → the solver no-ops and the URLs pass as-is.
     const solvedTokenless = tokenless
       ? await solveStreamNChallenges(tokenless)
       : null;
     if (solvedTokenless) return solvedTokenless;
     lanes.allowTokenless = false;
   }
-  // Lane 2 (v3.7.0) — the MIRROR lane: a Piped/Invidious instance that
-  // already holds a PO token resolves the id server-side and hands back a
-  // plain googlevideo URL or HLS manifest. Cheap HTTP, no WebView, no
-  // attestation on this device — the one lane the five field reports were
-  // asking for (`matched=53` with `extracted=0`).
-  if (lanes.allowMirrors) {
-    const mirrored = await resolveYouTubeViaMirrors(videoId);
-    if (mirrored) {
-      // local=true mirrors proxy every media URL through the instance —
-      // the URL is the instance's own, so the googlevideo n-solver has
-      // no jurisdiction here. Returned as-is.
-      return mirrored.type === 'hls'
-        ? { hlsUrl: mirrored.url, mp4Quality: mirrored.quality || 720 }
-        : { mp4Url: mirrored.url, mp4Quality: mirrored.quality || 720 };
-    }
-    lanes.allowMirrors = false;
-  }
-  // Lane 3 — the self-hosted bgutil pot server (instant null when
+  // Lane 2 — the self-hosted bgutil pot server (instant null when
   // unconfigured; fast + reliable when the user runs one).
   if (lanes.allowPotServer) {
     // v3.7.1 — the pot server is the ONE lane that fixes YouTube natively
@@ -668,22 +737,18 @@ export const extractYouTubeStream = async (
   return null;
 };
 
-/** The pre-v2.6.36 tokenless attempt (kept as the CHEAP first lane — it
- * still answers OK on lenient networks/content; live-verified 2026-12
- * the other way too: hard content answers LOGIN_REQUIRED, so the lane
- * fails fast and hands over to the mint). */
-let tokenlessDiagnostic: string | null = null;
 /**
- * v3.7.5 — consecutive candidates whose every client answered a HARD gate
- * (`LOGIN_REQUIRED` / `UNPLAYABLE`). The بقعة ضوء report spent eight to
- * thirteen full ladders — each with the mirror retry, the redirect probe,
- * seven clients and the mint — to learn the same thing thirteen times, and
- * the screen showed nothing for ~a minute («التطبيق صار يتأخر عند يوتيوب
- * وفي النهاية يفشل»). Two confirmations are enough to call it: the third
- * candidate is a different video, but the gate that refused the first two is
- * the same wall.
+ * v4.0.0 — THE TRADITIONAL FETCH itself. Each client's verdict is
+ * APPENDED to a list (the v3.x single-string register kept only the LAST
+ * client's verdict — the ورود report hid five refusals behind MWEB's
+ * alone). The WEB client speaks through the primed session: today's
+ * clientVersion, the page's visitorData in the context AND the
+ * X-Goog-Visitor-Id header, and the cookie jar's cookies (the homepage
+ * GET persisted them — http() attaches them on same-host requests
+ * automatically). That is the full signed-out browser contract.
  */
-let hardGateStreak = 0;
+let tokenlessDiagnostic: string | null = null;
+const tokenlessVerdicts: string[] = [];
 /** v3.7.1 — `unconfigured` | `ok` | `no-stream` | `net`. */
 let potServerDiagnostic: string | null = null;
 
@@ -692,26 +757,34 @@ export const getPotServerDiagnostic = (): string | null => potServerDiagnostic;
 const extractYouTubeStreamTokenless = async (
   videoId: string,
 ): Promise<YtStream | null> => {
-  tokenlessDiagnostic = 'no-client-answered';
+  tokenlessVerdicts.length = 0;
+  tokenlessDiagnostic = null;
+  const session = await primeYoutubeSession();
   for (const c of INNERTUBE_CLIENTS) {
     try {
+      const client = { ...c.client };
+      const headers = { ...c.headers };
+      if (c.web && session) {
+        // The primed session: today's clientVersion from the page's own
+        // ytcfg, its visitorData riding both the context and the header
+        // (the exact pair a signed-out browser sends).
+        if (session.clientVersion) client.clientVersion = session.clientVersion;
+        if (session.visitorData) {
+          client.visitorData = session.visitorData;
+          headers['X-Goog-Visitor-Id'] = session.visitorData;
+        }
+      }
       const res = await http(
         `${PLAYER_ENDPOINT}?key=${c.key}&prettyPrint=false`,
         {
           method: 'POST',
-          headers: c.headers,
+          headers,
+          referer: `https://www.youtube.com/watch?v=${videoId}`,
           body: JSON.stringify({
             videoId,
             contentCheckOk: true,
             racyCheckOk: true,
-            context: c.embed
-              ? {
-                  client: c.client,
-                  thirdParty: {
-                    embedUrl: `https://www.youtube.com/embed/${videoId}`,
-                  },
-                }
-              : { client: c.client },
+            context: { client },
           }),
           // v2.8.0 — 8s per client (was 12): the lane's job is to be
           // CHEAP; a hard answer (LOGIN_REQUIRED/ERROR) arrives in
@@ -720,7 +793,7 @@ const extractYouTubeStreamTokenless = async (
         },
       );
       if (!res.ok) {
-        tokenlessDiagnostic = `http=${res.status}@${c.name}`;
+        tokenlessVerdicts.push(`http=${res.status}@${c.name}`);
         continue;
       }
       const data = JSON.parse(res.text) as {
@@ -731,14 +804,9 @@ const extractYouTubeStreamTokenless = async (
         };
       };
       if (data.playabilityStatus?.status !== 'OK') {
-        const verdict = `playability=${data.playabilityStatus?.status ?? 'none'}`;
-        // v3.7.4 — keep the LAST verdict but name the client, so the report
-        // says WHO refused (the embedded clients answer differently than
-        // the app clients, and that distinction is the whole diagnosis).
-        tokenlessDiagnostic =
-          tokenlessDiagnostic && !tokenlessDiagnostic.startsWith('playability')
-            ? `${verdict}@${c.name}|${tokenlessDiagnostic}`
-            : `${verdict}@${c.name}`;
+        tokenlessVerdicts.push(
+          `playability=${data.playabilityStatus?.status ?? 'none'}@${c.name}`,
+        );
         continue;
       }
       const hlsUrl = data.streamingData?.hlsManifestUrl || undefined;
@@ -747,20 +815,23 @@ const extractYouTubeStreamTokenless = async (
       const muxed = (data.streamingData?.formats ?? []).filter(
         (f) => f.url && (f.mimeType ?? '').startsWith('video/mp4'),
       );
-      const best =
-        muxed.find((f) => f.qualityLabel?.startsWith('1080')) ??
-        muxed.find((f) => f.qualityLabel?.startsWith('720')) ??
-        muxed[muxed.length - 1];
-      const mp4Quality = best?.qualityLabel
-        ? parseInt(best.qualityLabel, 10) || 720
-        : 720;
-      if (hlsUrl || best?.url) {
-        return { hlsUrl, mp4Url: best?.url, mp4Quality };
+      // The HLS manifest alone is a valid answer: YouTube's own PO-token
+      // policy gates HTTPS/DASH but leaves HLS merely «recommended» —
+      // and the hlsManifestUrl carries the whole adaptive ladder.
+      if (hlsUrl || muxed.length) {
+        tokenlessDiagnostic = `ok@${c.name}`;
+        return formatsToYtStream(
+          hlsUrl,
+          muxed as { url: string; itag?: number; mimeType?: string; qualityLabel?: string }[],
+        );
       }
+      tokenlessVerdicts.push(`ok-no-streams@${c.name}`);
     } catch {
-      // This client refused — try the next one.
+      tokenlessVerdicts.push(`net@${c.name}`);
     }
   }
+  tokenlessDiagnostic =
+    tokenlessVerdicts.join('|').slice(0, 240) || 'no-client-answered';
   return null;
 };
 
@@ -818,8 +889,6 @@ export interface YoutubeTrace {
    * without the reason the next report answers nothing.
    */
   mintLast?: string | null;
-  /** v3.7.0 — the mirror lane's verdict (`ok:instance`, `http=…`). */
-  mirror?: string | null;
   /** v3.7.1 — the self-hosted PO-token server verdict. */
   potServer?: string | null;
   /**
@@ -901,11 +970,8 @@ export const youtubeProvider: TmdbDirectProvider = {
     // Latin-only list is the «77 results, 0 matched» failure mode.
     const names = await healedNameCandidates(meta);
     if (!names.length) return;
-    // v3.7.0 — a mint cooldown no longer skips the LANE, only the MINT.
-    // The mirror lane (Piped/Invidious) resolves the id server-side and
-    // does not care about our BotGuard budget; skipping the whole lane
-    // because the local mint is unhealthy is what left the field reports
-    // at `results=0` even though search was healthy.
+    // A mint cooldown no longer skips the LANE, only the MINT — the
+    // traditional tokenless lane still runs on every walled network.
     const mintCoolingDown = isYouTubeMintInCooldown();
     const showName = names[0];
     const trace: YoutubeTrace = {
@@ -988,7 +1054,6 @@ export const youtubeProvider: TmdbDirectProvider = {
     }
 
     trace.queries = [...queries];
-    hardGateStreak = 0;
     const minSec = isTv ? MIN_EPISODE_SEC : MIN_MOVIE_SEC;
     const maxSec = isTv ? MAX_EPISODE_SEC : MAX_MOVIE_SEC;
 
@@ -1088,11 +1153,17 @@ export const youtubeProvider: TmdbDirectProvider = {
         // the shared lane budget: only not-yet-failed lanes re-run).
         trace.extractTried += 1;
         const stream = await extractYouTubeStream(video.videoId, lanes);
+        // v4.0.0 — the trace keeps the lanes' HONEST verdicts, never
+        // overwritten: the v3.x hardGateStreak law replaced the mint's
+        // real diagnostic with the inferred 'sign-in-wall' label after two
+        // failed candidates, so the ورود report showed a wall nobody
+        // proved while the mint's actual verdict vanished. The per-client
+        // tokenless list (v4.0.0) and the mint's own diagnostic are what
+        // the next report carries now.
         trace.mint = mintCoolingDown
           ? trace.mint ?? 'cooldown'
           : getYouTubeMintDiagnostic();
         trace.tokenless = tokenlessDiagnostic;
-        trace.mirror = getMirrorDiagnostic();
         trace.potServer = potServerDiagnostic;
         // v3.9.1 — the n-solve verdict rides the trace (the solver no-ops
         // silently when no page is live; this is the line that says so).
@@ -1101,16 +1172,6 @@ export const youtubeProvider: TmdbDirectProvider = {
           trace.mintLast = getYouTubeMintDiagnostic();
         }
         if (!stream) {
-          // v3.7.5 — the sign-in wall, counted (see hardGateStreak).
-          if (/LOGIN_REQUIRED|UNPLAYABLE/.test(tokenlessDiagnostic ?? '')) {
-            hardGateStreak += 1;
-          } else {
-            hardGateStreak = 0;
-          }
-          if (hardGateStreak >= 2) {
-            trace.mint = 'sign-in-wall';
-            break;
-          }
           // v2.7.4 — the v2.7.3 embed fallback is REVERSED: the field
           // verdict is that a WebView playback surface is rejected
           // outright (it desyncs watch-party rooms and splits the player
@@ -1118,39 +1179,49 @@ export const youtubeProvider: TmdbDirectProvider = {
           // above keep the candidate VALIDATED though — the next episode
           // retry re-runs the whole chain, and the mint retry inside
           // youtubePot (fresh page) maximises the odds it lands.
+          //
+          // v4.0.0 — the streak BREAK is gone: it abandoned the third
+          // matched candidate after two refusals, but a refusal CAN be
+          // content-scoped (v3.5.0's own finding — the very reason
+          // mintAttempts is TWO). The wall clock (the provider's 120s
+          // budget) is the only walk-stopper now, and the lane budget
+          // already disables failed lanes for later candidates.
           continue;
         }
         trace.extractOk += 1;
+        // v4.0.0 — ONE LINK PER RUNG: every muxed format the extraction
+        // answered becomes its own engine link (its quality drives the
+        // drawer row AND the start-low probe ladder — «يجب البدء
+        // بالمنخفضة» end-to-end on YouTube too), the HLS master leads when
+        // the lane answered one, and the engine's quality swap preserves
+        // the playhead (v3.9.1), so switching rungs never restarts the
+        // episode.
         const name = `YouTube · ${video.channel}`.slice(0, 60);
+        const emit = (url: string, type: 'hls' | 'mp4', quality: number) => {
+          emitted.push({
+            source: 'youtube',
+            name,
+            url,
+            type,
+            quality,
+            language: 'ar',
+            parentUrl: 'https://www.youtube.com',
+          });
+        };
         if (stream.hlsUrl) {
-          emitted.push({
-            source: 'youtube',
-            name,
-            url: stream.hlsUrl,
-            type: 'hls',
-            quality: stream.mp4Quality,
-            language: 'ar',
-            parentUrl: 'https://www.youtube.com',
-          });
-        } else if (stream.mp4Url) {
-          emitted.push({
-            source: 'youtube',
-            name,
-            url: stream.mp4Url,
-            type: 'mp4',
-            quality: stream.mp4Quality,
-            language: 'ar',
-            parentUrl: 'https://www.youtube.com',
-          });
+          emit(stream.hlsUrl, 'hls', stream.mp4Quality);
+        }
+        for (const rung of stream.formats ?? []) {
+          if (rung.url) emit(rung.url, 'mp4', rung.quality);
+        }
+        if (!stream.hlsUrl && !(stream.formats ?? []).length && stream.mp4Url) {
+          emit(stream.mp4Url, 'mp4', stream.mp4Quality);
         }
       }
       if (emitted.length) {
         emitted.forEach(onLink);
         return; // First query variant that yields results wins.
       }
-      // v3.7.5 — the wall answered twice for this query: further variants
-      // would pay the same cost for the same refusal.
-      if (trace.mint === 'sign-in-wall') break;
     }
   },
 };

@@ -146,7 +146,7 @@ async function main(): Promise<void> {
     const trace = getYoutubeTrace();
     if (trace) {
       console.log(
-        `   trace: tokenless=${trace.tokenless} mirror=${trace.mirror} potServer=${trace.potServer}`,
+        `   trace: tokenless=${trace.tokenless} potServer=${trace.potServer}`,
       );
     }
     if (!stream) {

@@ -61,14 +61,6 @@ import {
   strategyWaveFor,
 } from '../src/providers/strategy';
 import { searchResultsJs } from '../src/providers/arabic/youtubePot';
-import {
-  absolutize,
-  isMediaResponse,
-  parseInvidiousFormats,
-  parseInvidiousInstanceList,
-  parsePipedStreams,
-  stripIpBinding,
-} from '../src/providers/arabic/ytMirrors';
 import type { Provider, TmdbMeta } from '../src/providers/types';
 
 let failures = 0;
@@ -562,41 +554,8 @@ block('fleet wiring', () => {
   );
 });
 
-// --------------------------------------------- 3f. mirror lane + query echo
-block('mirror lane parsing', () => {
-  // Piped: muxed rows only; video-only rows cannot play alone.
-  const piped = parsePipedStreams({
-    videoStreams: [
-      { url: 'https://x/1.mp4', quality: '720p', videoOnly: false },
-      { url: 'https://x/2.mp4', quality: '1080p', videoOnly: true },
-      { url: 'https://x/3.mp4', quality: '360p', videoOnly: false },
-    ],
-    hls: 'https://x/master.m3u8',
-  });
-  ok('piped keeps muxed only', piped.filter((s) => s.type === 'mp4').length === 2);
-  ok('piped best first', piped[0].quality === 720);
-  ok('piped hls fallback last', piped[piped.length - 1].type === 'hls');
-
-  const invidious = parseInvidiousFormats({
-    formatStreams: [
-      { url: 'https://y/1.mp4', qualityLabel: '480p', type: 'video/mp4' },
-      { url: 'https://y/2.mp4', qualityLabel: '720p', type: 'video/mp4' },
-    ],
-    hlsUrl: 'https://y/hls.m3u8',
-  });
-  ok('invidious sorted', invidious[0].quality === 720);
-  ok('invidious hls present', invidious.some((s) => s.type === 'hls'));
-
-  // An IP-bound URL minted on the instance must play on the PHONE.
-  const bound =
-    'https://rr1---sn-x.googlevideo.com/videoplayback?id=1&ip=203.0.113.9&itag=18';
-  ok('ip binding stripped', !stripIpBinding(bound).includes('ip='));
-  ok('other params kept', stripIpBinding(bound).includes('itag=18'));
-  ok(
-    'non-googlevideo untouched',
-    stripIpBinding('https://cdn.example/a.mp4?ip=1') === 'https://cdn.example/a.mp4?ip=1',
-  );
-
+// ----------------------------------------- 3f. query echo (mirror-parsing block removed with the lane in v4.0.0)
+block('query echo', () => {
   // v3.7.0 — "the host did not search" vs "the host has nothing".
   ok(
     'echo high for real results',
@@ -607,29 +566,6 @@ block('mirror lane parsing', () => {
     queryEchoRatio(['Телеканал Беларусь 1', 'Новости'], 'ورود في تربة مالحة الحلقة 1') === 0,
   );
   ok('echo empty list', queryEchoRatio([], 'x') === 0);
-
-  // v3.7.2 — the discovery feed decides everything: instances with
-  // api:false answer 401/403 by design (the 3.7.0 report's five failures).
-  const instances = parseInvidiousInstanceList([
-    ['good.example', { api: true, type: 'https', uri: 'https://good.example/' }],
-    ['noapi.example', { api: false, type: 'https', uri: 'https://noapi.example' }],
-    ['onion.example', { api: true, type: 'onion', uri: 'http://x.onion' }],
-    ['good.example', { api: true, type: 'https', uri: 'https://good.example' }],
-  ]);
-  ok('only api-enabled https kept', instances.join() === 'https://good.example');
-  ok('trailing slash trimmed', !instances[0].endsWith('/'));
-
-  // Proxied (local=true) URLs are instance-relative — they must become
-  // absolute before the player sees them.
-  ok(
-    'relative stream absolutized',
-    absolutize('/videoplayback?x=1', 'https://inst.example') ===
-      'https://inst.example/videoplayback?x=1',
-  );
-  ok(
-    'absolute stream untouched',
-    absolutize('https://cdn/x.mp4', 'https://inst.example') === 'https://cdn/x.mp4',
-  );
 });
 
 // ------------------------------------------- 3g. YouTube episode discovery
@@ -711,15 +647,9 @@ block('in-page search snippet', () => {
 });
 
 // ------------------------------------------------- v3.7.4 (mirror probe)
-{
-  ok('mp4 content-type is media', isMediaResponse(200, 'video/mp4', ''));
-  ok('html 200 is not media', !isMediaResponse(200, 'text/html; charset=utf-8', '<html>'));
-  ok('5xx is not media', !isMediaResponse(500, 'video/mp4', ''));
-  ok('octet-stream is media', isMediaResponse(206, 'application/octet-stream', ''));
-  ok('ftyp sniff when type is missing', isMediaResponse(200, '', '\u0000\u0000\u0000 ftypisom'));
-  ok('hls marker when type is missing', isMediaResponse(200, '', '#EXTM3U\n#EXT-X-VERSION:3'));
-  ok('json error body is not media', !isMediaResponse(200, 'application/json', '{"error":"no"}'));
-}
+// v4.0.0 — the mirror lane (and its isMediaResponse probe helper) was
+// removed with ytMirrors.ts; the link-health probing in the app has its
+// own checks.
 
 // ------------------------------------------------- v3.7.5 (YouTube catalog)
 {
@@ -1127,6 +1057,39 @@ block('start-low ordering (v3.9.1)', () => {
   ok('display order lists 720 above 480',
     display.findIndex((l) => l.quality === 720) <
       display.findIndex((l) => l.quality === 480));
+});
+
+// ------------------------------------------------- v4.0.0 traditional fetch
+import { formatsToYtStream } from '../src/providers/arabic/youtube';
+import { attachPotToStream } from '../src/providers/arabic/youtube';
+block('v4.0.0 traditional-fetch stream shape', () => {
+  // A realistic streamingData answer: two muxed mp4 rungs, out of order
+  // (the call sites hand over PRE-FILTERED video/mp4 rows only — the
+  // webm/video-only rows never reach the builder).
+  const stream = formatsToYtStream('https://manifest.example/master.m3u8', [
+    { url: 'https://rr/720.mp4', itag: 22, mimeType: 'video/mp4; codecs="avc1"', qualityLabel: '720p' },
+    { url: 'https://rr/360.mp4', itag: 18, mimeType: 'video/mp4; codecs="avc1"', qualityLabel: '360p' },
+  ]);
+  ok('rungs ascend', (stream.formats?.map((f) => f.quality) ?? []).join() === '360,720');
+  ok('best rung is the mp4Url', stream.mp4Url === 'https://rr/720.mp4');
+  ok('best quality drives mp4Quality', stream.mp4Quality === 720);
+  ok('hls carried through', stream.hlsUrl === 'https://manifest.example/master.m3u8');
+  ok('a label-less rung defaults to 360',
+    formatsToYtStream(undefined, [{ url: 'https://rr/x.mp4' }]).formats?.[0]?.quality === 360);
+  // The engine emission contract: one link per rung means the start-low
+  // ladder and the drawer both see every quality.
+  ok('no-run answer keeps hls only',
+    formatsToYtStream('https://manifest.example/master.m3u8', []).formats?.length === 0);
+  // The pot query param contract (unchanged from v2.6.44, re-pinned).
+  const armed = attachPotToStream(
+    {
+      hls: 'https://manifest.googlevideo.com/api/manifest/hls_variant/n/N/master/file/index.m3u8?abc=1',
+      formats: [{ url: 'https://rr/360.mp4', itag: 18, mimeType: 'video/mp4' }],
+    },
+    'POT_TOKEN',
+  );
+  ok('progressive gets the pot query param', armed.formats[0]?.url.includes('pot=POT_TOKEN'));
+  ok('hls gets the pot path segment', armed.hls?.includes('/pot/POT_TOKEN/') === true);
 });
 
 // ----------------------------------------------------------------- summary

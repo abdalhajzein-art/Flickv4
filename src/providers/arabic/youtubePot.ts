@@ -559,14 +559,27 @@ export const potPlayerJs = (videoId: string): string => `
   // So one refusal no longer ends the resolution: the same PO token and
   // visitor identity are replayed through the OTHER innertube clients
   // (the yt-dlp client ladder) before the extraction gives up.
+  //
+  // v4.0.0 — web_safari joins the chain (yt-dlp 2026.12's default WEB
+  // variant): the SAME WEB context carrying a SAFARI userAgent in
+  // context.client returns PRE-MERGED video+audio HLS formats — the exact
+  // ladder the native player prefers, and HLS is the one family whose
+  // PO-token policy stays merely «recommended» rather than required.
   var CLIENTS = [
-    { clientName: 'WEB', clientVersion: clientVersion, thirdParty: null },
+    { clientName: 'WEB', clientVersion: clientVersion, thirdParty: null, userAgent: null },
+    {
+      clientName: 'WEB',
+      clientVersion: clientVersion,
+      thirdParty: null,
+      userAgent: 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/15.5 Safari/605.1.15,gzip(gfe)'
+    },
     {
       clientName: 'TVHTML5_SIMPLY_EMBEDDED_PLAYER',
       clientVersion: '2.0',
-      thirdParty: { embedUrl: 'https://www.google.com/' }
+      thirdParty: { embedUrl: 'https://www.google.com/' },
+      userAgent: null
     },
-    { clientName: 'MWEB', clientVersion: clientVersion, thirdParty: null }
+    { clientName: 'MWEB', clientVersion: clientVersion, thirdParty: null, userAgent: null }
   ];
   var playerResp = null;
   var out = {
@@ -587,7 +600,11 @@ export const potPlayerJs = (videoId: string): string => `
         client: {
           clientName: cl.clientName,
           clientVersion: cl.clientVersion,
-          hl: 'ar'
+          hl: 'ar',
+          // v4.0.0 — the web_safari contract: the UA rides INSIDE the
+          // innertube context (exactly how yt-dlp sends it), not as an HTTP
+          // header — the in-page fetch keeps the page's own UA either way.
+          ...(cl.userAgent ? { userAgent: cl.userAgent } : {})
         }
       },
       serviceIntegrityDimensions: { poToken: poToken }

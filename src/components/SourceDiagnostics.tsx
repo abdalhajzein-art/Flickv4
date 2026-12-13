@@ -112,11 +112,6 @@ export const SourceDiagnostics = ({
     return t('src.diag.mint', { diag: trace.mint });
   }, [trace]);
 
-  const mirrorLine = useMemo(
-    () => (trace?.mirror ? t('src.diag.mirror', { diag: trace.mirror }) : null),
-    [trace],
-  );
-
   // v3.9.1 — the n-challenge solver's verdict. The one line that
   // separates a SOLVED URL (plays at full speed) from an unsolved one
   // (opens, then throttles to a trickle — the «يحاول التشغيل لكنه
@@ -179,7 +174,6 @@ export const SourceDiagnostics = ({
         : null,
       trace?.mint ? `youtube.mint: ${trace.mint}` : null,
       trace?.mintLast ? `youtube.mintLast: ${trace.mintLast}` : null,
-      trace?.mirror ? `youtube.mirror: ${trace.mirror}` : null,
       trace?.potServer ? `youtube.potServer: ${trace.potServer}` : null,
       trace?.nsig ? `youtube.nsig: ${trace.nsig}` : null,
       trace?.tokenless ? `youtube.tokenless: ${trace.tokenless}` : null,
@@ -241,11 +235,6 @@ export const SourceDiagnostics = ({
             {mintLine ? (
               <Text size="xs" className="text-muted-foreground">
                 {mintLine}
-              </Text>
-            ) : null}
-            {mirrorLine ? (
-              <Text size="xs" className="text-muted-foreground">
-                {mirrorLine}
               </Text>
             ) : null}
             {nsigLine ? (
