@@ -196,6 +196,37 @@ const catalogCache = new Map<
 >();
 const CACHE_TTL_MS = 6 * 60 * 60 * 1000;
 
+/**
+ * v3.9.0 — a season page needs a real list before it trusts the cache.
+ *
+ * The بقعة ضوء live audit: the show-wide pass (useShowEpisodeCounts, its
+ * queries carry no season wording) proved 15 episodes across NINE seasons —
+ * one to four per season — and cached that for six hours. The S3 page then
+ * inherited the same thin list (the cache key has no season), although ITS
+ * queries («مسلسل بقعة ضوء الموسم 3» / «الجزء الثالث») surface the
+ * season's own uploads. A season with fewer than this many proofs is
+ * under-proven: re-run the (season-worded) queries and merge.
+ */
+const MIN_SEASON_PROOF = 5;
+
+/** v3.9.0 — union of two catalogs; per season:number the LONGER upload
+ * wins (a full episode beats a half-split), a tie keeps the FRESH one. */
+export const mergeCatalogs = (
+  a: DiscoveredEpisode[],
+  b: DiscoveredEpisode[],
+): DiscoveredEpisode[] => {
+  const best = new Map<string, DiscoveredEpisode>();
+  for (const episode of [...a, ...b]) {
+    const key = `${episode.season}:${episode.number}`;
+    const previous = best.get(key);
+    if (previous && previous.seconds >= episode.seconds) continue;
+    best.set(key, episode);
+  }
+  return [...best.values()].sort((x, y) =>
+    x.season === y.season ? x.number - y.number : x.season - y.season,
+  );
+};
+
 const cacheKey = (meta: TmdbMeta): string =>
   `${meta.tmdbId}:${nameCandidates(meta)[0] ?? ''}`;
 
@@ -270,25 +301,18 @@ const queriesForShow = (meta: TmdbMeta): string[] => {
 };
 
 /**
- * Ask the lanes for the show's whole catalog. Best effort: any failure is
- * an empty list, never an exception into a screen.
- *
- * v3.7.8 — renamed from discoverCatalogViaMirror (the mirror is now the
- * SECOND lane; the app's own innertube search is the first). The old name
- * stays exported as an alias so every caller keeps working.
+ * The lane ladder for one query set — LANE 1 (the app's own YouTube
+ * search) → LANE 2 (the Invidious mirror) → LANE 3 (Dailymotion's public
+ * API), each lane only when the previous proved nothing (see the lane
+ * table in the module doc). Extracted v3.9.0 so the season-aware cache
+ * pass can run it with the season-worded queries.
  */
-export const discoverShowCatalog = async (
+const runDiscoveryLanes = async (
+  queries: string[],
   meta: TmdbMeta,
-  timeoutMs = 8_000,
-  maxPages = 3,
+  timeoutMs: number,
+  maxPages: number,
 ): Promise<DiscoveredEpisode[]> => {
-  if (!isArabicName(nameCandidates(meta)[0])) return [];
-  const key = cacheKey(meta);
-  const cached = catalogCache.get(key);
-  if (cached && Date.now() - cached.at < CACHE_TTL_MS) return cached.episodes;
-
-  const queries = queriesForShow(meta);
-
   // LANE 1 — the app's own search (innertube → HTML; no WebView lane, no
   // mint dependency). ~20 rows per query, no paging needed for a picker.
   const rows: MirrorSearchRow[] = [];
@@ -361,8 +385,62 @@ export const discoverShowCatalog = async (
     episodes = catalogFromRows(dmRows, meta);
   }
 
-  if (episodes.length) catalogCache.set(key, { at: Date.now(), episodes });
   return episodes;
+};
+
+/**
+ * Ask the lanes for the show's whole catalog. Best effort: any failure is
+ * an empty list, never an exception into a screen.
+ *
+ * v3.7.8 — renamed from discoverCatalogViaMirror (the mirror is now the
+ * SECOND lane; the app's own innertube search is the first). The old name
+ * stays exported as an alias so every caller keeps working.
+ *
+ * v3.9.0 — THE SEASON-AWARE CACHE. The show-wide pass (the season picker)
+ * and the season pages share one cache entry, but their queries differ:
+ * a season page asks with season wording («الموسم 3», «الجزء الثالث»)
+ * the show-wide pass never sent. When a season page arrives and the cache
+ * proves fewer than MIN_SEASON_PROOF episodes for THAT season, the
+ * season-worded queries run and their finds MERGE into the cached catalog
+ * (per season:number, the longer upload wins) — the six-hour cache can
+ * only ever grow thicker, never block a season's own uploads.
+ */
+export const discoverShowCatalog = async (
+  meta: TmdbMeta,
+  timeoutMs = 8_000,
+  maxPages = 3,
+): Promise<DiscoveredEpisode[]> => {
+  if (!isArabicName(nameCandidates(meta)[0])) return [];
+  const key = cacheKey(meta);
+  const cached = catalogCache.get(key);
+  const cacheIsFresh =
+    !!cached && Date.now() - cached.at < CACHE_TTL_MS;
+  const wantedSeason = meta.season ?? null;
+  const proofsForWantedSeason = cached
+    ? cached.episodes.filter((episode) => episode.season === wantedSeason)
+        .length
+    : 0;
+
+  if (cacheIsFresh && cached) {
+    // The show-wide caller (no season / season 1 — its queries carry no
+    // season wording either way) or a season the cache already serves
+    // well: the cached catalog IS the answer.
+    const wantsSeasonDepth = wantedSeason != null && wantedSeason > 1;
+    if (!wantsSeasonDepth || proofsForWantedSeason >= MIN_SEASON_PROOF) {
+      return cached.episodes;
+    }
+    // Else: this season is under-proven — fall through and let the
+    // season-worded queries deepen exactly it.
+  }
+
+  const queries = queriesForShow(meta);
+  const episodes = await runDiscoveryLanes(queries, meta, timeoutMs, maxPages);
+  const merged =
+    cacheIsFresh && cached
+      ? mergeCatalogs(cached.episodes, episodes)
+      : episodes;
+  if (merged.length) catalogCache.set(key, { at: Date.now(), episodes: merged });
+  return merged;
 };
 
 /** v3.7.8 — the previous name, kept as an alias (the callers' import sites

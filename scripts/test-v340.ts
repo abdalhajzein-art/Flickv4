@@ -46,6 +46,7 @@ import {
   arabicShowName,
   catalogFromRows,
   episodesFromTitles,
+  mergeCatalogs,
 } from '../src/providers/arabic/ytCatalog';
 import {
   mergeDiscoveredEpisodes,
@@ -931,6 +932,90 @@ block('in-page search snippet', () => {
   ok('still: youtubeEpisodeStill is the hqdefault URL',
     youtubeEpisodeStill('dQw4w9WgXcQ') ===
       'https://i.ytimg.com/vi/dQw4w9WgXcQ/hqdefault.jpg');
+}
+
+// ---------------------------------------------- v3.9.0 (the integration pass)
+{
+  // The ورود في تربة مالحة live audit, distilled: TMDB lists 25 rows,
+  // every name a «الحلقة N» placeholder and every still null, while the
+  // discovery proves real uploads (with thumbnails) for 19 of them. The
+  // row TMDB left incomplete must LEARN from the proof — the picker's
+  // images are the whole point («كي لا تبقى فارغة»).
+  const placeholderRow = (n: number, still: string | null = null) => ({
+    id: n,
+    episode_number: n,
+    season_number: 1,
+    name: `الحلقة ${n}`,
+    overview: '',
+    still_path: still,
+  });
+  const enriched = mergeDiscoveredEpisodes(
+    1,
+    3,
+    [placeholderRow(1), placeholderRow(2)],
+    [
+      { number: 1, title: 'ورود في تربة مالحة الحلقة ١', videoId: 'roseE1' },
+      { number: 2, title: 'ورود في تربة مالحة الحلقة ٢', videoId: 'roseE2' },
+    ],
+  );
+  ok('v390: a still-less placeholder row takes the YouTube thumbnail',
+    enriched.find((e) => e.episode_number === 1)?.still_path ===
+      'https://i.ytimg.com/vi/roseE1/hqdefault.jpg');
+  ok('v390: the placeholder NAME survives (localized, not replaced)',
+    enriched.find((e) => e.episode_number === 1)?.name === 'الحلقة 1');
+  ok('v390: enrichment keeps the row id and order stable',
+    enriched.find((e) => e.episode_number === 2)?.id === 2 &&
+      enriched.map((e) => e.episode_number).join() === '1,2,3');
+
+  // A REAL name with NO still (بقعة ضوء S1: 29 named rows, 0 stilled) is
+  // exactly as image-less — the still is filled, the name never touched.
+  const namedRow = {
+    id: 7,
+    episode_number: 7,
+    season_number: 1,
+    name: 'الوديعة',
+    overview: '',
+    still_path: null as string | null,
+  };
+  const named = mergeDiscoveredEpisodes(1, 7, [namedRow], [
+    { number: 7, title: 'مسلسل بقعة ضوء الحلقة 7', videoId: 'spotE7' },
+  ]);
+  ok('v390: a real name keeps its name and gains the still',
+    named.find((e) => e.episode_number === 7)?.name === 'الوديعة' &&
+      named.find((e) => e.episode_number === 7)?.still_path ===
+        'https://i.ytimg.com/vi/spotE7/hqdefault.jpg');
+
+  // A row with BOTH a real name and a real still learns nothing (and a
+  // discovery without a videoId has no thumbnail to give).
+  ok('v390: a complete row is untouched',
+    mergeDiscoveredEpisodes(
+      1, 1,
+      [{ ...namedRow, still_path: '/x.jpg' }],
+      [{ number: 7, title: 'whatever', videoId: 'v' }],
+    ).find((e) => e.episode_number === 7)?.still_path === '/x.jpg');
+  ok('v390: a still-less row with no videoId in the proof stays as-is',
+    mergeDiscoveredEpisodes(
+      1, 1, [placeholderRow(1)], [{ number: 1, title: 'no id here' }],
+    )[0]?.still_path === null);
+
+  // The season-aware catalog merge: per season:number the LONGER upload
+  // wins, and nothing is dropped.
+  const mergedCatalog = mergeCatalogs(
+    [
+      { season: 3, number: 1, title: 'half', videoId: 'a', seconds: 900 },
+      { season: 3, number: 2, title: 'full-old', videoId: 'b', seconds: 2700 },
+    ],
+    [
+      { season: 3, number: 1, title: 'full-new', videoId: 'c', seconds: 2400 },
+      { season: 3, number: 5, title: 'fresh', videoId: 'd', seconds: 1500 },
+    ],
+  );
+  ok('v390: catalog merge keeps the longer upload per episode',
+    mergedCatalog.find((e) => e.season === 3 && e.number === 1)?.title === 'full-new' &&
+      mergedCatalog.find((e) => e.season === 3 && e.number === 2)?.title === 'full-old');
+  ok('v390: catalog merge grows the union',
+    mergedCatalog.length === 3 &&
+      !!mergedCatalog.find((e) => e.season === 3 && e.number === 5));
 }
 
 // ----------------------------------------------------------------- summary

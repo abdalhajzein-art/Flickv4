@@ -127,6 +127,14 @@ export const PlayerEpisodeDrawer = ({
     () => rawNames.filter((name) => name !== showName),
     [rawNames, showName],
   );
+  /**
+   * v3.9.0 — the show's own poster, the still-less row's last resort
+   * («كي لا تبقى فارغة» — the same law as the detail screen's picker).
+   */
+  const fallbackStill = useMemo(
+    () => TMDBService.getImageUrl(item.poster_path, 'w300'),
+    [item.poster_path],
+  );
   const { episodes, loading: episodesLoading } = useSeasonEpisodes(
     item.id,
     selectedSeason,
@@ -204,7 +212,8 @@ export const PlayerEpisodeDrawer = ({
                 const active =
                   currentSeason === ep.season_number &&
                   currentEpisode === ep.episode_number;
-                const still = TMDBService.getImageUrl(ep.still_path, 'w300');
+                const still =
+                  TMDBService.getImageUrl(ep.still_path, 'w300') || fallbackStill;
                 return (
                   <Focusable
                     key={ep.id}

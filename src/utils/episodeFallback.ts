@@ -109,7 +109,33 @@ export const mergeDiscoveredEpisodes = (
   }
 
   for (const [number, item] of discoveredByNumber) {
-    if (byNumber.has(number)) continue;
+    const existing = byNumber.get(number);
+    if (existing) {
+      // v3.9.0 — ENRICH the row TMDB left incomplete (the ورود في تربة
+      // مالحة live audit: 25 rows, every name «الحلقة N», every still
+      // null — while YouTube carries real uploads with thumbnails for
+      // 19 of them). The old law skipped an existing number entirely,
+      // so a placeholder row never learned anything from the discovery
+      // and the picker stayed image-less exactly where the user looked
+      // («يعرض صور حلقات كي لا تبقى فارغة»). The enrichment is
+      // PER-FIELD fill-the-null, never replace:
+      //   • a null still takes the upload's thumbnail — a REAL episode
+      //     name with no still (بقعة ضوء S1: 29 named rows, 0 stilled)
+      //     is exactly as image-less as a placeholder row;
+      //   • an EMPTY name takes the upload's title. A placeholder name
+      //     («الحلقة N») keeps its localized form — it is not wrong.
+      const stillIsMissing = !existing.still_path && !!item.videoId;
+      const nameIsMissing = !existing.name?.trim();
+      if (!stillIsMissing && !nameIsMissing) continue;
+      byNumber.set(number, {
+        ...existing,
+        name: nameIsMissing ? item.title : existing.name,
+        still_path: stillIsMissing
+          ? youtubeEpisodeStill(item.videoId as string)
+          : existing.still_path,
+      });
+      continue;
+    }
     byNumber.set(number, {
       id: -(seasonNumber * 1000 + number),
       episode_number: number,

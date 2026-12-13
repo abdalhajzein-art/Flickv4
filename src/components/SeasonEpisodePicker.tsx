@@ -50,6 +50,13 @@ interface SeasonEpisodePickerProps {
   onDownloadEpisode?: (episode: Episode) => void;
   /** Live download state for the given episode; `undefined` renders "idle". */
   downloadStatusFor?: (episode: Episode) => EpisodeDownloadState | undefined;
+  /**
+   * v3.9.0 — the SHOW's own poster URL. An episode row neither TMDB nor
+   * YouTube proved a still for renders this instead of an empty card —
+   * «كي لا تبقى فارغة»: كريستال carries 90 TMDB rows with no stills and
+   * YouTube proves one, and a poster beats a bare Play icon.
+   */
+  fallbackStill?: string | null;
 }
 
 export const SeasonEpisodePicker = ({
@@ -62,6 +69,7 @@ export const SeasonEpisodePicker = ({
   onPlayEpisode,
   onDownloadEpisode,
   downloadStatusFor,
+  fallbackStill,
 }: SeasonEpisodePickerProps) => {
   const [open, setOpen] = useState(false);
   const { tt } = useLanguage();
@@ -172,7 +180,8 @@ export const SeasonEpisodePicker = ({
       ) : (
         <VStack space="lg">
           {episodes.map((ep) => {
-            const still = TMDBService.getImageUrl(ep.still_path, 'w300');
+            const still =
+              TMDBService.getImageUrl(ep.still_path, 'w300') || fallbackStill;
             const dl = downloadStatusFor?.(ep);
             // Unreleased episodes get a non-interactive row + "Coming {date}"
             // caption and no download button — there's no stream to fetch.

@@ -1017,6 +1017,14 @@ export const DetailScreen = ({
               onSelectSeason={setSelectedSeason}
               episodes={episodes}
               loadingEpisodes={loadingEpisodes}
+              // v3.9.0 — the show's poster is the still-less row's last
+              // resort («كي لا تبقى فارغة»): an episode neither TMDB nor
+              // the YouTube discovery proved a still for renders the
+              // poster instead of an empty card.
+              fallbackStill={TMDBService.getImageUrl(
+                item.poster_path,
+                'w300',
+              )}
               onPlayEpisode={(ep: Episode) =>
                 play({
                   season: ep.season_number,
