@@ -1018,6 +1018,117 @@ block('in-page search snippet', () => {
       !!mergedCatalog.find((e) => e.season === 3 && e.number === 5));
 }
 
+// --------------------------------------------- v3.9.1 nsig URL helpers + start-low
+import {
+  applySolvedFormatN,
+  applySolvedManifestN,
+  buildEjsSolveJs,
+  formatNChallenge,
+  manifestNChallenge,
+  streamNChallenges,
+} from '../src/providers/arabic/ytNsig';
+import { EJS_SOLVER_CORE_JS, EJS_SOLVER_LIB_JS } from '../src/providers/arabic/ytEjsSolver';
+import { orderForStart, sortLinks } from '../src/providers/registry';
+import type { ExtractorLink } from '../src/providers/types';
+
+const link = (over: Partial<ExtractorLink>): ExtractorLink => ({
+  source: 'arabseed',
+  name: 'x',
+  url: 'https://cdn.example/file.mp4',
+  type: 'mp4',
+  quality: 480,
+  language: 'ar',
+  ...over,
+} as ExtractorLink);
+
+block('nsig URL helpers (v3.9.1)', () => {
+  const manifest =
+    'https://manifest.googlevideo.com/api/manifest/hls_playlist/expire/1234/ei/xyz/ip/1.2.3.4/source/youtube/n/0yJ2xKq3zS4yV6wA7B/sparams/expire,ip,mm,mn,ms,mv,mvi,pl,n/file/index.m3u8?c=WEB&cvrm=US';
+  ok('manifest challenge read', manifestNChallenge(manifest) === '0yJ2xKq3zS4yV6wA7B');
+  const solved = applySolvedManifestN(
+    manifest,
+    '0yJ2xKq3zS4yV6wA7B',
+    '14c_OGCObF4kM2n6',
+  );
+  ok(
+    'manifest n substituted in place',
+    solved.includes('/n/14c_OGCObF4kM2n6/') &&
+      !solved.includes('/n/0yJ2xKq3zS4yV6wA7B/'),
+  );
+  ok('manifest suffix + query preserved',
+    solved.endsWith('/file/index.m3u8?c=WEB&cvrm=US'));
+  ok('non-n manifest is untouched',
+    manifestNChallenge('https://x.example/file/index.m3u8') === null);
+
+  const format =
+    'https://rr5---sn-abc.googlevideo.com/videoplayback?expire=1234&n=Zx9zKq2vTs&id=o-ABC&source=youtube';
+  ok('format challenge read', formatNChallenge(format) === 'Zx9zKq2vTs');
+  const solvedFormat = applySolvedFormatN(format, 'ib3AspWpc21Ta');
+  ok('format n replaced', solvedFormat.includes('n=ib3AspWpc21Ta') &&
+    !solvedFormat.includes('n=Zx9zKq2vTs'));
+  ok('format other params preserved', solvedFormat.includes('id=o-ABC'));
+
+  ok('stream challenges deduped',
+    streamNChallenges({
+      hlsUrl: manifest,
+      mp4Url: format,
+    }).length === 2);
+  ok('stream without challenges is empty',
+    streamNChallenges({ mp4Url: 'https://x.example/file.mp4' }).length === 0);
+});
+
+block('vendored EJS solver shape (v3.9.1)', () => {
+  ok('lib source is the full bundle (var lib IIFE)',
+    EJS_SOLVER_LIB_JS.length > 100_000 && EJS_SOLVER_LIB_JS.includes('var lib='));
+  ok('core source is the solver entry (var jsc IIFE)',
+    EJS_SOLVER_CORE_JS.length > 5_000 && EJS_SOLVER_CORE_JS.includes('var jsc='));
+  // The snippet must embed both sources JSON-escaped and expose the
+  // __flickEjsCache fast path — the exact code the WebView runs.
+  const snippet = buildEjsSolveJs(['AAA', 'BBB']);
+  ok('snippet embeds the lib source', snippet.includes('var lib='));
+  ok('snippet embeds the core source', snippet.includes('var jsc='));
+  ok('snippet embeds the challenges JSON-escaped',
+    snippet.includes('["AAA","BBB"]'));
+  ok('snippet is an async IIFE expression',
+    buildEjsSolveJs(['A']).trim().startsWith('(async function () {'));
+  ok('snippet reads the page cache',
+    snippet.includes('window.__flickEjsCache'));
+  ok('snippet reads PLAYER_JS_URL from the page',
+    snippet.includes('PLAYER_JS_URL'));
+});
+
+block('start-low ordering (v3.9.1)', () => {
+  const links: ExtractorLink[] = [
+    // A SIGNED (volatile) 1080p — the token-ish `token=` param is what
+    // isVolatileLink keys on, not the source name.
+    link({
+      quality: 1080,
+      source: 'wecima-ss',
+      url: 'https://a.example/1080.mp4?token=xyz',
+    }),
+    link({ quality: 720, url: 'https://a.example/720.mp4' }),
+    link({ quality: 480, url: 'https://a.example/480.mp4' }),
+    link({
+      quality: 0,
+      type: 'hls',
+      url: 'https://a.example/master.m3u8',
+    }),
+  ];
+  const started = orderForStart(links, 'ar');
+  // Stable-before-volatile → 720/480 first; ascending quality → 480 then
+  // 720; the Auto master (0) sinks below every concrete rung; volatile
+  // 1080 sinks below every stable link.
+  ok('lowest quality leads the start ladder',
+    started[0]?.quality === 480 && started[1]?.quality === 720);
+  ok('the Auto master sinks below concrete rungs', started[2]?.quality === 0);
+  ok('volatile sinks last even at 1080', started[3]?.quality === 1080);
+  // Display order stays quality-DESC for the sheets/drawer.
+  const display = sortLinks(links, 'ar');
+  ok('display order lists 720 above 480',
+    display.findIndex((l) => l.quality === 720) <
+      display.findIndex((l) => l.quality === 480));
+});
+
 // ----------------------------------------------------------------- summary
 console.log(
   `\n${checks - failures}/${checks} checks green${failures ? ` — ${failures} FAILED` : ''}`,

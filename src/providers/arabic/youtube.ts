@@ -46,6 +46,10 @@ import {
   resolveYouTubeViaMirrors,
 } from './ytMirrors';
 import {
+  getNsigDiagnostic,
+  solveStreamNChallenges,
+} from './ytNsig';
+import {
   getYouTubeMintDiagnostic,
   inPageSearchStats,
   isYouTubeMintInCooldown,
@@ -590,7 +594,13 @@ export const extractYouTubeStream = async (
   // Lane 1 — tokenless innertube (cheap; sometimes enough).
   if (lanes.allowTokenless) {
     const tokenless = await extractYouTubeStreamTokenless(videoId);
-    if (tokenless) return tokenless;
+    // v3.9.1 — solve the n-challenges on whatever URLs this lane answered
+    // with (web-family client URLs carry them even on OK playability):
+    // an unsolved n throttles the very playback the link promises.
+    const solvedTokenless = tokenless
+      ? await solveStreamNChallenges(tokenless)
+      : null;
+    if (solvedTokenless) return solvedTokenless;
     lanes.allowTokenless = false;
   }
   // Lane 2 (v3.7.0) — the MIRROR lane: a Piped/Invidious instance that
@@ -601,6 +611,9 @@ export const extractYouTubeStream = async (
   if (lanes.allowMirrors) {
     const mirrored = await resolveYouTubeViaMirrors(videoId);
     if (mirrored) {
+      // local=true mirrors proxy every media URL through the instance —
+      // the URL is the instance's own, so the googlevideo n-solver has
+      // no jurisdiction here. Returned as-is.
       return mirrored.type === 'hls'
         ? { hlsUrl: mirrored.url, mp4Quality: mirrored.quality || 720 }
         : { mp4Url: mirrored.url, mp4Quality: mirrored.quality || 720 };
@@ -620,7 +633,10 @@ export const extractYouTubeStream = async (
       const mapped = pot ? potToYtStream(pot, pot.poToken) : null;
       if (mapped) {
         potServerDiagnostic = 'ok';
-        return mapped;
+        // v3.9.1 — the server-minted token arms the player call, but the
+        // returned URLs still carry n-challenges: solve them through the
+        // same WebView machinery when a page is live.
+        return await solveStreamNChallenges(mapped);
       }
       potServerDiagnostic = pot ? 'no-stream' : 'unconfigured';
     } catch {
@@ -636,7 +652,15 @@ export const extractYouTubeStream = async (
     try {
       const pot = await resolveYouTubeStreamOnDevice(videoId);
       const mapped = pot ? potToYtStream(pot, pot.poToken) : null;
-      if (mapped) return mapped;
+      // v3.9.1 — THE ROOT FIX: the mint's URLs carry n-challenges the
+      // pre-fix engine never solved, so playback throttled/403'd even
+      // with a perfect PO token («المشغل يحاول تشغيله لكنه يفشل»).
+      // The mint's WebView page is live by construction here, so the
+      // solver always has its engine.
+      const solvedMint = mapped
+        ? await solveStreamNChallenges(mapped)
+        : null;
+      if (solvedMint) return solvedMint;
     } catch {
       // fall through
     }
@@ -798,6 +822,15 @@ export interface YoutubeTrace {
   mirror?: string | null;
   /** v3.7.1 — the self-hosted PO-token server verdict. */
   potServer?: string | null;
+  /**
+   * v3.9.1 — the N-CHALLENGE solver verdict (`ok:n=2`, `no-page`,
+   * `no-player-url`, `error:…`). An unsolved n on a googlevideo URL is
+   * the «المشغل يحاول تشغيله لكنه يفشل» class: the link exists, the
+   * player opens it, and YouTube throttles/403s the transfer because the
+   * n-transform was never computed. Without this line a field report
+   * cannot tell a solved-and-playing URL from a throttled one.
+   */
+  nsig?: string | null;
 }
 
 let lastYoutubeTrace: YoutubeTrace | null = null;
@@ -1061,6 +1094,9 @@ export const youtubeProvider: TmdbDirectProvider = {
         trace.tokenless = tokenlessDiagnostic;
         trace.mirror = getMirrorDiagnostic();
         trace.potServer = potServerDiagnostic;
+        // v3.9.1 — the n-solve verdict rides the trace (the solver no-ops
+        // silently when no page is live; this is the line that says so).
+        trace.nsig = getNsigDiagnostic();
         if (mintCoolingDown && trace.mint === 'cooldown') {
           trace.mintLast = getYouTubeMintDiagnostic();
         }

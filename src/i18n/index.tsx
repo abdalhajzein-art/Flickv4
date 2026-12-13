@@ -399,6 +399,10 @@ const STRINGS = {
     ar: 'مسار المرايا (Piped/Invidious): {diag}',
     en: 'Mirror lane (Piped/Invidious): {diag}',
   },
+  'src.diag.nsig': {
+    ar: 'حل تحدي السرعة n على روابط يوتيوب: {diag}',
+    en: 'YouTube n-challenge solve: {diag}',
+  },
   'src.diag.copy': { ar: 'نسخ التقرير', en: 'Copy report' },
   'src.diag.copied': { ar: 'نُسخ التقرير', en: 'Report copied' },
   'src.diag.statusError': { ar: 'خطأ', en: 'error' },

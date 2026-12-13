@@ -225,6 +225,59 @@ export const sortLinks = (
   });
 
 /**
+ * v3.9.1 — THE START-LOW LAW: the order playback-STARTING decisions walk.
+ *
+ * The field directive (أهل الراية/ورود, 2026-12): «يجب البدء بالمنخفضة» —
+ * the app auto-played عرب سيد's 1080p file first, and on a challenged
+ * network the highest rung means the longest wait before the first frame
+ * (and, when it cannot sustain, a mid-episode stall avalanche). The user
+ * asked for the LOWEST rung to start; escalation upward stays one tap
+ * away (the sheet and the drawer are unchanged, still quality-desc for
+ * browsing) and one failure away (the walk escalates through the same
+ * ascending order as candidates burn).
+ *
+ * The sorting contract, top → bottom:
+ *   1. stable before volatile — the v3.8.1 law is untouched (a live
+ *      worse link always beats a dying sharper one);
+ *   2. quality ASCENDING, with one deliberate wrinkle: quality 0 (an
+ *      HLS "Auto" master) sorts AFTER every concrete rung — an ABR
+ *      master's floor is unknown (it may well open high), while a
+ *      concrete 480p is a GUARANTEED low start, which is what this law
+ *      is for;
+ *   3./4. language preference and observed stability ranks — the same
+ *      tie-breakers as sortLinks, so the two orders differ in exactly
+ *      one dimension (quality direction) and nothing else.
+ *
+ * `sortLinks` (display order) is UNCHANGED: sheets, drawer rows and the
+ * server chips keep listing qualities high → low. Only the machine's own
+ * starting pick (auto-play probe order, the failure walk, the blind
+ * slow-network pick) runs this ladder instead.
+ */
+export const orderForStart = (
+  links: ExtractorLink[],
+  userLang: 'ar' | 'en',
+): ExtractorLink[] =>
+  [...links].sort((a, b) => {
+    const aVolatile = isVolatileLink(a);
+    const bVolatile = isVolatileLink(b);
+    if (aVolatile !== bVolatile) return aVolatile ? 1 : -1;
+    // Concrete rungs ascend; the Auto master (quality 0) sinks below
+    // every concrete rung — see the law above.
+    const aQ = a.quality > 0 ? a.quality : Number.POSITIVE_INFINITY;
+    const bQ = b.quality > 0 ? b.quality : Number.POSITIVE_INFINITY;
+    if (aQ !== bQ) return aQ - bQ;
+    const aLang = a.language?.slice(0, 2) ?? '';
+    const bLang = b.language?.slice(0, 2) ?? '';
+    const aPref = aLang === userLang ? 1 : 0;
+    const bPref = bLang === userLang ? 1 : 0;
+    if (aPref !== bPref) return bPref - aPref;
+    const aRank = sourceStabilityRank(a.source);
+    const bRank = sourceStabilityRank(b.source);
+    if (aRank !== bRank) return aRank - bRank;
+    return 0;
+  });
+
+/**
  * A provider must never stall the whole cycle: a site that hangs (or a
  * challenge that never clears) gets this hard cap and is marked as an
  * error, so the "X/N searched" progress always completes — the stuck

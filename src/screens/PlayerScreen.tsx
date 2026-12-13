@@ -54,8 +54,9 @@ import {
   type TmdbMeta,
 } from '@/src/providers/types';
 import { qualityLabel } from '@/src/providers/quality';
+import { orderForStart } from '@/src/providers/registry';
 import { providerDisplayName } from '@/src/providers/strategy';
-import { useLanguage } from '@/src/i18n';
+import { useLanguage, getLanguage } from '@/src/i18n';
 import { useDownloads } from '@/src/hooks/useDownloads';
 import { TMDBService } from '@/src/services/TMDBService';
 import type { StreamflixSubtitle } from '@/src/services/StreamflixService';
@@ -88,6 +89,9 @@ export const PlayerScreen = ({
   navigation,
 }: RootStackScreenProps<'Player'>) => {
   const { tt } = useLanguage();
+  // v3.9.1 — the START-LOW law's language axis: the engine's own
+  // starting order prefers the user's language exactly like sortLinks.
+  const startOrderLang: 'ar' | 'en' = getLanguage() === 'ar' ? 'ar' : 'en';
   const {
     item: routeItem,
     title: initialTitle,
@@ -339,6 +343,13 @@ export const PlayerScreen = ({
    * changes and the player genuinely REMOUNTS (fresh ExoPlayer = fresh
    * TCP connections to the CDN) even though activeLinkId did not. */
   const [replayNonce, setReplayNonce] = useState(0);
+  /** v3.9.1 — the LIVE playhead mirror (fed by PlayerCore's 1 Hz tick):
+   *  every source/quality swap reads this so the swap RESUMES instead
+   *  of replaying (the «يعاد الفيديو من البداية» report). */
+  const playheadRef = useRef(0);
+  const handlePlayhead = useCallback((seconds: number) => {
+    playheadRef.current = seconds;
+  }, []);
   /** Links that failed to actually play — skipped by auto-failover. */
   const failedLinkIdsRef = useRef<Set<string>>(new Set());
   /** v2.6.33 — YouTube rescue links (walk candidates after site links). */
@@ -451,7 +462,12 @@ export const PlayerScreen = ({
       return;
     }
     const orderedLinks = pinPreferredOrder(
-      providerLinksState.links,
+      // v3.9.1 — THE START-LOW LAW: the auto-play's probe ladder runs
+      // quality-ASCENDING (the field directive «يجب البدء بالمنخفضة»),
+      // so the first HEALTHY link the probe meets is the lowest live
+      // rung, and the blind slow-network pick below (orderedLinks[0])
+      // is the lowest too. Display order (sheets/drawer) is untouched.
+      orderForStart(providerLinksState.links, startOrderLang),
       pinnedSource,
     );
     // Re-arm while the probe found nothing healthy: mark the attempt as
@@ -741,8 +757,15 @@ export const PlayerScreen = ({
       // v3.1.0 — STICKY SOURCE in the walk too: the pinned source's
       // remaining candidates (other qualities of the same upload) lead
       // the hunt before any other provider's links.
+      // v3.9.1 — and the walk climbs the START-LOW ladder: remaining
+      // candidates run quality-ASCENDING, so a burned low rung escalates
+      // to the next-lowest live one (the mirror of the auto-play law —
+      // the machine only ever climbs when the lower rung actually died).
       const remaining = pinPreferredOrder(
-        [...providerLinksState.links, ...rescuedLinksRef.current],
+        orderForStart(
+          [...providerLinksState.links, ...rescuedLinksRef.current],
+          startOrderLang,
+        ),
         getPinnedSource(item.id),
       ).filter(
         (link) => !failedLinkIdsRef.current.has(providerLinkId(link)),
@@ -787,7 +810,10 @@ export const PlayerScreen = ({
               return;
             }
             const stillLeft = pinPreferredOrder(
-              [...providerLinksState.links, ...rescuedLinksRef.current],
+              orderForStart(
+                [...providerLinksState.links, ...rescuedLinksRef.current],
+                startOrderLang,
+              ),
               getPinnedSource(item.id),
             ).filter(
               (link) => !failedLinkIdsRef.current.has(providerLinkId(link)),
@@ -1107,6 +1133,7 @@ export const PlayerScreen = ({
         episode={episode}
         imdbId={imdbId}
         resumeFrom={effectiveResumeFrom}
+        onPlayhead={handlePlayhead}
         onBack={handleBack}
         onLeaveParty={handleLeaveParty}
         onSelectEpisode={
@@ -1202,6 +1229,9 @@ export const PlayerScreen = ({
           title={title}
           onPick={(pick) => {
             setSourceSheetVisible(false);
+            // v3.9.1 — position-preserving swap: the sheet pick resumes at
+            // the live playhead instead of replaying from 0:00.
+            setEffectiveResumeFrom(playheadRef.current || undefined);
             playProviderLink(pick);
           }}
           onClose={() => setSourceSheetVisible(false)}
@@ -1293,7 +1323,11 @@ export const PlayerScreen = ({
             meta={providerMeta}
             mode="play"
             title={title}
-            onPick={playProviderLink}
+            // v3.9.1 — position-preserving swap (same law as the drawer).
+            onPick={(pick) => {
+              setEffectiveResumeFrom(playheadRef.current || undefined);
+              playProviderLink(pick);
+            }}
             onClose={() => setSourceSheetVisible(false)}
           />
         )}
@@ -1339,6 +1373,8 @@ export const PlayerScreen = ({
           title={title}
           onPick={(pick) => {
             setSourceSheetVisible(false);
+            // v3.9.1 — position-preserving swap (same law as the drawer).
+            setEffectiveResumeFrom(playheadRef.current || undefined);
             playProviderLink(pick);
           }}
           onClose={() => setSourceSheetVisible(false)}

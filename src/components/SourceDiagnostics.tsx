@@ -117,6 +117,15 @@ export const SourceDiagnostics = ({
     [trace],
   );
 
+  // v3.9.1 — the n-challenge solver's verdict. The one line that
+  // separates a SOLVED URL (plays at full speed) from an unsolved one
+  // (opens, then throttles to a trickle — the «يحاول التشغيل لكنه
+  // يفشل» class).
+  const nsigLine = useMemo(
+    () => (trace?.nsig ? t('src.diag.nsig', { diag: trace.nsig }) : null),
+    [trace],
+  );
+
   /**
    * v3.7.4 — the PLAIN-ARABIC reason. The field reports kept arriving as
    * «ليش ما عم يشتغلو» while the screen showed only `playability=LOGIN_REQUIRED`:
@@ -172,6 +181,7 @@ export const SourceDiagnostics = ({
       trace?.mintLast ? `youtube.mintLast: ${trace.mintLast}` : null,
       trace?.mirror ? `youtube.mirror: ${trace.mirror}` : null,
       trace?.potServer ? `youtube.potServer: ${trace.potServer}` : null,
+      trace?.nsig ? `youtube.nsig: ${trace.nsig}` : null,
       trace?.tokenless ? `youtube.tokenless: ${trace.tokenless}` : null,
       trace && trace.extractOk === 0 && /LOGIN_REQUIRED/.test(trace.tokenless ?? '')
         ? 'verdict: youtube demands sign-in for this video on every client (bot check)'
@@ -236,6 +246,11 @@ export const SourceDiagnostics = ({
             {mirrorLine ? (
               <Text size="xs" className="text-muted-foreground">
                 {mirrorLine}
+              </Text>
+            ) : null}
+            {nsigLine ? (
+              <Text size="xs" className="text-muted-foreground">
+                {nsigLine}
               </Text>
             ) : null}
             {tokenlessLine ? (

@@ -168,6 +168,15 @@ interface PlayerCoreProps {
     option: EngineQualityOption,
     resumeFrom: number,
   ) => void;
+  /**
+   * v3.9.1 — the playhead mirror: ~1 Hz, REF-BACKED (no re-render) report
+   * of the live playhead so the PARENT can hand the position to any
+   * source-swap path that must NOT restart the episode (the source sheet
+   * used to swap links with the ORIGINAL episode-start position — or none
+   * — and every quality change from the sheet replayed the episode from
+   * 0:00, the exact «لو غيرت لجودة منخفضة يعاد الفيديو من البداية» report).
+   */
+  onPlayhead?: (seconds: number) => void;
   extractorSubtitles?: StreamflixSubtitle[];
   /**
    * Called when the resolved stream fails to actually play (native
@@ -288,6 +297,7 @@ export const PlayerCore = ({
   engineServers = [],
   activeEngineLinkId,
   onSelectEngineQuality,
+  onPlayhead,
   extractorSubtitles = [],
   onPlaybackFailed,
   localSubtitles,
@@ -420,6 +430,11 @@ export const PlayerCore = ({
   const { aspect, setAspect } = useVideoAspect();
   const videoRef = useRef<VideoRef>(null);
   const isTVShow = item.media_type === 'tv';
+  // v3.9.1 — the playhead mirror (see the prop doc). REF-BACKED so the
+  // callback identity never re-renders this component: the 1 Hz interval
+  // below reads it fresh each tick.
+  const onPlayheadRef = useRef(onPlayhead);
+  onPlayheadRef.current = onPlayhead;
   const pipSupported = isPipSupported();
   const enterPip = useCallback(() => {
     videoRef.current?.enterPictureInPicture();
@@ -1694,6 +1709,10 @@ export const PlayerCore = ({
         lastSavedRef.current = currentTimeRef.current;
         saveProgress();
       }
+      // v3.9.1 — the playhead mirror: the parent (PlayerScreen) keeps
+      // its own ref of the live position so a source/quality swap from
+      // ANY surface (sheet, drawer, chips) can resume at the same spot.
+      onPlayheadRef.current?.(currentTimeRef.current);
       setSecondsRemaining((prev) =>
         Math.abs(prev - remaining) > 0.75 ? remaining : prev,
       );
