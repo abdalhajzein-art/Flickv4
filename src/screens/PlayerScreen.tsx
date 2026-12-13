@@ -31,7 +31,17 @@ import {
 } from '@/src/components/SourcePickerSheet';
 import { SourceDiagnostics } from '@/src/components/SourceDiagnostics';
 import { useProviderLinks, providerLinkId } from '@/src/hooks/useProviderLinks';
-import { probeFirstHealthy, markLinkDead } from '@/src/providers/linkHealth';
+import {
+  probeFirstHealthy,
+  probeLinkDetailed,
+  markLinkDead,
+} from '@/src/providers/linkHealth';
+import {
+  RECONNECT_CAP,
+  blindPickDue,
+  burnPlan,
+  reconnectDecision,
+} from '@/src/providers/failover';
 import {
   getPinnedSource,
   pinPreferredOrder,
@@ -321,6 +331,14 @@ export const PlayerScreen = ({
   const [sourceSheetVisible, setSourceSheetVisible] = useState(false);
   /** linkId of the link currently feeding PlayerCore (for remount + cache). */
   const [activeLinkId, setActiveLinkId] = useState<string | null>(null);
+  /** v3.8.2 — the LINK OBJECT itself (the reconnect law probes it live). */
+  const activeLinkRef = useRef<ExtractorLink | null>(null);
+  /** v3.8.2 — same-link reconnects used, per linkId (cap: failover.ts). */
+  const sameLinkRetriesRef = useRef<Map<string, number>>(new Map());
+  /** v3.8.2 — bumped on every same-link reconnect so the PlayerCore key
+   * changes and the player genuinely REMOUNTS (fresh ExoPlayer = fresh
+   * TCP connections to the CDN) even though activeLinkId did not. */
+  const [replayNonce, setReplayNonce] = useState(0);
   /** Links that failed to actually play — skipped by auto-failover. */
   const failedLinkIdsRef = useRef<Set<string>>(new Set());
   /** v2.6.33 — YouTube rescue links (walk candidates after site links). */
@@ -360,6 +378,10 @@ export const PlayerScreen = ({
     ) => {
       const uri = pick.variant?.uri ?? pick.link.url;
       setActiveLinkId(providerLinkId(pick.link));
+      // v3.8.2 — the reconnect law needs the link object itself (its URL,
+      // its headers) when a playback failure asks "is this link still
+      // alive on the wire?" before any server flip.
+      activeLinkRef.current = pick.link;
       // v3.1.0 — STICKY SOURCE MEMORY: this is the single choke point
       // every pick flows through (auto-play, failover walk, manual chip /
       // source-sheet / quality picks), so it is where the show's chain
@@ -471,11 +493,33 @@ export const PlayerScreen = ({
                 playProviderLink({ link: deep, headers: linkHeaders(deep) });
                 return;
               }
-              providerAutoPlayedRef.current = true;
-              // Every discovered link is dead — the user can still pick
-              // one manually from the list; surface the state instead of
-              // silently playing a corpse.
-              setNoSource(true);
+              // v3.8.2 — LAW 3 in the auto-play too: before surfacing
+              // «لا مصادر» («حتى لو وجدوا المحتوى» — the field report
+              // ended here with a fully-alive list), ask WHY the deep
+              // probe answered nothing. All definitive deaths = the
+              // honest empty state; ALL TIMEOUTS = the slow-network
+              // signature — the providers' own pages just loaded, so
+              // the network works and the PROBE is the bottleneck:
+              // blind-play the best link, with the player watchdogs and
+              // the same-link reconnect law as the safety net.
+              void probeLinkDetailed(orderedLinks[0])
+                .catch(() => ({ ok: false, reason: 'timeout' as const }))
+                .then((first) => {
+                  if (resolvedRef.current || source) return;
+                  if (providerAutoPlayedRef.current) return;
+                  providerAutoPlayedRef.current = true;
+                  if (first.reason === 'timeout') {
+                    playProviderLink({
+                      link: orderedLinks[0],
+                      headers: linkHeaders(orderedLinks[0]),
+                    });
+                    return;
+                  }
+                  // Every discovered link is dead — the user can still
+                  // pick one manually from the list; surface the state
+                  // instead of silently playing a corpse.
+                  setNoSource(true);
+                });
             });
         }
         // else: stay pending — the next links update re-probes.
@@ -514,6 +558,9 @@ export const PlayerScreen = ({
     rescuedLinksRef.current = [];
     youtubeRescueDoneRef.current = false;
     reResolveDoneRef.current = false;
+    // v3.8.2 — fresh reconnect budget for the retried resolve.
+    activeLinkRef.current = null;
+    sameLinkRetriesRef.current = new Map();
     setSource(null);
     setNoSource(false);
     providerLinksState.reload();
@@ -569,6 +616,8 @@ export const PlayerScreen = ({
         // died — re-resolve the whole engine for a fresh token set.
         reResolveDoneRef.current = true;
         failedLinkIdsRef.current = new Set();
+        // v3.8.2 — the fresh token set gets a fresh reconnect budget.
+        sameLinkRetriesRef.current = new Map();
         rescuedLinksRef.current = [];
         resolvedRef.current = false;
         setSource(null);
@@ -603,10 +652,81 @@ export const PlayerScreen = ({
     },
     [playProviderLink, providerMeta],
   );
+  // ── v3.8.2 — THE FAILOVER LAWS (src/providers/failover.ts) ───────────
+  // The field report («حتى لو العمل اشتغل ما بينتقدم بيمشي او بيقلب
+  // السيرفر»): the app answered every playback stall with a SERVER flip,
+  // burning live sources whose only sin was the device's congested path
+  // to the CDN. The three laws below change the answer:
+  //   LAW 1 — the same-link reconnect: probe the current URL; alive (or
+  //     merely probe-TIMED-OUT — unknown, not dead) remounts THIS link
+  //     once — a fresh ExoPlayer opens fresh TCP connections, exactly
+  //     what a black-holed transfer needs. Only a definitive corpse
+  //     (4xx/5xx/HTML) walks to the next server.
+  //   LAW 2 — definitive-only burning: a probe TIMEOUT never burns a
+  //     candidate (the v2.8.0 cache law finally honoured by the walk).
+  //   LAW 3 — the blind slow-network pick: an ALL-timeout probe round
+  //     plays the best candidate instead of burning the whole list into
+  //     «لا مصادر» — the search network demonstrably works; the watchdogs
+  //     and the reconnect law remain the safety net.
+  // Every branch has a row in scripts/test-reconnect-v382.ts.
+  const walkAfterFailureRef = useRef<
+    (resumeFromSeconds: number, failedLink: ExtractorLink | null) => void
+  >(() => {});
   const handlePlaybackFailed = useCallback(
     (resumeFromSeconds: number) => {
       if (failingOverRef.current) return;
-      if (activeLinkId) failedLinkIdsRef.current.add(activeLinkId);
+
+      // LAW 1 — the same-link reconnect, before any server flip.
+      const link = activeLinkRef.current;
+      const uri =
+        source && typeof source.uri === 'string' ? source.uri : null;
+      if (link && uri) {
+        const id = providerLinkId(link);
+        const retries = sameLinkRetriesRef.current.get(id) ?? 0;
+        if (retries < RECONNECT_CAP) {
+          failingOverRef.current = true;
+          // v2.6.45 (kept): drop the stale verdict so this probe reads
+          // the wire, not the cache a healthy resolve left behind.
+          markLinkDead(uri);
+          void probeLinkDetailed(link)
+            .catch(() => ({ ok: false, reason: 'timeout' as const }))
+            .then((verdict) => {
+              failingOverRef.current = false;
+              if (reconnectDecision(verdict, retries) === 'reconnect') {
+                sameLinkRetriesRef.current.set(id, retries + 1);
+                setEffectiveResumeFrom(resumeFromSeconds);
+                // The replay nonce in the PlayerCore key forces a real
+                // remount of the same source (fresh player, fresh
+                // connections) even though activeLinkId is unchanged.
+                setReplayNonce((n) => n + 1);
+                playProviderLink(
+                  { link, headers: linkHeaders(link) },
+                  { silent: true },
+                );
+                return;
+              }
+              // Definitively dead, or the reconnect budget is spent —
+              // the walk takes over with this link honestly burned.
+              walkAfterFailureRef.current(resumeFromSeconds, link);
+            });
+          return;
+        }
+      }
+
+      walkAfterFailureRef.current(resumeFromSeconds, null);
+    },
+    [source, playProviderLink],
+  );
+
+  // The v2.6.24 walk, under the v3.8.2 laws (see the block comment above
+  // for LAWS 2 and 3).
+  const walkAfterFailure = useCallback(
+    (resumeFromSeconds: number, failedLink: ExtractorLink | null) => {
+      if (failedLink) {
+        failedLinkIdsRef.current.add(providerLinkId(failedLink));
+      } else if (activeLinkId) {
+        failedLinkIdsRef.current.add(activeLinkId);
+      }
       // v2.6.45: a link that died AT PLAYBACK must not survive as
       // "healthy" in the probe verdict cache — the walk re-probes the
       // remaining candidates and a stale healthy verdict would hand the
@@ -615,9 +735,9 @@ export const PlayerScreen = ({
       // until "No qualities"). Its TTL may simply have lapsed mid-play
       // (cdn.makeup tokens are short-lived) — the next probe of this
       // URL re-verdicts from the wire.
-      if (source && typeof source.uri === 'string') {
-        markLinkDead(source.uri);
-      }
+      const currentUri =
+        source && typeof source.uri === 'string' ? source.uri : null;
+      if (currentUri) markLinkDead(currentUri);
       // v3.1.0 — STICKY SOURCE in the walk too: the pinned source's
       // remaining candidates (other qualities of the same upload) lead
       // the hunt before any other provider's links.
@@ -637,37 +757,65 @@ export const PlayerScreen = ({
         .catch(() => null)
         .then((healthy) => {
           failingOverRef.current = false;
-          // v2.6.42: a null means every probed candidate is dead —
-          // playing remaining[0] anyway (the old behaviour) re-fed the
-          // player the SAME class of corpse that just failed (the
-          // reported slide into broken servers). Instead: mark the probed
-          // dead ones as failed and let a LATER probe round (or a late
-          // provider landing a link) supply the pick. If everything is
-          // exhausted the rescue below takes over.
           if (healthy) {
             playProviderLink({ link: healthy, headers: linkHeaders(healthy) });
             return;
           }
+          // v2.6.42 (a null means nothing healthy) — v3.8.2 LAW 2 asks
+          // WHY before burning: only definitive corpses burn; timeouts
+          // stay candidates. The verdict cache answers definitive deaths
+          // instantly; only the timeout ones pay the re-probe.
           const probed = remaining.slice(0, 4);
-          probed.forEach((l) =>
-            failedLinkIdsRef.current.add(providerLinkId(l)),
-          );
-          const stillLeft = pinPreferredOrder(
-            [...providerLinksState.links, ...rescuedLinksRef.current],
-            getPinnedSource(item.id),
-          ).filter(
-            (link) => !failedLinkIdsRef.current.has(providerLinkId(link)),
-          );
-          if (stillLeft.length) {
-            // Retry the walk over the un-probed tail immediately.
-            handlePlaybackFailed(resumeFromSeconds);
-            return;
-          }
-          runYoutubeRescue(resumeFromSeconds);
+          void Promise.all(
+            probed.map((l) =>
+              probeLinkDetailed(l).catch(() => ({
+                ok: false,
+                reason: 'timeout' as const,
+              })),
+            ),
+          ).then((verdicts) => {
+            const { burn } = burnPlan(verdicts);
+            burn.forEach((idx) =>
+              failedLinkIdsRef.current.add(providerLinkId(probed[idx])),
+            );
+            // LAW 3 — the blind slow-network pick.
+            if (blindPickDue(verdicts)) {
+              playProviderLink({
+                link: remaining[0],
+                headers: linkHeaders(remaining[0]),
+              });
+              return;
+            }
+            const stillLeft = pinPreferredOrder(
+              [...providerLinksState.links, ...rescuedLinksRef.current],
+              getPinnedSource(item.id),
+            ).filter(
+              (link) => !failedLinkIdsRef.current.has(providerLinkId(link)),
+            );
+            // Retry the walk over the un-probed tail immediately — ONLY
+            // when something was actually burned (an all-timeout round
+            // never reaches here: it blind-played above). The recursion
+            // rides the ref so both callbacks stay referentially stable.
+            if (stillLeft.length && burn.length) {
+              walkAfterFailureRef.current(resumeFromSeconds, null);
+              return;
+            }
+            runYoutubeRescue(resumeFromSeconds);
+          });
         });
     },
-    [activeLinkId, providerLinksState.links, playProviderLink, runYoutubeRescue, item.id],
+    [
+      activeLinkId,
+      providerLinksState.links,
+      playProviderLink,
+      runYoutubeRescue,
+      item.id,
+      source,
+    ],
   );
+  // Both directions of the (formerly mutually recursive) pair ride refs
+  // declared before their counterpart — no TDZ, stable identities.
+  walkAfterFailureRef.current = walkAfterFailure;
 
   /** Distinct quality options for the in-player drawer: one entry per
    *  quality (plus Auto for HLS masters), best link pre-picked. Labels are
@@ -753,6 +901,9 @@ export const PlayerScreen = ({
     failedLinkIdsRef.current = new Set();
     providerAutoPlayedRef.current = false;
     setActiveLinkId(null);
+    // v3.8.2 — fresh reconnect budget for the new target.
+    activeLinkRef.current = null;
+    sameLinkRetriesRef.current = new Map();
     setExtractorSubtitles([]);
     rescuedLinksRef.current = [];
     youtubeRescueDoneRef.current = false;
@@ -943,7 +1094,11 @@ export const PlayerScreen = ({
         // The active link id is part of the key so a quality/source switch
         // (manual or automatic failover) always mounts a fresh `<Video>`
         // against the newly-resolved source.
-        key={`${type === 'tv' ? `${season}-${episode}` : 'movie'}-${activeLinkId ?? 'auto'}`}
+        // v3.8.2 — the replay nonce rides the key: a same-link reconnect
+        // (the failover law) must genuinely REMOUNT the player (fresh
+        // ExoPlayer = fresh TCP connections) even though activeLinkId is
+        // unchanged.
+        key={`${type === 'tv' ? `${season}-${episode}` : 'movie'}-${activeLinkId ?? 'auto'}-${replayNonce}`}
         source={source}
         title={title}
         subtitle={subtitle}

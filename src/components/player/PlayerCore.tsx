@@ -10,6 +10,7 @@ import {
   useWindowDimensions,
 } from 'react-native';
 import { useIsFocused } from '@react-navigation/native';
+import { rebufferTerminal } from '@/src/providers/failover';
 import Video, {
   SelectedTrackType,
   SelectedVideoTrackType,
@@ -1344,13 +1345,26 @@ export const PlayerCore = ({
   // playhead has not moved for STALL_GRACE_SEC after onLoad, the link
   // is a player-level corpse: fail over like any other error instead of
   // freezing on a black screen.
+  //
+  // v3.8.2 — LAW 4, the continuous-rebuffer terminal: a player that is
+  // BUFFERING is not stalled (the v2.6.45 law — a slow network must not
+  // be punished as a dead link), so a trickle-thin path used to freeze
+  // the playhead at 0:00 FOREVER with nothing ever bounding the rebuffer
+  // itself («حتى لو العمل اشتغل ما بينتقدم»). After
+  // REBUFFER_TERMINAL_SEC of CONTINUOUS rebuffer with ZERO playhead
+  // movement the watchdog now reports the failure — PlayerScreen's
+  // same-link reconnect law answers it with a fresh player (fresh TCP
+  // connections: exactly what a black-holed transfer needs), and only a
+  // re-stall walks to the next source. An advancing playhead or a
+  // buffering end resets the clock — ordinary mid-episode rebuffers
+  // are the network's normal breathing and stay unpunished.
   const stallWatchdogRef = useRef<ReturnType<typeof setInterval> | null>(null);
-  const stallRef = useRef({ armed: false, since: 0, lastPos: -1 });
+  const stallRef = useRef({ armed: false, since: 0, lastPos: -1, rebuffer: 0 });
   const STALL_GRACE_SEC = 12;
   useEffect(() => {
     const uri =
       source && typeof source.uri === 'string' ? source.uri : null;
-    stallRef.current = { armed: false, since: 0, lastPos: -1 };
+    stallRef.current = { armed: false, since: 0, lastPos: -1, rebuffer: 0 };
     if (stallWatchdogRef.current) clearInterval(stallWatchdogRef.current);
     stallWatchdogRef.current = null;
     if (!uri || isLocalDownload || !onPlaybackFailed) return;
@@ -1367,28 +1381,39 @@ export const PlayerCore = ({
       // 10s fuse; do not double-guess it here.
       if (seekInFlightRef.current != null) {
         s.since = 0;
+        s.rebuffer = 0;
         return;
       }
       if (sidecarReloadInFlightRef.current) {
         // Sidecar-subtitle reload: playhead intentionally parked at the
         // resume origin while the new source mounts.
         s.since = 0;
-        return;
-      }
-      if (bufferingRef.current) {
-        // Genuine rebuffer (ExoPlayer told us via onBuffer): the network
-        // is slow, not dead. Reset the grace clock — but only while the
-        // buffering state actually persists; it flips false the moment
-        // media flows again.
-        s.since = 0;
+        s.rebuffer = 0;
         return;
       }
       const pos = currentTimeRef.current;
       if (s.lastPos !== pos) {
+        // Media flowed — both clocks breathe again.
         s.lastPos = pos;
         s.since = 0;
+        s.rebuffer = 0;
         return;
       }
+      if (bufferingRef.current) {
+        // Genuine rebuffer (ExoPlayer told us via onBuffer): the network
+        // is slow, not dead — the v2.6.45 grace reset stays. But the
+        // v3.8.2 terminal bounds the TRICKLE case: a rebuffer that never
+        // ends over a playhead that never moved.
+        s.since = 0;
+        s.rebuffer += 1;
+        if (rebufferTerminal(false, s.rebuffer)) {
+          s.armed = false;
+          if (stallWatchdogRef.current) clearInterval(stallWatchdogRef.current);
+          onPlaybackFailed?.(currentTimeRef.current);
+        }
+        return;
+      }
+      s.rebuffer = 0;
       s.since += 1;
       if (s.since >= STALL_GRACE_SEC) {
         s.armed = false;
@@ -1406,7 +1431,7 @@ export const PlayerCore = ({
    *  stall watchdog (see the effect above). */
   const armStallWatchdog = useCallback((): void => {
     if (stallWatchdogRef.current) {
-      stallRef.current = { armed: true, since: 0, lastPos: -1 };
+      stallRef.current = { armed: true, since: 0, lastPos: -1, rebuffer: 0 };
     }
   }, []);
 

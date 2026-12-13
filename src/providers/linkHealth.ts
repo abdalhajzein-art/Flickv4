@@ -122,22 +122,40 @@ export const markLinkDead = (url: string): void => {
 };
 
 /**
- * Cheap ranged GET against the link. `true` = the URL serves media.
- * Local/non-http links are presumed healthy.
+ * v3.8.2 — THE PROBE VERDICT, WITH ITS REASON.
  *
- * v2.8.0 — only DEFINITIVE verdicts are cached (see the verdict cache
- * doc above): status/content-type evidence yes, timeouts never.
+ * The field report («الموجات ال٣ ما عم يشتغلوا حتى لو وجدوا المحتوى… حتى لو
+ * العمل اشتغل ما بينتقدم بيمشي او بيقلب السيرفر»): on a congested device
+ * network the walk's 4.5s probe TIMEOUTS were being punished exactly like
+ * definitive deaths — `probeFirstHealthy` resolves null, the walk burned
+ * all four candidates, walked the whole list that way, re-resolved, burned
+ * the fresh tokens too, and ended at «لا مصادر» while every link was alive
+ * (the search pages themselves had loaded fine seconds earlier). A timeout
+ * means UNKNOWN, not dead — the verdict cache has honoured that law since
+ * v2.8.0, but `probeFirstHealthy`'s null said nothing about WHY, so the
+ * callers couldn't tell "all corpses" from "network too slow to verdict".
+ *
+ * `probeLinkDetailed` exposes the reason so the failover laws
+ * (src/providers/failover.ts) can act on it: only `dead` verdicts burn a
+ * candidate; `timeout` verdicts keep it alive, and an all-timeout probe
+ * round flips the walk into the blind slow-network law instead of the
+ * burn cascade.
  */
-export const probeLink = (link: ExtractorLink): Promise<boolean> =>
+export interface ProbeVerdict {
+  ok: boolean;
+  reason: 'ok' | 'dead' | 'timeout';
+}
+
+export const probeLinkDetailed = (link: ExtractorLink): Promise<ProbeVerdict> =>
   new Promise((resolve) => {
     const { url } = link;
     if (!/^https?:\/\//i.test(url)) {
-      resolve(true);
+      resolve({ ok: true, reason: 'ok' });
       return;
     }
     const cached = cachedVerdict(url);
     if (cached !== undefined) {
-      resolve(cached);
+      resolve({ ok: cached, reason: cached ? 'ok' : 'dead' });
       return;
     }
 
@@ -146,7 +164,7 @@ export const probeLink = (link: ExtractorLink): Promise<boolean> =>
     const xhr = new XMLHttpRequest();
     // `reason` keeps the timeout verdict OUT of the cache ('timeout' —
     // unknown, re-verdict next time) while definitive answers cache.
-    const finish = (verdict: boolean, reason: 'ok' | 'dead' | 'timeout') => {
+    const finish = (ok: boolean, reason: 'ok' | 'dead' | 'timeout') => {
       if (done) return;
       done = true;
       clearTimeout(timer);
@@ -155,7 +173,7 @@ export const probeLink = (link: ExtractorLink): Promise<boolean> =>
       } catch {
         // already complete — nothing to abort
       }
-      settle(url, verdict, reason !== 'timeout', resolve);
+      settle(url, ok, reason !== 'timeout', () => resolve({ ok, reason }));
     };
     const timer = setTimeout(() => finish(false, 'timeout'), PROBE_TIMEOUT_MS);
 
@@ -203,9 +221,13 @@ export const probeLink = (link: ExtractorLink): Promise<boolean> =>
       xhr.send(null);
     } catch {
       clearTimeout(timer);
-      settle(url, false, false, resolve);
+      settle(url, false, false, () => resolve({ ok: false, reason: 'timeout' }));
     }
   });
+
+/** Boolean view of the verdict (the pre-v3.8.2 signature, unchanged). */
+export const probeLink = (link: ExtractorLink): Promise<boolean> =>
+  probeLinkDetailed(link).then((v) => v.ok);
 
 /**
  * Probe the first `budget` links in parallel and return the first
