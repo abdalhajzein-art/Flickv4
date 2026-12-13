@@ -1470,14 +1470,27 @@ export const healMistypedMovie = async (
     return healed;
   };
 
-  const probeName =
+  let probeName =
     meta.arabicTitle || meta.originalTitle || meta.englishTitle || meta.title;
+  // v3.8.1 — the plain-movie Play path (PlayerScreen) builds its meta
+  // with the DISPLAY title alone; under an English UI that is Latin and
+  // the script law below would silently skip the whole mistyped class
+  // (the عمر walk then stays movie-shaped and matches nothing). The
+  // movie's OWN names (ar details + the translations lane, cached) decide
+  // the probe before the script law does.
+  if (!probeName || !/[\u0600-\u06FF]/.test(probeName)) {
+    const own = await fetchTmdbTitles(meta).catch(() => null);
+    if (own?.arabic) probeName = own.arabic;
+  }
   // Arabic-script probe only — the mistyped class is Arab drama, and a
   // Latin title with a same-named TV show must never be touched.
   if (!probeName || !/[\u0600-\u06FF]/.test(probeName)) return finish(meta);
 
   const [movieJson, tvJson] = await Promise.all([
-    httpJson<{ runtime?: number | null }>(
+    httpJson<{
+      runtime?: number | null;
+      genres?: Array<{ id?: number; name?: string }>;
+    }>(
       `${TMDB_CONFIG.BASE_URL}/movie/${meta.tmdbId}?api_key=${TMDB_CONFIG.API_KEY}&language=en`,
     ).catch(() => null),
     httpJson<TmdbTvSearch>(
@@ -1494,6 +1507,30 @@ export const healMistypedMovie = async (
   const movieWords = significantWords(probeName);
   if (movieWords.size < 2) return finish(meta);
 
+  // v3.8.1 — the movie's OWN genres ride the SAME /movie call the heal
+  // already pays for. The عمر field report: movie 1618029 «الفاروق عمر»
+  // (2013, Drama/History) healed to tv 202897 «الفاروق عمر بن الخطاب»
+  // (2007) — a children's CLAY-ANIMATION series (Animation/Family) that
+  // shares nothing but the name's word-set. The user: «جلبت الحلقات
+  // الخاصة بعمر ٢٠١٣ لداخل بوستر المسلسل عمر ٢٠٠٧». The same WORK must
+  // now prove itself on BOTH year and genre, not on a reordered name.
+  const movieGenreIds = new Set(
+    (movieJson?.genres ?? [])
+      .map((g) => g.id)
+      .filter((id): id is number => typeof id === 'number'),
+  );
+
+  // v3.8.1 — twin names REJECTED as identities but still word-set
+  // supersets of the movie's own name. Their spelling is a KNOWN FULLER
+  // form the world indexes this work's uploads under (عمر's uploads are
+  // titled «مسلسل عمر بن الخطاب (الفاروق) - الحلقة N» while the movie's
+  // own name is the 2-word «الفاروق عمر» — no matcher pass can bridge a
+  // reordered 2-word name to that title). The self-identity walk below
+  // carries them as ALT titles: the word-set pass matches the uploads
+  // against the fuller spelling while the identity (poster, id, year)
+  // never leaves the movie the user opened.
+  const rejectedTwinNames: string[] = [];
+
   for (const row of tvJson?.results ?? []) {
     const twinId = row.id;
     const twinName = row.name ?? row.original_name ?? '';
@@ -1503,12 +1540,34 @@ export const healMistypedMovie = async (
     // الخطاب». Reordered spellings («عمر بن الخطاب الفاروق») satisfy it
     // too — exactly the class the strict containment pass rejects.
     if (![...movieWords].every((w) => twinWords.has(w))) continue;
-    // Year guard: a same-named twin from a different decade is a
-    // different work (فاروق عمر 2013 ↔ الفاروق عمر بن الخطاب 2007 = ok;
-    // the Fargo movie 1996 vs Fargo TV 2014 would be 18y — but Latin
-    // titles never even reach here).
+    // v3.8.1 — STRICT YEAR: ≤3 (was ±8). A mistyped cinema cut airs
+    // within a year or two of its series; the عمر flip was 6 years —
+    // a different show entirely. The ±8 tolerance never protected a
+    // real twin (same work, same air window) and handed the عمر walk
+    // to the wrong poster.
     const twinYear = Number((row.first_air_date ?? '').slice(0, 4)) || null;
-    if (meta.year && twinYear && Math.abs(twinYear - meta.year) > 8) continue;
+    if (meta.year && twinYear && Math.abs(twinYear - meta.year) > 3) {
+      rejectedTwinNames.push(twinName);
+      continue;
+    }
+    // v3.8.1 — GENRE OVERLAP: Drama/History vs Animation/Family is a
+    // different work even inside the year window (the عمر guard needs
+    // BOTH signals to fail it). One extra /tv call per candidate that
+    // already passed name+year — cached with the heal verdict.
+    if (movieGenreIds.size) {
+      const twinDetail = await httpJson<{
+        genres?: Array<{ id?: number; name?: string }>;
+      }>(
+        `${TMDB_CONFIG.BASE_URL}/tv/${twinId}?api_key=${TMDB_CONFIG.API_KEY}&language=en`,
+      ).catch(() => null);
+      const twinGenres = (twinDetail?.genres ?? [])
+        .map((g) => g.id)
+        .filter((id): id is number => typeof id === 'number');
+      if (!twinGenres.some((id) => movieGenreIds.has(id))) {
+        rejectedTwinNames.push(twinName);
+        continue;
+      }
+    }
 
     // HEAL — flip to the twin's series identity (S1E1). The name fields
     // are cleared so the caller's enrichment runs for the TWIN id and
@@ -1529,7 +1588,48 @@ export const healMistypedMovie = async (
       castNames: [],
     });
   }
-  return finish(meta);
+
+  // v3.8.1 — THE SELF-IDENTITY SERIES WALK (the عمر dilemma's answer).
+  //
+  // A mistyped movie with NO same-work twin is a series TMDB simply does
+  // not carry as TV — عمر الفاروق (2013) exactly: the only TV entry is
+  // the 2007 clay animation, rejected above, and the real 2013 MBC
+  // series exists NOWHERE in TMDB's TV space. The OLD heal returned the
+  // meta untouched → the walk stayed movie-shaped → «فيلم الفاروق عمر
+  // كامل» queries match nothing the world hosts → «عرب سيد: error ·
+  // Dailymotion: 0 · YouTube: 0».
+  //
+  // The heal now flips the WALK to series shape (S1E1) while keeping
+  // the movie's OWN identity: same tmdbId → the same poster the user
+  // opened (the 2013 wheat-field artwork, «الفاروق عمر»), and the
+  // movie's OWN names («الفاروق عمر») enriched HERE (a later /tv/{id}
+  // enrichment with a movie id would 404 and drop the names) so every
+  // lane searches the name the uploads actually carry — the word-set
+  // matcher accepts their reordered spellings («مسلسل عمر بن الخطاب
+  // (الفاروق) - الحلقة 1» ⊇ «الفاروق عمر»). The episodes land under
+  // the RIGHT poster; the identity never leaves the entry the user
+  // clicked.
+  const movieTitles = await fetchTmdbTitles(meta).catch(() => null);
+  const enriched =
+    movieTitles && (movieTitles.arabic || movieTitles.english)
+      ? mergeScriptAwareTitles(meta, movieTitles)
+      : meta;
+  // The rejected twin names ride along as ALT titles (see the loop):
+  // «الفاروق عمر بن الخطاب» is the fuller spelling عمر's uploads carry,
+  // Arabic-first order so the sites' Arabic lanes meet it first.
+  const altTitles = [
+    ...rejectedTwinNames,
+    ...(enriched.altTitles ?? []).filter(
+      (name) => !rejectedTwinNames.includes(name),
+    ),
+  ];
+  return finish({
+    ...enriched,
+    mediaType: 'tv',
+    season: 1,
+    episode: 1,
+    altTitles,
+  });
 };
 
 /** Max query variants — each one is a network search per provider. */

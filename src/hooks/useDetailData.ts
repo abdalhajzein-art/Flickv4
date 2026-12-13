@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import { pickTrailerKey, TMDBService } from '@/src/services/TMDBService';
 import { t } from '@/src/i18n';
+import { healMistypedMovie } from '@/src/providers/tmdbBridge';
 import {
   mergeDiscoveredEpisodes,
   synthesizeEpisodes,
@@ -315,4 +316,57 @@ export const useShowEpisodeCounts = (
   }, [tvId, showTitle, altTitles, enabled]);
 
   return { counts, extraSeasons };
+};
+
+/**
+ * v3.8.1 — a MOVIE's discovery names after the mistyped-entry heal
+ * (the عمر الفاروق dilemma's detail-page half).
+ *
+ * The walk-side heal (resolveAllLinks) rejects the wrong-poster twin and
+ * carries its fuller spelling («الفاروق عمر بن الخطاب») as an ALT title
+ * — but the DETAIL page's episode discovery (useShowEpisodeCounts /
+ * useSeasonEpisodes) builds its name set from the item's raw names
+ * alone, and a 2-word name like «الفاروق عمر» never matches the uploads
+ * the world actually carries («مسلسل عمر بن الخطاب (الفاروق) - الحلقة
+ * N» — matched 0 of 50 live DM rows before this). Running the SAME heal
+ * here (cached per movie id — the walk reuses the verdict) hands the
+ * discovery the richer spellings so the 2013 movie page grows its
+ * Episodes tab under its OWN poster, never the 2007 twin's.
+ */
+export const useHealedMovieNames = (
+  movie: boolean,
+  tmdbId: number,
+  showTitle: string | null,
+  altTitles: string[],
+  year: number | string | null,
+): string[] => {
+  const [extra, setExtra] = useState<string[]>([]);
+  useEffect(() => {
+    if (!movie || !showTitle || !tmdbId) return;
+    let cancelled = false;
+    const numericYear =
+      typeof year === 'string' ? Number(year) || null : (year ?? null);
+    void healMistypedMovie({
+      tmdbId,
+      title: showTitle,
+      arabicTitle: showTitle,
+      originalTitle: showTitle,
+      year: numericYear,
+      mediaType: 'movie',
+      altTitles: altTitles.length ? altTitles : undefined,
+    })
+      .then((healed) => {
+        if (cancelled) return;
+        const richer = (healed.altTitles ?? []).filter(
+          (name) => name && !altTitles.includes(name),
+        );
+        if (richer.length) setExtra(richer);
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [movie, tmdbId, showTitle, year]);
+  return extra;
 };

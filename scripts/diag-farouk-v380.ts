@@ -5,8 +5,12 @@
  *     must match the name «الفاروق عمر بن الخطاب» (reordered words),
  *     and a DIFFERENT 3-word show must still be rejected.
  *  2. healMistypedMovie: movie 1618029 «الفاروق عمر» (TMDB says movie,
- *     runtime 0) must flip to the TV twin «الفاروق عمر بن الخطاب»
- *     (tv 202897, 2007).
+ *     runtime 0) must NOT flip to the 2007 clay-animation twin 202897
+ *     (v3.8.1: the flip served عمر 2013's episodes under the 2007 poster —
+ *     «جلبت الحلقات الخاصة بعمر ٢٠١٣ لداخل بوستر المسلسل عمر ٢٠٠۷»).
+ *     It now keeps the MOVIE's own identity in a series walk: tv-shaped,
+ *     tmdbId 1618029, the movie's own names, and the rejected twin's
+ *     fuller spelling «الفاروق عمر بن الخطاب» as an ALT title.
  *  3. The healed meta through the Dailymotion lane end-to-end: links
  *     for the real series' episode 1.
  *  4. The arabseed ليل chain regression (unchanged behavior on a
@@ -141,10 +145,12 @@ async function main() {
   console.log(
     `   healed: mediaType=${healed.mediaType} tmdbId=${healed.tmdbId} S${healed.season}E${healed.episode} year=${healed.year}`,
   );
-  if (healed.mediaType !== 'tv' || healed.tmdbId !== 202897) {
-    console.log('   FAIL — expected the flip to tv 202897');
+  if (healed.mediaType !== 'tv' || healed.tmdbId !== 1618029) {
+    console.log('   FAIL — expected the self-identity series walk (tv, id 1618029)');
   } else {
-    console.log('   OK — flipped to the TV twin');
+    console.log(
+      `   OK — self-identity series walk under the 2013 movie entry (altTitles=${JSON.stringify(healed.altTitles ?? [])})`,
+    );
   }
 
   // ─── 3) the healed meta through Dailymotion, end-to-end ───────────────

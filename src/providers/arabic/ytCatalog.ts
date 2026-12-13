@@ -38,6 +38,7 @@ import {
   parseTitleHints,
   seasonDigitAfterName,
 } from '../tmdbBridge';
+import { searchDailymotion } from './dailymotion';
 import { searchYouTube } from './youtube';
 import type { TmdbMeta } from '../types';
 
@@ -165,6 +166,17 @@ const searchBases = (): string[] => ['https://yt.chocolatemoo53.com'];
  *   LANE 2 — the Invidious mirror search (kept: it answers 200 with the
  *     same rows from other networks, and one of the two lanes dying must
  *     not empty the picker).
+ *   LANE 3 — Dailymotion's public search API (v3.8.1, the عمر الفاروق
+ *     report). A mistyped-movie series often lives ONLY there: TMDB filed
+ *     عمر 2013 as a movie, the real 30-episode series sits on Dailymotion
+ *     as «مسلسل عمر بن الخطاب (الفاروق) - الحلقة N», and neither YouTube
+ *     lane ranks those uploads under the movie's own spelling. Without
+ *     this lane the 2013 movie's page NEVER grows its Episodes tab and
+ *     the user's only path to the episodes is the WRONG twin's poster
+ *     («جلبت الحلقات الخاصة بعمر ٢٠١٣ لداخل بوستر المسلسل عمر ٢٠٠۷»).
+ *     The rows ride the same catalogFromRows gates as every other lane
+ *     (name containment, runtime, clip-noise) and the DM search is the
+ *     cheapest REST call of the three.
  */
 const rowsFromAppSearch = (
   videos: { videoId: string; title: string; channel: string; durationSec: number }[],
@@ -321,6 +333,32 @@ export const discoverShowCatalog = async (
       if (mirrorBest) break;
     }
     episodes = catalogFromRows(mirrorRows, meta);
+  }
+
+  // LANE 3 — Dailymotion's public search API (v3.8.1, the عمر الفاروق
+  // report — see the lane table in the module doc). One REST query per
+  // spelling, the same early-exit law as lane 1, and rows flow through
+  // the identical catalogFromRows gates (name word-set, ≥600s runtime,
+  // clip-noise filter) — the DM durations fill lengthSeconds directly.
+  if (!episodes.length) {
+    const dmRows: MirrorSearchRow[] = [];
+    let dmBest = 0;
+    for (const query of queries) {
+      const videos = await searchDailymotion(query).catch(() => []);
+      dmRows.push(
+        ...videos.map((v) => ({
+          type: 'video' as const,
+          videoId: v.id,
+          title: v.title,
+          lengthSeconds: v.duration,
+          author: v.channel,
+        })),
+      );
+      const found = catalogFromRows(dmRows, meta).length;
+      dmBest = Math.max(dmBest, found);
+      if (dmBest >= 15) break;
+    }
+    episodes = catalogFromRows(dmRows, meta);
   }
 
   if (episodes.length) catalogCache.set(key, { at: Date.now(), episodes });

@@ -66,6 +66,7 @@ import { SeasonEpisodePicker } from '@/src/components/SeasonEpisodePicker';
 import { Focusable } from '@/src/components/Focusable';
 import {
   useDetailData,
+  useHealedMovieNames,
   useSeasonEpisodes,
   useShowEpisodeCounts,
 } from '@/src/hooks/useDetailData';
@@ -199,10 +200,30 @@ export const DetailScreen = ({
     () => rawNames.filter((name) => name !== showTitle),
     [rawNames, showTitle],
   );
-  const { counts: youtubeCounts, extraSeasons } = useShowEpisodeCounts(
+  // v3.8.1 — a movie's discovery rides the SAME heal the walk runs
+  // (healMistypedMovie, cached per movie id): for a mistyped-movie
+  // series it yields the fuller upload spellings («الفاروق عمر بن
+  // الخطاب») the raw names never carry. The hooks below then match the
+  // real episode rows (50 live DM rows, 0 matched before this).
+  const healedMovieNames = useHealedMovieNames(
+    !!movie,
     item.id,
     showTitle,
     altTitles,
+    getReleaseDate(item)?.slice(0, 4) ?? null,
+  );
+  const discoveryAltTitles = useMemo(
+    () => [...healedMovieNames, ...altTitles],
+    [healedMovieNames, altTitles],
+  );
+  const { counts: youtubeCounts, extraSeasons } = useShowEpisodeCounts(
+    item.id,
+    showTitle,
+    // v3.8.1 — the healed spellings LEAD the alt list (the عمر law:
+    // the discovery must match «مسلسل عمر بن الخطاب (الفاروق) - الحلقة
+    // N» so the 2013 movie page grows its Episodes tab under its OWN
+    // poster). Movies only — TV items keep the plain alt set.
+    discoveryAltTitles,
     // v3.7.8 — movies run it TOO: شيفون is a series TMDB mis-typed as a
     // 2011 film, and the episodes exist only on YouTube. The internal
     // Arabic-name gate keeps the cost off non-Arabic movies.
@@ -277,7 +298,7 @@ export const DetailScreen = ({
     selectedSeason,
     selectedSeasonCount,
     showTitle,
-    altTitles,
+    discoveryAltTitles,
   );
 
   useEffect(() => {

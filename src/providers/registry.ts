@@ -136,14 +136,29 @@ export const dedupeLinks = (links: ExtractorLink[]): ExtractorLink[] => {
 
 /**
  * v2.6.31: a link whose URL carries a signed short-TTL token
- * (`…mp4?s=…`, `?sig=`, `?token=`, `?exp=` — signed-host MP4s are
- * the observed case) plays fine at probe time and dies MID-STREAM when
- * the token expires: the user saw "plays a few seconds, then the server
+ * (`…mp4?s=…`, `?sig=`, `?token=`, `?exp=` — signed-host MP4s are the
+ * observed case) plays fine at probe time and dies MID-STREAM when the
+ * token expires: the user saw "plays a few seconds, then the server
  * flips and breaks". Untokenized MP4s (arabseed's cdn.makeup) and HLS
  * manifests stay alive for the whole session.
+ *
+ * v3.8.1 — HLS manifests carry short-TTL tokens TOO. The ليل live audit
+ * (scripts/diag-layl-links-v381): byse emits
+ * `…/master.m3u8?t=_-uoY0MfUTiuBhWXRkGq` — probed 200 + segments 206
+ * for 24 straight seconds, then the SAME URL answered an HTML 404 error
+ * page minutes later. That is «يجلب بشكل صحيح لكن بعد ثواني بيفشل» on
+ * the device: the token lapses mid-episode and every later variant /
+ * segment request eats the 404. `?t=` on a manifest is the same class
+ * of signed short-TTL token as `?s=` on an MP4, so HLS loses its blanket
+ * exemption — a manifest carrying a token-ish param is volatile.
  */
+const VOLATILE_PARAM_RE = /[?&](s|sig|signature|token|exp|expires)=/i;
+const VOLATILE_HLS_RE = /\.m3u8[^#]*[?&](t|token|sig|signature|exp|expires)=/i;
+
 const isVolatileLink = (l: ExtractorLink): boolean =>
-  l.type !== 'hls' && /[?&](s|sig|signature|token|exp|expires)=/i.test(l.url);
+  l.type === 'hls'
+    ? VOLATILE_HLS_RE.test(l.url)
+    : VOLATILE_PARAM_RE.test(l.url);
 
 /**
  * Sort links for display: quality desc, then user-language first, then
@@ -155,6 +170,15 @@ const isVolatileLink = (l: ExtractorLink): boolean =>
  * sharper (>300p higher). Auto-play used to pick a volatile signed 760p
  * over arabseed's rock-solid 480p and die mid-stream minutes later; the
  * failover walk then cycled sources — the reported instability.
+ *
+ * v3.8.1 — STABLE ALWAYS WINS, the 300p exception is GONE. The ليل
+ * audit proved the byse 1080p HLS token lives for MINUTES: the old
+ * exception let it win auto-play over the tolerant cdn.makeup 480p, and
+ * the user lived the exact death it was written to prevent — «يجلب بشكل
+ * صحيح لكن بعد ثواني بيفشل و بيبدأ بيبحث باماكن اخرى و بيفشل». A
+ * 480p that plays the whole episode now always outranks a 1080p that
+ * dies mid-episode; the volatile link stays in the list for a MANUAL
+ * pick from the source sheet.
  *
  * v2.6.42: equal-quality ties break by OBSERVED source stability
  * (sourceStabilityRank below) — arrival order alone let a dead wecima
@@ -185,9 +209,9 @@ export const sortLinks = (
   [...links].sort((a, b) => {
     const aVolatile = isVolatileLink(a);
     const bVolatile = isVolatileLink(b);
-    if (aVolatile !== bVolatile && Math.abs(b.quality - a.quality) <= 300) {
-      return aVolatile ? 1 : -1;
-    }
+    // v3.8.1 — no quality exception (see the doc above): the volatile
+    // link sinks below EVERY stable one.
+    if (aVolatile !== bVolatile) return aVolatile ? 1 : -1;
     if (b.quality !== a.quality) return b.quality - a.quality;
     const aLang = a.language?.slice(0, 2) ?? '';
     const bLang = b.language?.slice(0, 2) ?? '';
