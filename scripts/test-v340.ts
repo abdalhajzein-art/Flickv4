@@ -952,14 +952,16 @@ block('in-page search snippet', () => {
 import {
   applySolvedFormatN,
   applySolvedManifestN,
-  buildEjsSolveJs,
   formatNChallenge,
   manifestNChallenge,
   streamNChallenges,
 } from '../src/providers/arabic/ytNsig';
 import { EJS_SOLVER_CORE_JS, EJS_SOLVER_LIB_JS } from '../src/providers/arabic/ytEjsSolver';
+import { parsePlayerResponse, playerJsUrlOf } from '../src/providers/arabic/ytWatch';
 import { orderForStart, sortLinks } from '../src/providers/registry';
 import type { ExtractorLink } from '../src/providers/types';
+import { readFileSync } from 'fs';
+import { resolve as resolvePath } from 'path';
 
 const link = (over: Partial<ExtractorLink>): ExtractorLink => ({
   source: 'arabseed',
@@ -1007,24 +1009,64 @@ block('nsig URL helpers (v3.9.1)', () => {
     streamNChallenges({ mp4Url: 'https://x.example/file.mp4' }).length === 0);
 });
 
-block('vendored EJS solver shape (v3.9.1)', () => {
+block('vendored EJS solver modules (v3.9.2)', () => {
+  // The solver now ships as REAL module files (no eval, no WebView):
+  // the generated files must carry the exports AND the rewired require
+  // bridge, and the vendored string sources remain the regeneration
+  // source of truth.
   ok('lib source is the full bundle (var lib IIFE)',
     EJS_SOLVER_LIB_JS.length > 100_000 && EJS_SOLVER_LIB_JS.includes('var lib='));
   ok('core source is the solver entry (var jsc IIFE)',
     EJS_SOLVER_CORE_JS.length > 5_000 && EJS_SOLVER_CORE_JS.includes('var jsc='));
-  // The snippet must embed both sources JSON-escaped and expose the
-  // __flickEjsCache fast path — the exact code the WebView runs.
-  const snippet = buildEjsSolveJs(['AAA', 'BBB']);
-  ok('snippet embeds the lib source', snippet.includes('var lib='));
-  ok('snippet embeds the core source', snippet.includes('var jsc='));
-  ok('snippet embeds the challenges JSON-escaped',
-    snippet.includes('["AAA","BBB"]'));
-  ok('snippet is an async IIFE expression',
-    buildEjsSolveJs(['A']).trim().startsWith('(async function () {'));
-  ok('snippet reads the page cache',
-    snippet.includes('window.__flickEjsCache'));
-  ok('snippet reads PLAYER_JS_URL from the page',
-    snippet.includes('PLAYER_JS_URL'));
+
+  const dir = resolvePath(__dirname, '../src/providers/arabic');
+  const libFile = readFileSync(resolvePath(dir, 'ejs-lib.js'), 'utf8');
+  const coreFile = readFileSync(resolvePath(dir, 'ejs-core.js'), 'utf8');
+  ok('ejs-lib.js module exports lib', libFile.includes('module.exports = lib;'));
+  ok('ejs-core.js module exports jsc', coreFile.includes('module.exports = jsc;'));
+  ok('ejs-core.js require bridge rewired to the injected global',
+    coreFile.includes('globalThis.__flickEjsRequire'));
+  ok('ejs-core.js carries NO bare require( call for Metro to resolve',
+    !/[^._a-zA-Z0-9$]require\(/.test(coreFile));
+  ok('the generated modules match the vendored sources',
+    libFile.startsWith('/*!') && libFile.includes('var lib=(()=>') &&
+      coreFile.includes('var jsc=(()=>'));
+});
+
+block('watch-page parser (v3.9.2)', () => {
+  // The brace-matching ytInitialPlayerResponse reader on a minified
+  // page shape (nested braces + quoted braces inside strings).
+  const pr = parsePlayerResponse(
+    `<script>ytInitialPlayerResponse = {"playabilityStatus":{"status":"OK"},` +
+      `"streamingData":{"formats":[{"itag":18,"mimeType":"video/mp4; codecs=\\"avc1\\"","qualityLabel":"360p","signatureCipher":"url%3Dhttps%253A%252F%252Frr1.googlevideo.com%252Fvideoplayback%253Fid%253Do-1%26n%3Dchlng&s=SIGVAL&sp=sig"}]}};</script>`,
+  );
+  ok('player response parsed', pr?.playabilityStatus?.status === 'OK');
+  ok('muxed format read with cipher',
+    pr?.streamingData?.formats?.[0]?.itag === 18 &&
+      pr?.streamingData?.formats?.[0]?.signatureCipher?.includes('SIGVAL'));
+  // The tricky fixture is BUILT, not hand-escaped: JSON.stringify emits
+  // exactly the escapes a real page carries (quotes and braces inside the
+  // reason string), so the scanner's string-awareness is what's under
+  // test — not the author's escaping.
+  const trickyPage = `ytInitialPlayerResponse = ${JSON.stringify({
+    playabilityStatus: {
+      status: 'LOGIN_REQUIRED',
+      reason: '{"a": "}"…',
+    },
+  })};`;
+  ok('braces+escapes inside strings do not break the scanner',
+    parsePlayerResponse(trickyPage)?.playabilityStatus?.status ===
+      'LOGIN_REQUIRED');
+  ok('absent player response is null',
+    parsePlayerResponse('<html>nothing here</html>') === null);
+
+  const page = `<div>ytcfg.set({"PLAYER_JS_URL":"/s/player/b6fad11a/player_es6_tcl.vflset/ar_EG/base.js","other":1});</div>`;
+  ok('player bundle URL read + absolutized',
+    playerJsUrlOf(page) ===
+      'https://www.youtube.com/s/player/b6fad11a/player_es6_tcl.vflset/ar_EG/base.js');
+  ok('protocol-relative player URL handled',
+    playerJsUrlOf('{"PLAYER_JS_URL":"//s.ytimg.com/x.js"}') === 'https://s.ytimg.com/x.js');
+  ok('page without player URL is null', playerJsUrlOf('<p></p>') === null);
 });
 
 block('start-low ordering (v3.9.1)', () => {

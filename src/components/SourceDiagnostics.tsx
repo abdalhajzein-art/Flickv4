@@ -79,12 +79,6 @@ export const SourceDiagnostics = ({
 
   const youtubeLine = useMemo(() => {
     if (!trace) return t('src.diag.youtubeless');
-    // v3.6.0 — a cooling-down lane reports `results=0` without having
-    // searched at all; saying «zero search results» for that is a lie the
-    // user already called out («يوتيوب أصابه النعاس»).
-    if (trace.mint === 'cooldown' && trace.extractOk === 0) {
-      return t('src.diag.cooldown');
-    }
     if (trace.results === 0) return t('src.diag.empty');
     if (trace.matched > 0 && trace.extractOk === 0) {
       return t('src.diag.zeroExtract');
@@ -97,19 +91,14 @@ export const SourceDiagnostics = ({
     });
   }, [trace]);
 
-  // v3.5.0 — WHY extraction died. `mint` is the PO-token verdict
-  // ('eval-null/timeout', 'playability=<S> reason=…', 'cooldown'…),
-  // `tokenless` is the cheap client's answer ('http=403'…). Without these
-  // two lines every "0 extracted" report needed another round-trip.
-  const mintLine = useMemo(() => {
-    if (!trace) return null;
-    if (trace.mint === 'cooldown') {
-      return trace.mintLast
-        ? t('src.diag.cooldownLast', { diag: trace.mintLast })
-        : t('src.diag.cooldown');
-    }
-    if (!trace.mint) return null;
-    return t('src.diag.mint', { diag: trace.mint });
+  // v3.9.2 — the TRADITIONAL watch-page lane's verdict. This is the
+  // primary lane now, so its line replaces the mint's: `ok:360p` says
+  // the fetch worked, `login-required` names the bot-wall, and
+  // everything else (no-player-response, net, unsolved-challenges) is
+  // the next field report's answer.
+  const watchLine = useMemo(() => {
+    if (!trace || !trace.watch) return null;
+    return t('src.diag.watch', { diag: trace.watch });
   }, [trace]);
 
   // v3.9.1 — the n-challenge solver's verdict. The one line that
@@ -129,7 +118,13 @@ export const SourceDiagnostics = ({
    */
   const signInLine = useMemo(() => {
     if (!trace || trace.extractOk > 0) return null;
-    if (!/LOGIN_REQUIRED/.test(trace.tokenless ?? '')) return null;
+    if (
+      !/LOGIN_REQUIRED/.test(trace.tokenless ?? '') &&
+      trace.watch !== 'login-required' &&
+      trace.watch !== 'sign-in-wall'
+    ) {
+      return null;
+    }
     return t('src.diag.loginRequired');
   }, [trace]);
 
@@ -151,7 +146,7 @@ export const SourceDiagnostics = ({
         : 'youtube: not run',
       trace ? `youtube.queries: ${trace.queries.join(' | ')}` : null,
       trace
-        ? `youtube.results=${trace.results} matched=${trace.matched} extracted=${trace.extractOk}/${trace.extractTried} inPage=${trace.inPageSearches}/${trace.inPageResults}`
+        ? `youtube.results=${trace.results} matched=${trace.matched} extracted=${trace.extractOk}/${trace.extractTried}`
         : null,
       openHosts.length
         ? `openHosts: ${openHosts
@@ -172,13 +167,15 @@ export const SourceDiagnostics = ({
             })
             .join('\n')}`
         : null,
-      trace?.mint ? `youtube.mint: ${trace.mint}` : null,
-      trace?.mintLast ? `youtube.mintLast: ${trace.mintLast}` : null,
+      trace?.watch ? `youtube.watch: ${trace.watch}` : null,
       trace?.potServer ? `youtube.potServer: ${trace.potServer}` : null,
       trace?.nsig ? `youtube.nsig: ${trace.nsig}` : null,
       trace?.tokenless ? `youtube.tokenless: ${trace.tokenless}` : null,
-      trace && trace.extractOk === 0 && /LOGIN_REQUIRED/.test(trace.tokenless ?? '')
-        ? 'verdict: youtube demands sign-in for this video on every client (bot check)'
+      trace &&
+      trace.extractOk === 0 &&
+      (/LOGIN_REQUIRED/.test(trace.tokenless ?? '') ||
+        trace.watch === 'login-required')
+        ? 'verdict: youtube demands sign-in for this video (bot check)'
         : null,
       arabseedLine,
     ].filter(Boolean);
@@ -224,17 +221,9 @@ export const SourceDiagnostics = ({
             <Text size="xs" className="text-muted-foreground">
               {t('src.diag.names', { names: trace.names.join(' · ') })}
             </Text>
-            {trace.inPageSearches > 0 ? (
+            {watchLine ? (
               <Text size="xs" className="text-muted-foreground">
-                {t('src.diag.inpage', {
-                  searches: trace.inPageSearches,
-                  results: trace.inPageResults,
-                })}
-              </Text>
-            ) : null}
-            {mintLine ? (
-              <Text size="xs" className="text-muted-foreground">
-                {mintLine}
+                {watchLine}
               </Text>
             ) : null}
             {nsigLine ? (

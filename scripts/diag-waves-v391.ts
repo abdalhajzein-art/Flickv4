@@ -110,7 +110,7 @@ async function main(): Promise<void> {
     // ── half A: search + gates over the live lanes ──
     let videos;
     try {
-      videos = await searchYouTube(query, { allowWebView: false });
+      videos = await searchYouTube(query);
     } catch (e) {
       console.log(`   ✗ search lane threw: ${e instanceof Error ? e.message : e}`);
       continue;

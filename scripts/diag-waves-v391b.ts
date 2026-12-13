@@ -2,8 +2,8 @@
  * v3.9.1 (b) — the FULL real path (youtubeProvider.resolveTmdb) for the
  * user's two shows, with the live lane diagnostics printed. v4.0.0: the
  * mirror lane is gone (every public instance 403/dead — live-verified
- * 2026-12-14), so this script now answers the remaining question: what
- * does the TRADITIONAL tokenless lane say, per client, from this IP.
+ * 2026-12-14). v4.0.1: the trace carries the WATCH lane's verdict too
+ * — the traditional watch-page fetch that now leads the chain.
  */
 const asStore = new Map<string, string>();
 const asShim = {
@@ -54,7 +54,7 @@ async function main(): Promise<void> {
       console.log(`   queries=${t.queries.length} results=${t.results} matched=${t.matched}`);
       console.log(`   extractTried=${t.extractTried} extractOk=${t.extractOk}`);
       console.log(`   tokenless=${t.tokenless}`);
-      console.log(`   potServer=${t.potServer} mint=${t.mint}`);
+      console.log(`   potServer=${t.potServer} watch=${t.watch}`);
     }
     console.log(`   emitted links: ${links.length}`);
     for (const l of links) {

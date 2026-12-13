@@ -45,15 +45,8 @@ import {
   getNsigDiagnostic,
   solveStreamNChallenges,
 } from './ytNsig';
-import {
-  getYouTubeMintDiagnostic,
-  inPageSearchStats,
-  isYouTubeMintInCooldown,
-  resolveYouTubeStreamOnDevice,
-  resolveYouTubeStreamViaPotServer,
-  searchYouTubeInPage,
-  warmYoutubeWebView,
-} from './youtubePot';
+import { resolveYouTubeStreamViaPotServer } from './youtubePot';
+import { getWatchDiagnostic, resolveYouTubeViaWatchPage } from './ytWatch';
 import {
   episodeOrdinalAr,
   fallbackTitleMatches,
@@ -71,6 +64,14 @@ import type {
 import { yearConflicts } from './gates';
 
 const MAX_EMITTED = 2;
+/** v4.0.1 — Arabic-Indic digits (٠١٢…): the numeral script the official
+ * rights channels actually title uploads with («الحلقة ١”). */
+const ARABIC_INDIC_DIGITS = '٠١٢٣٤٥٦٧٨٩';
+const toArabicIndicDigits = (n: number): string =>
+  String(n)
+    .split('')
+    .map((d) => ARABIC_INDIC_DIGITS[Number(d)] ?? d)
+    .join('');
 /** A real episode of a classic drama: ≥10 min, ≤2 h. */
 const MIN_EPISODE_SEC = 600;
 const MAX_EPISODE_SEC = 7200;
@@ -196,26 +197,16 @@ const ytHeaders = {
  *
  * Both lanes parse into the same videoRenderer shape, so the matching
  * gates downstream are unchanged.
+ *
+ * v4.0.1 — DE-WEBVIEW: the in-page search lane is retired (the user's
+ * directive «جلب طبيعي تقليدي بدون ويب فيو» removes the hidden youtube.com
+ * page from the whole wave). Two native lanes remain: innertube JSON,
+ * then the plain results-page HTML.
  */
-export const searchYouTube = async (
-  query: string,
-  opts: { allowWebView?: boolean; warmWebView?: boolean } = {},
-): Promise<YtVideo[]> => {
+export const searchYouTube = async (query: string): Promise<YtVideo[]> => {
   const viaInnertube = await searchYouTubeInnertube(query);
   if (viaInnertube.length) return viaInnertube;
-  const viaHtml = await searchYouTubeHtml(query);
-  if (viaHtml.length) return viaHtml;
-  // v3.4.0 — the in-page lane: when the native client's searches came
-  // back empty, ask the same page that will mint the PO token.
-  if (!opts.allowWebView) return [];
-  // The page may never have been loaded (a blocked search means no
-  // candidate ever reaches the mint, so nothing warms it). `warmWebView`
-  // is set by the caller exactly once per resolution, with its own
-  // bounded budget; a failed warm just leaves the lane returning [].
-  if (opts.warmWebView) {
-    await warmYoutubeWebView();
-  }
-  return searchYouTubeInPage(query);
+  return searchYouTubeHtml(query);
 };
 
 /** The innertube /search lane. Public API key + WEB client constants
@@ -630,29 +621,27 @@ const potToYtStream = (
  *
  * The budget object is created ONCE per resolveTmdb call and shared by
  * every candidate: a lane that failed flips its flag and is never
- * re-burned within the same resolution. Lanes run CHEAP FIRST:
- * tokenless innertube (seconds, and it still answers OK on lenient
- * networks/content) → the optional pot server (fast when configured,
- * instant null when not) → the on-device mint (the heavy but definitive
- * BotGuard attestation, once per resolution, bounded by its own
- * session-health cooldown).
+ * re-burned within the same resolution.
+ *
+ * v4.0.1 — THE WATCH PAGE LEADS («الجلب الطبيعي التقليدي»): one browser-
+ * shaped GET, the page's own player response, cipher + n solved natively
+ * (./ytWatch.ts + ./ytEjs.ts) — proven live end-to-end (watch page →
+ * decipher → n-solve → HTTP 206 googlevideo bytes). Then the primed
+ * tokenless ladder (v4.0.0's session), then the optional pot server.
+ * The MIRROR lane is dead (v4.0.0's live sweep) and the BotGuard MINT is
+ * retired — the directive: fetch like a browser, no PO-token machine,
+ * no WebView anywhere in the wave.
  */
 export interface YtLaneBudget {
+  /** v4.0.1 — the traditional watch-page lane. */
+  allowWatch: boolean;
   allowTokenless: boolean;
   allowPotServer: boolean;
-  /**
-   * v3.5.0 — the mint is attempted for up to TWO candidates, not one.
-   * A refusal can be content-scoped (age/region flags on one upload) while
-   * the next upload of the same episode is fine; the old one-shot budget
-   * abandoned the whole lane after a single `null` (the field trace's
-   * 0/14 with 115 matches).
-   */
-  mintAttempts: number;
 }
 export const newYtLaneBudget = (): YtLaneBudget => ({
+  allowWatch: true,
   allowTokenless: true,
   allowPotServer: true,
-  mintAttempts: 2,
 });
 
 /**
@@ -661,22 +650,40 @@ export const newYtLaneBudget = (): YtLaneBudget => ({
  * pass the object returned by newYtLaneBudget() and keep the reference
  * across the candidate loop; failed lanes disable themselves inside it.
  *
- * v4.0.0 — the MIRROR lane is GONE. Every public Piped/Invidious
- * instance answered 403/dead on the live sweep (2026-12-14, and the
- * same verdict from the user's device in the field report), so the lane
- * was pure dead weight: two instance fetches per candidate, zero
- * rescues ever. TWO lanes remain, in the order the user directed —
- * the traditional native fetch first, the attestation last.
+ * v4.0.1 — THREE lanes: the WATCH PAGE first (the traditional fetch the
+ * user directed, deciphered natively), the primed tokenless ladder
+ * second, the optional pot server last. The mirror lane is gone
+ * (v4.0.0's live sweep: every public instance 403/dead) and so is the
+ * BotGuard mint (the directive's «بدون تعقيد و بدون ويب فيو» — it never
+ * once produced a playable stream in any field report).
  */
 export const extractYouTubeStream = async (
   videoId: string,
   lanes: YtLaneBudget = newYtLaneBudget(),
 ): Promise<YtStream | null> => {
-  // Lane 1 — THE TRADITIONAL FETCH (v4.0.0): the primed, browser-faithful
-  // tokenless call — no token, no WebView, no mirror. On a lenient
-  // network this alone answers; on a gated one it fails fast (≤8s per
-  // client, hard verdicts in ~1s) and hands the wall clock to the lanes
-  // that CAN clear a wall.
+  // Lane 1 (v4.0.1) — THE TRADITIONAL WATCH PAGE: one browser-shaped
+  // GET, the page's own ytInitialPlayerResponse, cipher + n solved
+  // natively (./ytWatch.ts). Proven live end-to-end: decipher → solve →
+  // real googlevideo bytes. On the phone's mobile network (where the
+  // user's own browser plays these uploads) this is the lane that wins.
+  if (lanes.allowWatch) {
+    const watchStreams = await resolveYouTubeViaWatchPage(videoId);
+    if (watchStreams?.length) {
+      return formatsToYtStream(
+        undefined,
+        watchStreams.map((s) => ({
+          url: s.url,
+          itag: s.itag,
+          qualityLabel: `${s.quality}p`,
+        })),
+      );
+    }
+    lanes.allowWatch = false;
+  }
+  // Lane 2 — the primed, browser-faithful tokenless call (v4.0.0): no
+  // token, no WebView, no mirror. On a lenient network this alone
+  // answers; on a gated one it fails fast (≤8s per client, hard
+  // verdicts in ~1s) and hands the wall clock to the pot server.
   if (lanes.allowTokenless) {
     const tokenless = await extractYouTubeStreamTokenless(videoId);
     // v3.9.1 — solve the n-challenges on whatever URLs this lane answered
@@ -712,27 +719,6 @@ export const extractYouTubeStream = async (
       potServerDiagnostic = 'net';
     }
     lanes.allowPotServer = false;
-  }
-  // Lane 3 — the on-device BotGuard mint (expensive, definitive). ONE
-  // full attempt per resolution; its own session-health state (see
-  // youtubePot.ts) skips it entirely after consecutive total failures.
-  if (lanes.mintAttempts > 0) {
-    lanes.mintAttempts -= 1;
-    try {
-      const pot = await resolveYouTubeStreamOnDevice(videoId);
-      const mapped = pot ? potToYtStream(pot, pot.poToken) : null;
-      // v3.9.1 — THE ROOT FIX: the mint's URLs carry n-challenges the
-      // pre-fix engine never solved, so playback throttled/403'd even
-      // with a perfect PO token («المشغل يحاول تشغيله لكنه يفشل»).
-      // The mint's WebView page is live by construction here, so the
-      // solver always has its engine.
-      const solvedMint = mapped
-        ? await solveStreamNChallenges(mapped)
-        : null;
-      if (solvedMint) return solvedMint;
-    } catch {
-      // fall through
-    }
   }
   return null;
 };
@@ -877,18 +863,14 @@ export interface YoutubeTrace {
   extractTried: number;
   /** Extractions that produced a playable URL. */
   extractOk: number;
-  /** In-page search lane outcomes (v3.4.0 lane). */
-  inPageSearches: number;
-  inPageResults: number;
-  /** v3.5.0 — why extraction failed (null when it never ran). */
-  mint: string | null;
-  tokenless: string | null;
   /**
-   * v3.6.0 — the diagnostic that CAUSED the cooldown. The user's reports
-   * said «YouTube fell asleep» while the trace only said `cooldown`;
-   * without the reason the next report answers nothing.
+   * v4.0.1 — the TRADITIONAL watch-page lane's verdict (`ok:360p`,
+   * `login-required`, `playability=…`, `net`, `no-player-response`…).
+   * The primary lane's verdict leads the report.
    */
-  mintLast?: string | null;
+  watch: string | null;
+  /** The primed tokenless ladder's per-client verdict list. */
+  tokenless: string | null;
   /** v3.7.1 — the self-hosted PO-token server verdict. */
   potServer?: string | null;
   /**
@@ -970,9 +952,6 @@ export const youtubeProvider: TmdbDirectProvider = {
     // Latin-only list is the «77 results, 0 matched» failure mode.
     const names = await healedNameCandidates(meta);
     if (!names.length) return;
-    // A mint cooldown no longer skips the LANE, only the MINT — the
-    // traditional tokenless lane still runs on every walled network.
-    const mintCoolingDown = isYouTubeMintInCooldown();
     const showName = names[0];
     const trace: YoutubeTrace = {
       at: Date.now(),
@@ -982,9 +961,7 @@ export const youtubeProvider: TmdbDirectProvider = {
       matched: 0,
       extractTried: 0,
       extractOk: 0,
-      inPageSearches: 0,
-      inPageResults: 0,
-      mint: null,
+      watch: null,
       tokenless: null,
     };
     lastYoutubeTrace = trace;
@@ -994,10 +971,9 @@ export const youtubeProvider: TmdbDirectProvider = {
       meta.episode != null;
 
     // v2.8.0 — ONE lane budget for the whole resolution: a failed lane
-    // disables itself for every later candidate (the mint's outcome is
-    // session-constant — re-burning 25-100s per candidate was pure waste).
+    // disables itself for every later candidate, so the walk's cost after
+    // the first candidate's burnout is near-zero.
     const lanes = newYtLaneBudget();
-    if (mintCoolingDown) lanes.mintAttempts = 0;
 
     // Queries: most specific first; old Syrian classics are uploaded as
     // "مسلسل X الحلقة N كاملة" by the production channels.
@@ -1020,6 +996,17 @@ export const youtubeProvider: TmdbDirectProvider = {
       queries.push(`${showName} الحلقة ${episode}`);
       // The «حلقة N» wording without the article.
       queries.push(`${showName} حلقة ${episode}`);
+      // v4.0.1 — the ARABIC-INDIC numeral queries («مسلسل X الحلقة ١»):
+      // the official rights channels title their uploads with Arabic-Indic
+      // digits, and YouTube ranks exact-script queries higher — the «ضبط
+      // مطابقة ارسال الاسماء» tuning the user named as the remaining
+      // matter. Two extra variants, paid only when every earlier query
+      // emitted nothing.
+      if (episode != null) {
+        const indic = toArabicIndicDigits(episode);
+        queries.push(`مسلسل ${showName} الحلقة ${indic}`);
+        queries.push(`${showName} الحلقة ${indic}`);
+      }
       // Some channels title uploads with the English name.
       if (meta.englishTitle && !/[\u0600-\u06FF]/.test(meta.englishTitle)) {
         queries.push(`${meta.englishTitle} episode ${episode}`);
@@ -1071,29 +1058,19 @@ export const youtubeProvider: TmdbDirectProvider = {
       const query = queries[qi];
       let videos: YtVideo[];
       try {
-        // The in-page lane only runs when a mint is still possible (it
-        // shares that page's warm-up, so it adds no cost of its own).
-        const allowWebView =
-          lanes.mintAttempts > 0 && Date.now() - searchStartedAt < SEARCH_BUDGET_MS;
-        videos = await searchYouTube(query, {
-          allowWebView,
-          // Warm the page ONCE per resolution (the first query whose native
-          // searches came back empty): a blocked search otherwise never
-          // loads the page, so the in-page lane could not rescue it.
-          warmWebView: allowWebView && qi === 0,
-        });
+        videos = await searchYouTube(query);
       } catch {
         continue;
       }
-      const laneStats = inPageSearchStats();
-      trace.inPageSearches = laneStats.searches;
-      trace.inPageResults = laneStats.results;
       trace.results += videos.length;
       if (!videos.length) continue;
 
       const emitted: ExtractorLink[] = [];
+      // v4.0.1 — MAX_EMITTED counts VIDEOS: one video now carries every
+      // quality rung the lanes exposed, not one link.
+      let videosEmitted = 0;
       for (const video of videos) {
-        if (emitted.length >= MAX_EMITTED) break;
+        if (videosEmitted >= MAX_EMITTED) break;
         if (video.durationSec < minSec || video.durationSec > maxSec) continue;
         if (CLIP_NOISE.test(video.title)) continue;
         if (SPAM_HASHTAGS(video.title)) continue;
@@ -1153,39 +1130,20 @@ export const youtubeProvider: TmdbDirectProvider = {
         // the shared lane budget: only not-yet-failed lanes re-run).
         trace.extractTried += 1;
         const stream = await extractYouTubeStream(video.videoId, lanes);
-        // v4.0.0 — the trace keeps the lanes' HONEST verdicts, never
-        // overwritten: the v3.x hardGateStreak law replaced the mint's
-        // real diagnostic with the inferred 'sign-in-wall' label after two
-        // failed candidates, so the ورود report showed a wall nobody
-        // proved while the mint's actual verdict vanished. The per-client
-        // tokenless list (v4.0.0) and the mint's own diagnostic are what
-        // the next report carries now.
-        trace.mint = mintCoolingDown
-          ? trace.mint ?? 'cooldown'
-          : getYouTubeMintDiagnostic();
+        // v4.0.1 — the trace keeps the lanes' HONEST verdicts, never
+        // overwritten: the watch lane's own diagnostic and the per-client
+        // tokenless list are what the next report carries. (v3.x's
+        // hardGateStreak inference that relabeled the mint 'sign-in-wall'
+        // is gone; with the mint itself retired, the lane budget makes
+        // the walk cheap and the wall clock is the only stop.)
+        trace.watch = getWatchDiagnostic();
         trace.tokenless = tokenlessDiagnostic;
         trace.potServer = potServerDiagnostic;
         // v3.9.1 — the n-solve verdict rides the trace (the solver no-ops
-        // silently when no page is live; this is the line that says so).
+        // silently when there is nothing to solve; this is the line that
+        // says so).
         trace.nsig = getNsigDiagnostic();
-        if (mintCoolingDown && trace.mint === 'cooldown') {
-          trace.mintLast = getYouTubeMintDiagnostic();
-        }
         if (!stream) {
-          // v2.7.4 — the v2.7.3 embed fallback is REVERSED: the field
-          // verdict is that a WebView playback surface is rejected
-          // outright (it desyncs watch-party rooms and splits the player
-          // experience), so a refused mint stays a dead link. The gates
-          // above keep the candidate VALIDATED though — the next episode
-          // retry re-runs the whole chain, and the mint retry inside
-          // youtubePot (fresh page) maximises the odds it lands.
-          //
-          // v4.0.0 — the streak BREAK is gone: it abandoned the third
-          // matched candidate after two refusals, but a refusal CAN be
-          // content-scoped (v3.5.0's own finding — the very reason
-          // mintAttempts is TWO). The wall clock (the provider's 120s
-          // budget) is the only walk-stopper now, and the lane budget
-          // already disables failed lanes for later candidates.
           continue;
         }
         trace.extractOk += 1;
@@ -1217,6 +1175,7 @@ export const youtubeProvider: TmdbDirectProvider = {
         if (!stream.hlsUrl && !(stream.formats ?? []).length && stream.mp4Url) {
           emit(stream.mp4Url, 'mp4', stream.mp4Quality);
         }
+        videosEmitted += 1;
       }
       if (emitted.length) {
         emitted.forEach(onLink);

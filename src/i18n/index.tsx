@@ -363,6 +363,10 @@ const STRINGS = {
     en: 'YouTube: {results} results, {matched} matched, {ok}/{tried} extracted.',
   },
   'src.diag.names': { ar: 'الأسماء المستخدمة: {names}', en: 'Names used: {names}' },
+  'src.diag.watch': {
+    ar: 'الجلب التقليدي (صفحة المشاهدة): {diag}',
+    en: 'Traditional watch-page fetch: {diag}',
+  },
   'src.diag.inpage': {
     ar: 'بحث داخل الصفحة: {searches} محاولة، {results} نتيجة.',
     en: 'In-page search: {searches} tries, {results} results.',
@@ -372,8 +376,8 @@ const STRINGS = {
     en: 'YouTube: zero search results — usually a network block or an unmatched name.',
   },
   'src.diag.zeroExtract': {
-    ar: 'يوتيوب: وُجدت مطابقات لكن الاستخراج رُفض — عادةً سَّك PO-token.',
-    en: 'YouTube: uploads matched but extraction was refused — usually the PO-token mint.',
+    ar: 'يوتيوب: وُجدت مطابقات لكن الاستخراج رُفض — انظر سطر الجلب التقليدي أدناه.',
+    en: 'YouTube: uploads matched but extraction was refused — see the watch-page line below.',
   },
   'src.diag.mint': {
     ar: 'سَّك PO-token: {diag}',
@@ -392,8 +396,8 @@ const STRINGS = {
     en: 'YouTube is cooling down after two straight mint failures — skipped this pass.',
   },
   'src.diag.loginRequired': {
-    ar: 'يوتيوب يطلب تسجيل دخول لهذه الحلقة من كل عملاء التطبيق (فحص بوت). لا حل من داخل التطبيق وحده: سيرفر PO-token خاص بك، أو نسخة من الحلقة على ديلي موشن/عرب سيد.',
-    en: 'YouTube demands a sign-in for this episode on every client we ship (bot check). Nothing in-app alone can clear it: a self-hosted PO-token server, or the same episode on Dailymotion/عرب سيد.',
+    ar: 'يوتيوب يطلب تسجيل دخول لهذه الحلقة (فحص بوت من شبكة هذا الجهاز). جرّب عبر شبكة أخرى أو شبكة الجوال، أو شغّل الحلقة نفسها من ديلي موشن/عرب سيد.',
+    en: 'YouTube demands a sign-in for this episode (a bot check on this device\u2019s network). Try another network / mobile data, or the same episode on Dailymotion/عرب سيد.',
   },
   'src.diag.mirror': {
     ar: 'مسار المرايا (Piped/Invidious): {diag}',
