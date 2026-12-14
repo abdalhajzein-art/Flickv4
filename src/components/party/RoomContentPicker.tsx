@@ -353,6 +353,10 @@ export const RoomContentPicker = ({
             </Box>
           ) : mode === 'youtube' ? (
             <FlatList
+              /* RN invariant: changing numColumns on a LIVE list instance
+               * throws and kills release builds — the distinct key remounts
+               * the list when the mode (and column count) changes. */
+              key="youtube"
               data={videos}
               keyExtractor={(v) => v.videoId}
               numColumns={2}
@@ -394,6 +398,9 @@ export const RoomContentPicker = ({
             />
           ) : (
             <FlatList
+              /* Same invariant guard as the YouTube list above: the TMDB
+               * grid is 3-wide; the key keeps it a SEPARATE instance. */
+              key="tmdb"
               data={results}
               keyExtractor={(r) => `${r.media_type}-${r.id}`}
               numColumns={3}

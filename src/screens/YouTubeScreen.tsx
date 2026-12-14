@@ -326,6 +326,10 @@ export const YouTubeScreen = () => {
 
       {!showSpinner && !showError ? (
         <FlatList
+          /* RN invariant: a live FlatList whose numColumns changes (a
+           * foldable unfolding switches phone↔tablet) throws and kills
+           * release builds — key on the column count to remount instead. */
+          key={columns}
           data={data}
           keyExtractor={(v) => v.videoId}
           numColumns={columns}

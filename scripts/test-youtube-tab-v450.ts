@@ -1,5 +1,6 @@
 /**
- * v4.5.0 OFFLINE REGRESSION — the YouTube tab + in-room YouTube picks.
+ * v4.5.0/v4.5.1 OFFLINE REGRESSION — the YouTube tab + in-room YouTube
+ * picks + the field fixes from the first v4.5.0 build.
  *
  * No live YouTube/device call. This gate pins the feature the user asked
  * for — «تبويب خاص بيوتيوب… احتمال حابب شاهد او زامن مع صديق فيديو مختلف
@@ -8,17 +9,20 @@
  * the tiny `flick-youtube://watch/<videoId>` identity that the ONE native
  * player resolves.
  *
- *   1. DISCOVERY: `youtubeDiscover.ts` parses search/trending/related
- *      rows from the HTTP lanes (Innertube /search, /browse FEtrending,
- *      the HTML pages), dedupes, and normalizes to the card shape; the
- *      NewPipe native rows map through the same funnel.
+ *   1. DISCOVERY: `youtubeDiscover.ts` parses search/related rows from the
+ *      HTTP lanes (Innertube /search + the /watch HTML page) and the
+ *      suggestion feed answers through the SEARCH engine (YouTube gates
+ *      every anonymous trending feed in late 2026: /browse FEtrending →
+ *      400, /feed/trending → a personalized EMPTY shell); the NewPipe
+ *      native rows map through the same funnel.
  *   2. ROOM CONTENT: a YouTube pick is a first-class `youtube`
  *      PartyContent — NOT lobby content, with its videoId in the cache
  *      key (two different videos must never collide), and it derives the
  *      SAME source identity for host and guests.
- *   3. WIRING: the tab, the in-room picker's YouTube mode, the solo
- *      direct-source player and the native module surface all exist and
- *      route through the identity pipeline.
+ *   3. WIRING: the tab, the in-room picker's YouTube mode (its FlatLists
+ *      keyed apart — the numColumns invariant that crashed the first
+ *      build), the solo direct-source player and the native module
+ *      surface all exist and route through the identity pipeline.
  *
  * Run: npm test
  */
@@ -92,29 +96,6 @@ const searchRows = JSON.stringify({
   ],
 });
 
-const trendingBrowseRows = JSON.stringify({
-  contents: [
-    {
-      richItemRenderer: {
-        content: row('trendAAA01', 'فيديو رائج أول', '10:20'),
-      },
-    },
-    {
-      richItemRenderer: {
-        content: row('trendBBB02', 'فيديو رائج ثانٍ', '2:05:00', 'قناة ثانية'),
-      },
-    },
-  ],
-});
-
-const trendingHtmlPage = `<!DOCTYPE html><html><head><script>
-window.ytInitialData = ${JSON.stringify({
-  contents: [
-    { richItemRenderer: { content: row('htmlAAA03', 'رائج من صفحة HTML', '4:44') } },
-  ],
-})};
-</script></head><body></body></html>`;
-
 const relatedWatchPage = (selfId: string) => `<!DOCTYPE html><html><head><script>
 window.ytInitialData = ${JSON.stringify({
   contents: [
@@ -127,8 +108,6 @@ window.ytInitialData = ${JSON.stringify({
 /** Lanes can be toggled to exercise the fallback chain. */
 const lanes = {
   search: true,
-  browse: true,
-  trendingHtml: true,
   watch: true,
 };
 let fetchCalls: string[] = [];
@@ -145,18 +124,19 @@ globalThis.fetch = (async (input: unknown, init?: { method?: string }) => {
     });
   }
   if (url.includes('/youtubei/v1/browse')) {
-    if (!lanes.browse) return new Response('', { status: 500 });
-    return new Response(trendingBrowseRows, {
-      status: 200,
-      headers: { 'content-type': 'application/json' },
-    });
+    // v4.5.1: the gated FEtrending browse lane is GONE — answering 400
+    // here proves nothing quietly depends on it anymore.
+    return new Response(
+      JSON.stringify({ error: { code: 400, message: 'Request contains an invalid argument.' } }),
+      { status: 400, headers: { 'content-type': 'application/json' } },
+    );
   }
   if (url.includes('/feed/trending')) {
-    if (!lanes.trendingHtml) return new Response('', { status: 500 });
-    return new Response(trendingHtmlPage, {
-      status: 200,
-      headers: { 'content-type': 'text/html' },
-    });
+    // v4.5.1: the anonymous trending page is a personalized EMPTY shell.
+    return new Response(
+      '<!DOCTYPE html><html><head><script>window.ytInitialData = {"contents":{"twoColumnBrowseResultsRenderer":{"tabs":[{"tabRenderer":{"selected":true,"content":{"richGridRenderer":{"contents":[{"richSectionRenderer":{"content":{"feedNudgeRenderer":{"title":{"runs":[{"text":"البحث عن محتوى للبدء"}]}}}}}]}}}}}]}}};</script></head><body></body></html>',
+      { status: 200, headers: { 'content-type': 'text/html' } },
+    );
   }
   if (url.includes('/watch?v=')) {
     if (!lanes.watch) return new Response('', { status: 500 });
@@ -209,6 +189,7 @@ const {
   nativeRowToSummary,
   clearYoutubeDiscoveryCaches,
   youtubeVideoThumb,
+  SUGGESTION_QUERIES,
 } = require('../src/providers/arabic/youtubeDiscover');
 const {
   youtubeNativeLinkFromUri,
@@ -252,41 +233,41 @@ const main = async (): Promise<void> => {
     (await searchYoutubeVideos('أ', 1_000)).length === 0,
   );
 
-  console.log('▪ discovery — trending (browse kiosk lane + cache)');
+  console.log('▪ discovery — the suggestion feed (search-backed, v4.5.1)');
   clearYoutubeDiscoveryCaches();
   fetchCalls = [];
-  const trending = await youtubeTrending(5_000);
-  // Both HTTP lanes race: the /browse kiosk rows + the /feed/trending HTML
-  // page rows, deduped (2 + 1 in the stub world).
+  const suggestions = await youtubeTrending(5_000);
   ok(
-    'trending rows parse from BOTH wire lanes, deduped',
-    trending.length === 3 &&
-      trending.some((v: { videoId: string }) => v.videoId === 'trendAAA01') &&
-      trending.some((v: { videoId: string }) => v.videoId === 'htmlAAA03'),
+    'the feed answers through the WORKING search engine',
+    suggestions.length === 2 &&
+      suggestions.some((v: { videoId: string }) => v.videoId === 'dQw4w9WgXcQ') &&
+      suggestions.some((v: { videoId: string }) => v.videoId === 'ZbZSe6N_BXs'),
   );
   ok(
-    'browse lane was one of the wire lanes',
-    fetchCalls.some((u) => u.includes('/youtubei/v1/browse')),
+    'two interest queries were sampled (variety per refresh)',
+    fetchCalls.filter((u) => u.includes('/youtubei/v1/search')).length === 2,
+  );
+  ok(
+    'the gated FEtrending browse endpoint is never touched',
+    !fetchCalls.some((u) => u.includes('/youtubei/v1/browse')),
+  );
+  ok(
+    'every suggestion query clears the 2-char search floor',
+    SUGGESTION_QUERIES.every((q: string) => q.trim().length >= 2),
+  );
+  ok(
+    'the query pool is rich enough to rotate (>= 8 axes)',
+    SUGGESTION_QUERIES.length >= 8,
   );
   const callsAfterFirst = fetchCalls.length;
   await youtubeTrending(5_000);
   ok(
-    'the second trending read is served from cache (no new wire calls)',
+    'the second feed read is served from cache (no new wire calls)',
     fetchCalls.length === callsAfterFirst,
   );
 
-  console.log('▪ discovery — trending HTML fallback + related');
+  console.log('▪ discovery — related (watch page fallback)');
   clearYoutubeDiscoveryCaches();
-  lanes.browse = false;
-  const trendingHtml = await youtubeTrending(5_000);
-  ok(
-    'trending falls back to the /feed/trending HTML page',
-    trendingHtml.length === 1 && trendingHtml[0].videoId === 'htmlAAA03',
-  );
-  ok(
-    'HTML fallback duration parses (4:44 → 284)',
-    trendingHtml[0].durationSec === 284,
-  );
   const related = await youtubeRelated('relSELF0', 5_000);
   ok(
     'related rows parse and EXCLUDE the watched video itself',
@@ -395,7 +376,16 @@ const main = async (): Promise<void> => {
   ok('@ReactMethod fun trending( exists', /fun trending\(/.test(kt));
   ok('@ReactMethod fun related( exists', /fun related\(/.test(kt));
   ok('search runs SearchInfo on the worker thread', /SearchInfo\.getInfo/.test(kt));
-  ok('trending reads the Trending kiosk', /KioskInfo\.getInfo\(\s*ServiceList\.YouTube,\s*"Trending"/.test(kt));
+  ok(
+    'trending opens the Trending kiosk BY ID (v4.5.1 — the old getInfo(service, "Trending") read the id as a URL and always failed)',
+    /getExtractorById\(\s*"Trending",\s*null\s*\)/.test(kt) &&
+      /kiosk\.fetchPage\(\)/.test(kt) &&
+      /KioskInfo\.getInfo\(\s*kiosk\s*\)/.test(kt),
+  );
+  ok(
+    'the dead url-as-id trending call is gone',
+    !/KioskInfo\.getInfo\(\s*ServiceList\.YouTube,\s*"Trending"/.test(kt),
+  );
   // 0.27.1 has no RelatedStreamInfo class — related items live on the
   // full StreamInfo, exactly how the NewPipe app lists them.
   ok('related resolves through StreamInfo.getInfo', /StreamInfo\.getInfo\(\s*ServiceList\.YouTube,/.test(kt));
@@ -411,10 +401,23 @@ const main = async (): Promise<void> => {
   ok('the tab searches through the discovery layer', /searchYoutubeVideos/.test(ytScreen));
   ok('the tab offers solo play via directSource', /directSource/.test(ytScreen));
   ok('the tab creates rooms with youtube content', /partyContentFromYoutube/.test(ytScreen) && /createRoom/.test(ytScreen));
+  ok(
+    'the tab grid remounts on column-count change (foldable invariant)',
+    /key=\{columns\}/.test(ytScreen),
+  );
   const picker = SRC('src/components/party/RoomContentPicker.tsx');
   ok("the in-room picker has a YouTube mode toggle", /'youtube'/.test(picker) && /tabYoutube/.test(picker));
   ok('the picker searches YouTube inside the room', /searchYoutubeVideos/.test(picker) && /youtubeTrending/.test(picker));
   ok('the picker emits youtube party content', /partyContentFromYoutube/.test(picker));
+  ok(
+    'the picker FlatLists are SEPARATE instances (the numColumns invariant that hard-crashed release builds)',
+    /key="youtube"/.test(picker) && /key="tmdb"/.test(picker),
+  );
+  const card = SRC('src/components/youtube/YouTubeVideoCard.tsx');
+  ok(
+    'cards carry a 12px column gutter (v4.5.1 — titles used to run into the neighbor column)',
+    /px-1\.5/.test(card) && /mt-2/.test(card),
+  );
   const roomScreen = SRC('src/screens/RoomScreen.tsx');
   ok('RoomScreen applies youtube content WITHOUT TMDB', /applyYoutubeContent/.test(roomScreen) && /isYoutubePartyContent/.test(roomScreen));
   ok('RoomScreen keys content by videoId (roomContentKey)', /roomContentKey\(content\)/.test(roomScreen));

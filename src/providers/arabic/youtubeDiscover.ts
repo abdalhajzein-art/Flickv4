@@ -1,19 +1,28 @@
 /**
- * v4.5.0 — YouTube DISCOVERY: the tab's search box, its trending
- * suggestions, and a video's related rows.
+ * v4.5.0 — YouTube DISCOVERY: the tab's search box, its suggestion
+ * feed, and a video's related rows.
  *
  * Same lane philosophy as `youtubeNative.ts` (the playback engine), applied
- * to browsing — NewPipeExtractor FIRST, HTTP fallbacks after:
+ * to browsing — NewPipeExtractor FIRST, working fallbacks after:
  *
  *   1. NEWPIPEEXTRACTOR (`NewPipeStream` native module): `search(query)` /
  *      `trending()` / `related(videoId)` run in the library's own Java
  *      stack on the viewer's own IP — the same core the NewPipe app's
  *      browse screens use. No third-party proxy at all.
- *   2. Innertube WEB endpoints (`youtubei/v1/search` + `/browse` FEtrending)
- *      — the proven two-lane search already powering the episode rescue,
- *      plus a browse call for the trending feed.
- *   3. The classic HTML pages (`/results`, `/feed/trending`, `/watch`) with
- *      the same balanced-JSON `ytInitialData` parser the rescue lane uses.
+ *   2. Innertube WEB `/search` + the HTML pages — the proven two-lane
+ *      search already powering the episode rescue, reused for both the
+ *      query box and the suggestion feed below.
+ *
+ * v4.5.1 — YouTube (late 2026) gates every anonymous TRENDING feed:
+ * `youtubei/v1/browse` `FEtrending` answers 400 INVALID_ARGUMENT for
+ * WEB and ANDROID clients alike, and `/feed/trending` serves a
+ * personalized EMPTY shell (a "search for content to get started"
+ * nudge, zero video nodes) to signed-out visitors. So the tab's
+ * default feed is SUGGESTIONS now: the native trending kiosk is still
+ * attempted first (it heals itself the day YouTube reopens it), and
+ * while it is blocked the feed is built from the PROVEN search engine
+ * over a rotating set of interest queries — the user still gets a
+ * rich, fresh, varied grid to browse before typing anything.
  *
  * Rows are normalized to `YoutubeVideoSummary` — the compact shape the
  * YouTube tab's grid and the in-room picker's YouTube mode render. Every
@@ -22,7 +31,7 @@
  * is one tap away from BOTH solo play and a synced room.
  */
 
-import { http, httpGet } from '../http';
+import { httpGet } from '../http';
 import {
   collectVideos,
   parseInitialData,
@@ -152,10 +161,6 @@ const ytVideoToSummary = (
   thumbnailUrl: youtubeVideoThumb(video.videoId),
 });
 
-const SEARCH_API_KEY = 'AIzaSyAO_FJ2SlqU8Q4STEHLGCilw_Y9_11qcW8';
-const WEB_CLIENT_VERSION = '2.20260817.01.00';
-const BROWSE_ENDPOINT = 'https://www.youtube.com/youtubei/v1/browse';
-
 const ytHeaders = {
   'User-Agent':
     'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0 Safari/537.36',
@@ -163,53 +168,73 @@ const ytHeaders = {
   Cookie: 'SOCS=CAI',
 };
 
-/** Innertube WEB browse (trending feed) → video rows. */
-const trendingViaBrowse = async (timeoutMs: number): Promise<YoutubeVideoSummary[]> => {
-  const res = await http(
-    `${BROWSE_ENDPOINT}?key=${SEARCH_API_KEY}&prettyPrint=false`,
-    {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        'User-Agent': ytHeaders['User-Agent'],
-        'Accept-Language': ytHeaders['Accept-Language'],
-      },
-      body: JSON.stringify({
-        browseId: 'FEtrending',
-        context: {
-          client: {
-            clientName: 'WEB',
-            clientVersion: WEB_CLIENT_VERSION,
-            hl: 'ar',
-            gl: 'SA',
-          },
-        },
-      }),
-      timeoutMs,
-    },
-  ).catch(() => null);
-  if (!res?.ok) return [];
-  try {
-    const out: { videoId: string; title: string; channel: string; durationSec: number }[] = [];
-    collectVideos(JSON.parse(res.text), out);
-    return out.map(ytVideoToSummary);
-  } catch {
-    return [];
-  }
-};
+// ------------------------------------------------------------- suggestions
 
-/** The trending HTML page → video rows (same parser as the rescue lane). */
-const trendingViaHtml = async (timeoutMs: number): Promise<YoutubeVideoSummary[]> => {
-  const res = await httpGet(
-    'https://www.youtube.com/feed/trending?hl=ar&gl=SA',
-    { headers: ytHeaders, timeoutMs },
-  ).catch(() => null);
-  if (!res?.ok) return [];
-  const data = parseInitialData(res.text);
-  if (!data) return [];
-  const out: { videoId: string; title: string; channel: string; durationSec: number }[] = [];
-  collectVideos(data, out);
-  return out.map(ytVideoToSummary);
+/**
+ * Interest axes for the suggestion feed (v4.5.1). Each refresh samples a
+ * FEW of these and runs them through the same search engine the query
+ * box uses — the engine that never stopped working. Arabic-first to
+ * match the app's audience; every query clears the >= 2 chars floor.
+ */
+export const SUGGESTION_QUERIES = [
+  'أغاني عربية جديدة',
+  'أحدث الموسيقى',
+  'مباريات اليوم',
+  'أهداف',
+  'مسلسلات',
+  'كوميديا',
+  'أفلام كرتون',
+  'وثائقي',
+  'طبخات سهلة',
+  'تمارين منزلية',
+  'تقنية ومراجعات',
+  'كارتون أطفال',
+  'أناشيد',
+  'مقاطع مضحكة',
+] as const;
+
+/**
+ * Build the suggestion feed from the working search lanes: sample two
+ * interest queries, run them in parallel through `searchYoutubeVideos`
+ * (native NewPipe lane first, the proven HTTP pair behind it) and
+ * INTERLEAVE the rows so the grid feels like one varied feed rather
+ * than two search dumps stacked. The interleave is deterministic, so a
+ * cached feed never reshuffles between tab switches.
+ */
+const suggestionsFromSearch = async (
+  timeoutMs: number,
+  limit: number,
+): Promise<YoutubeVideoSummary[]> => {
+  // Two queries per refresh: variety without doubling the wire time.
+  const pool: string[] = [...SUGGESTION_QUERIES];
+  const picked: string[] = [];
+  while (picked.length < 2 && pool.length) {
+    picked.push(pool.splice(Math.floor(Math.random() * pool.length), 1)[0]);
+  }
+  const lanes = await Promise.all(
+    picked.map((q) =>
+      searchYoutubeVideos(
+        q,
+        timeoutMs,
+        Math.max(12, Math.ceil(limit / 2)),
+      ).catch(() => [] as YoutubeVideoSummary[]),
+    ),
+  );
+  const interleaved: YoutubeVideoSummary[] = [];
+  const seen = new Set<string>();
+  for (let i = 0; interleaved.length < limit; i++) {
+    let placed = false;
+    for (const lane of lanes) {
+      if (i >= lane.length) continue;
+      const row = lane[i];
+      if (!row || seen.has(row.videoId)) continue;
+      seen.add(row.videoId);
+      interleaved.push(row);
+      placed = true;
+    }
+    if (!placed) break;
+  }
+  return interleaved;
 };
 
 /** The watch page's own recommendations → video rows. */
@@ -299,8 +324,11 @@ export const searchYoutubeVideos = async (
 };
 
 /**
- * The tab's default suggestions: YouTube's trending feed (SA region,
- * Arabic UI). Cached for 10 minutes so tab switches are instant.
+ * The tab's default suggestions feed (v4.5.1). The native trending
+ * kiosk is attempted first with a SHORT leash — it heals itself the day
+ * YouTube reopens the anonymous trending feed; while it is gated, the
+ * feed is built from the never-blocked search engine over rotating
+ * interest queries. Cached for 10 minutes so tab switches are instant.
  */
 export const youtubeTrending = async (
   timeoutMs = 8_000,
@@ -318,20 +346,13 @@ export const youtubeTrending = async (
             .map(nativeRowToSummary)
             .filter((r): r is YoutubeVideoSummary => !!r);
         })(),
-        timeoutMs,
+        // Short leash: a gated kiosk rejects in well under a second; a
+        // healthy one answers in ~1-2s. Never stall the tab for it.
+        Math.min(timeoutMs, 5_000),
         [] as YoutubeVideoSummary[],
       )
     : [];
-  let rows = native;
-  if (!rows.length) {
-    const [browse, html] = await Promise.all([
-      trendingViaBrowse(timeoutMs).catch(() => [] as YoutubeVideoSummary[]),
-      trendingViaHtml(timeoutMs + 2_000).catch(
-        () => [] as YoutubeVideoSummary[],
-      ),
-    ]);
-    rows = dedupe([...browse, ...html]);
-  }
+  const rows = native.length ? native : await suggestionsFromSearch(timeoutMs, limit);
   const capped = rows.slice(0, limit);
   if (capped.length) trendingCache = { rows: capped, at: Date.now() };
   return capped;

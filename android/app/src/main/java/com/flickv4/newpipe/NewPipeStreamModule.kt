@@ -36,6 +36,10 @@ import org.schabi.newpipe.extractor.stream.StreamType
  * `trending()` and `related(videoId)` — so the YouTube tab and the
  * in-room picker browse YouTube from the viewer's own IP with the same
  * extractor the NewPipe app ships, no third-party proxy involved.
+ * v4.5.1: trending goes through the kiosk list by id (the old
+ * `KioskInfo.getInfo(service, "Trending")` call treated the id as a
+ * URL and always failed); the JS layer still keeps a suggestions
+ * fallback for as long as YouTube gates the anonymous trending feed.
  *
  * Everything runs on a worker thread; the promise resolves from there
  * (RN promises are thread-safe).
@@ -184,7 +188,15 @@ class NewPipeStreamModule(reactContext: ReactApplicationContext) :
         Thread {
             try {
                 ensureInit()
-                val info = KioskInfo.getInfo(ServiceList.YouTube, "Trending")
+                // v0.27.1: `KioskInfo.getInfo(service, url)` expects a kiosk
+                // URL — passing the id "Trending" there throws "Could not find
+                // a kiosk that fits to the url". The id path goes through the
+                // service's kiosk list (exactly how the NewPipe app opens
+                // Trending), then KioskInfo wraps the fetched extractor.
+                val kiosk = ServiceList.YouTube.kioskList
+                    .getExtractorById("Trending", null)
+                kiosk.fetchPage()
+                val info = KioskInfo.getInfo(kiosk)
                 promise.resolve(itemsToArray(info.relatedItems))
             } catch (t: Throwable) {
                 Log.w(TAG, "trending failed: ${t.message}")

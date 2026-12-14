@@ -63,10 +63,10 @@ const STRINGS = {
     ar: 'ابحث عن فيديو أو أغنية…',
     en: 'Search a video or song…',
   },
-  'yt.trending': { ar: 'الأكثر رواجاً الآن', en: 'Trending now' },
+  'yt.trending': { ar: 'مقترحات لك', en: 'Suggestions for you' },
   'yt.trendingEmpty': {
-    ar: 'تعذر جلب الأكثر رواجاً. جرّب البحث.',
-    en: 'Couldn\u2019t load trending. Try searching.',
+    ar: 'تعذر جلب المقترحات. جرّب البحث.',
+    en: 'Couldn\u2019t load suggestions. Try searching.',
   },
   'yt.error': { ar: 'تعذر جلب الفيديوهات.', en: 'Couldn\u2019t load videos.' },
   'yt.retry': { ar: 'إعادة المحاولة', en: 'Retry' },

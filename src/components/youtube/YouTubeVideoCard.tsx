@@ -46,7 +46,11 @@ export const YouTubeVideoCard = memo(
     return (
       <Focusable
         onPress={() => onPress(video)}
-        className="mb-4 flex-1 rounded-lg"
+        /* px-1.5 gives every card a 12px gutter to its neighbor column
+         * (the v4.5.0 card had NO horizontal margin — the two columns'
+         * titles/channels ran into each other) while the touch target
+         * still spans the full column width. */
+        className="mb-4 flex-1 rounded-lg px-1.5"
         focusedClassName={TV_FOCUS_BORDER_CLASSNAME}
       >
         <Box className="relative aspect-video w-full overflow-hidden rounded-lg border border-border bg-muted">
@@ -74,11 +78,11 @@ export const YouTubeVideoCard = memo(
             </Box>
           ) : null}
         </Box>
-        <VStack className="mt-1.5">
+        <VStack className="mt-2">
           <Text size="xs" bold numberOfLines={2} className="text-foreground">
             {video.title}
           </Text>
-          <HStack space="xs" className="items-center">
+          <HStack space="xs" className="mt-0.5 items-center">
             <Text
               size="2xs"
               numberOfLines={1}
