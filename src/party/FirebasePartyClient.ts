@@ -353,7 +353,11 @@ export class FirebasePartyClient {
 
   private contentIdentityKey(c?: PartyContent): string {
     if (!c) return '';
-    return `${c.tmdbId}:${c.mediaType}:${c.title}`;
+    // v4.5.0 — YouTube uploads all carry tmdbId 0; the videoId
+    // distinguishes them (same rationale as `roomContentKey`).
+    return `${c.tmdbId}:${c.mediaType}:${c.title}${
+      c.youtube?.videoId ? `:yt:${c.youtube.videoId}` : ''
+    }`;
   }
 
   // ------------------------------------------------------ create / join

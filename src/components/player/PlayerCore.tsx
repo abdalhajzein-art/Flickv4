@@ -47,6 +47,7 @@ import {
 } from '@/src/components/party/partyReactions';
 import { WatchPartyIntroModal } from '@/src/components/party/WatchPartyIntroModal';
 import { partyContentFromItem } from '@/src/party/content';
+import type { PartyContent } from '@/src/party/protocol';
 import { saveResolvedSource } from '@/src/party/roomSourceCache';
 import { PlayerSettingsDrawer, type PlaybackSpeed } from '@/src/components/player/PlayerSettingsDrawer';
 import { PIP_SUBTITLE_FONT_SIZE } from '@/src/components/player/SubtitleOverlay';
@@ -206,6 +207,13 @@ interface PlayerCoreProps {
   /** Mobile: play a recommended title after the current video ends. */
   onPlayRecommendation?: (item: MediaItem) => void;
   /**
+   * v4.5.0 — the room content a lobby created FROM this player should
+   * carry, when the playing item is not the room identity itself (the
+   * YouTube tab's direct-source player: the video, not a TMDB row).
+   * Falls back to the classic `partyContentFromItem(item…)` when absent.
+   */
+  partyContentOverride?: PartyContent;
+  /**
    * Embedded (small) mode — the same player rendered inside a compact box
    * (the vertical watch-party room). All fullscreen tools stay available,
    * just scaled down. When false/undefined the player is standalone
@@ -318,6 +326,7 @@ export const PlayerCore = ({
   onToggleFullscreen,
   startPortrait = false,
   onEnterRoom,
+  partyContentOverride,
 }: PlayerCoreProps) => {
   const isFocused = useIsFocused();
   // ORIENTATION OWNERSHIP, two modes:
@@ -699,7 +708,10 @@ export const PlayerCore = ({
       !/^https?:\/\/(127\.0\.0\.1|localhost)(?::\d+)?\//i.test(uri)
     ) {
       void saveResolvedSource(
-        partyContentFromItem(item, season, episode, imdbId),
+        // v4.5.0 — the direct-source (YouTube tab) player caches under the
+        // video's own identity, not the synthetic item's.
+        partyContentOverride ??
+          partyContentFromItem(item, season, episode, imdbId),
         activeEngineLinkId ?? 'engine',
         { uri, kind: partySourceKind(uri) },
       );
@@ -2607,7 +2619,11 @@ export const PlayerCore = ({
         presentation="overlay"
         content={
           partyLobbyOpen
-            ? partyContentFromItem(item, season, episode, imdbId)
+            ? // v4.5.0 — a direct-source (YouTube tab) player's lobby
+              // carries the VIDEO as the room content, not the synthetic
+              // tmdbId-0 item.
+              (partyContentOverride ??
+                partyContentFromItem(item, season, episode, imdbId))
             : null
         }
         clock={{

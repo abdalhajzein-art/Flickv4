@@ -1,6 +1,6 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { ActivityIndicator, FlatList, Modal, StyleSheet } from 'react-native';
-import { Search, X } from 'lucide-react-native';
+import { Clapperboard, Search, SquarePlay, X } from 'lucide-react-native';
 import { Box } from '@/components/ui/box';
 import { HStack } from '@/components/ui/hstack';
 import { Heading } from '@/components/ui/heading';
@@ -13,11 +13,22 @@ import { Focusable } from '@/src/components/Focusable';
 import { useDebounce } from '@/src/hooks/useDebounce';
 import { TMDBService } from '@/src/services/TMDBService';
 import { t, useLanguage } from '@/src/i18n';
-import { partyContentFromItem } from '@/src/party/content';
+import {
+  partyContentFromItem,
+  partyContentFromYoutube,
+} from '@/src/party/content';
 import { resolveFirstAiredEpisode } from '@/src/hooks/useWatchNextRecommendation';
 import { getReleaseDate, getTitle, type MediaItem } from '@/src/types';
 import type { PartyContent } from '@/src/party/protocol';
+import {
+  searchYoutubeVideos,
+  youtubeTrending,
+  type YoutubeVideoSummary,
+} from '@/src/providers/arabic/youtubeDiscover';
+import { YouTubeVideoCard } from '@/src/components/youtube/YouTubeVideoCard';
 import { TV_FOCUS_BORDER_CLASSNAME } from '@/src/utils/tv';
+
+type PickerMode = 'tmdb' | 'youtube';
 
 interface RoomContentPickerProps {
   visible: boolean;
@@ -26,31 +37,131 @@ interface RoomContentPickerProps {
   onPick: (content: PartyContent) => void;
 }
 
+/**
+ * The host's in-room content picker (v4.5.0 — two modes):
+ *
+ *  • «أفلام ومسلسلات» — the original TMDB search: pick a movie/show, TV
+ *    shows auto-target their first aired episode.
+ *  • «يوتيوب» — search YouTube itself (NewPipe lane first, the same
+ *    discovery engine as the YouTube tab) and play ANY upload: a song, a
+ *    different episode rip, a match highlight, whatever the room wants.
+ *    The pick becomes a `youtube` PartyContent; RoomScreen turns it into
+ *    the tiny `flick-youtube://watch/<id>` identity so every member
+ *    watches the exact same upload on the shared clock.
+ */
 export const RoomContentPicker = ({
   visible,
   onClose,
   onPick,
 }: RoomContentPickerProps) => {
   const { tt } = useLanguage();
+  const [mode, setMode] = useState<PickerMode>('tmdb');
   const [query, setQuery] = useState('');
   const [results, setResults] = useState<MediaItem[]>([]);
+  const [videos, setVideos] = useState<YoutubeVideoSummary[]>([]);
   const [loading, setLoading] = useState(false);
   const [resolving, setResolving] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [trendingLoaded, setTrendingLoaded] = useState(false);
+  const requestSeqRef = useRef(0);
   const debounced = useDebounce(query, 400);
 
   useEffect(() => {
     if (!visible) {
       setQuery('');
       setResults([]);
+      setVideos([]);
       setError(null);
       setResolving(false);
+      setLoading(false);
+      setTrendingLoaded(false);
     }
   }, [visible]);
 
+  // ---------------------------------------------------------------- youtube
+
+  // Trending fills the YouTube mode's empty state (the tab's suggestion
+  // feed, reused) — loaded once per picker open, before any typing.
+  useEffect(() => {
+    if (!visible || mode !== 'youtube' || trendingLoaded) return;
+    let cancelled = false;
+    const seq = ++requestSeqRef.current;
+    setLoading(true);
+    setError(null);
+    void youtubeTrending(9_000)
+      .then((rows) => {
+        if (cancelled || seq !== requestSeqRef.current) return;
+        setVideos(rows);
+        setTrendingLoaded(true);
+      })
+      .catch(() => {
+        if (!cancelled && seq === requestSeqRef.current) {
+          setTrendingLoaded(true);
+        }
+      })
+      .finally(() => {
+        if (!cancelled && seq === requestSeqRef.current) setLoading(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [visible, mode, trendingLoaded]);
+
   useEffect(() => {
     const q = debounced.trim();
-    if (!visible || q.length < 2) {
+    if (!visible || mode !== 'youtube') return;
+    if (q.length < 2) {
+      // Back to the trending suggestions when the query empties.
+      setVideos([]);
+      return;
+    }
+    let cancelled = false;
+    const seq = ++requestSeqRef.current;
+    setLoading(true);
+    setError(null);
+    void searchYoutubeVideos(q, 9_000)
+      .then((rows) => {
+        if (cancelled || seq !== requestSeqRef.current) return;
+        setVideos(rows);
+        if (!rows.length) setError(null);
+      })
+      .catch(() => {
+        if (!cancelled && seq === requestSeqRef.current) {
+          setError(t('picker.err.search'));
+        }
+      })
+      .finally(() => {
+        if (!cancelled && seq === requestSeqRef.current) setLoading(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [debounced, visible, mode]);
+
+  const pickYoutube = useCallback(
+    (video: YoutubeVideoSummary) => {
+      if (resolving) return;
+      setResolving(true);
+      try {
+        onPick(partyContentFromYoutube(video));
+      } catch {
+        setError(t('picker.err.prepare'));
+      } finally {
+        setResolving(false);
+      }
+    },
+    [onPick, resolving],
+  );
+
+  // ------------------------------------------------------------------ tmdb
+
+  useEffect(() => {
+    const q = debounced.trim();
+    if (!visible || mode !== 'tmdb') {
+      setResults([]);
+      return;
+    }
+    if (q.length < 2) {
       setResults([]);
       return;
     }
@@ -75,7 +186,7 @@ export const RoomContentPicker = ({
     return () => {
       cancelled = true;
     };
-  }, [debounced, visible]);
+  }, [debounced, visible, mode]);
 
   const pick = useCallback(
     async (item: MediaItem) => {
@@ -109,6 +220,8 @@ export const RoomContentPicker = ({
     },
     [onPick, resolving],
   );
+
+  // -------------------------------------------------------------- renderers
 
   const renderResult = useCallback(
     ({ item }: { item: MediaItem }) => {
@@ -145,8 +258,18 @@ export const RoomContentPicker = ({
         </Focusable>
       );
     },
-    [pick],
+    [pick, tt],
   );
+
+  const renderVideo = useCallback(
+    ({ item }: { item: YoutubeVideoSummary }) => (
+      <YouTubeVideoCard video={item} onPress={pickYoutube} />
+    ),
+    [pickYoutube],
+  );
+
+  const ytQuery = mode === 'youtube' ? debounced.trim() : '';
+  const ytHasQuery = ytQuery.length >= 2;
 
   if (!visible) return null;
 
@@ -167,11 +290,54 @@ export const RoomContentPicker = ({
             </Focusable>
           </HStack>
 
+          {/* mode toggle: movies/shows ⟷ youtube */}
+          <HStack className="mb-3 rounded-full border border-border bg-card p-1">
+            {(
+              [
+                { key: 'tmdb', label: tt('picker.tabMovies'), icon: Clapperboard },
+                { key: 'youtube', label: tt('picker.tabYoutube'), icon: SquarePlay },
+              ] as const
+            ).map((tab) => {
+              const active = mode === tab.key;
+              return (
+                <Focusable
+                  key={tab.key}
+                  onPress={() => {
+                    setMode(tab.key);
+                    setError(null);
+                    setLoading(false);
+                  }}
+                  className={`flex-1 flex-row items-center justify-center gap-1.5 rounded-full px-3 py-2 ${
+                    active ? 'bg-primary' : ''
+                  }`}
+                  focusedClassName={TV_FOCUS_BORDER_CLASSNAME}
+                >
+                  <Icon
+                    as={tab.icon}
+                    size="sm"
+                    className={active ? 'text-primary-foreground' : 'text-muted-foreground'}
+                  />
+                  <Text
+                    size="xs"
+                    bold
+                    className={active ? 'text-primary-foreground' : 'text-muted-foreground'}
+                  >
+                    {tab.label}
+                  </Text>
+                </Focusable>
+              );
+            })}
+          </HStack>
+
           <Input className="mb-3">
             <InputField
               value={query}
               onChangeText={setQuery}
-              placeholder={tt('picker.placeholder')}
+              placeholder={
+                mode === 'youtube'
+                  ? tt('picker.youtubePlaceholder')
+                  : tt('picker.placeholder')
+              }
               placeholderTextColor="#8c8c8c"
               autoCorrect={false}
               returnKeyType="search"
@@ -185,6 +351,47 @@ export const RoomContentPicker = ({
                 {tt('picker.preparing')}
               </Text>
             </Box>
+          ) : mode === 'youtube' ? (
+            <FlatList
+              data={videos}
+              keyExtractor={(v) => v.videoId}
+              numColumns={2}
+              contentContainerStyle={{ paddingBottom: 40 }}
+              renderItem={renderVideo}
+              ListHeaderComponent={
+                loading ? (
+                  <Box className="w-full py-4">
+                    <ActivityIndicator color="#E50914" />
+                  </Box>
+                ) : !ytHasQuery && videos.length ? (
+                  <Text size="sm" bold className="mb-2 text-muted-foreground">
+                    {tt('yt.trending')}
+                  </Text>
+                ) : null
+              }
+              ListEmptyComponent={
+                !loading ? (
+                  <Box style={styles.empty} className="w-full items-center pt-10">
+                    <Icon as={Search} size="xl" className="text-muted-foreground" />
+                    <Text className="mt-3 text-muted-foreground">
+                      {ytHasQuery
+                        ? tt('picker.noResults')
+                        : trendingLoaded
+                          ? tt('yt.trendingEmpty')
+                          : tt('picker.youtubeHint')}
+                    </Text>
+                  </Box>
+                ) : null
+              }
+              ListFooterComponent={
+                error ? (
+                  <Text size="sm" className="w-full py-3 text-center text-destructive">
+                    {error}
+                  </Text>
+                ) : null
+              }
+              style={{ flex: 1 }}
+            />
           ) : (
             <FlatList
               data={results}

@@ -80,6 +80,7 @@ import { saveResolvedSource } from '@/src/party/roomSourceCache';
 import {
   mediaItemFromPartyContent,
   partyContentFromItem,
+  partyContentFromYoutube,
 } from '@/src/party/content';
 import { restoreOrientationThen } from '@/src/utils/orientation';
 import { isYoutubeIdentityUri } from '@/src/utils/youtubeVideoId';
@@ -104,6 +105,10 @@ export const PlayerScreen = ({
     episode: initialEpisode,
     resumeFrom,
     localSourceId,
+    // v4.5.0 (the YouTube tab) — the pre-resolved playback URI + the video
+    // identity behind it. See `directSource` on the route type.
+    directSource,
+    youtube: youtubeVideo,
   } = route.params;
   const [item, setItem] = useState<MediaItem>(routeItem);
 
@@ -362,6 +367,9 @@ export const PlayerScreen = ({
   >([]);
   const providerMeta = useMemo<TmdbMeta | null>(() => {
     if (playingDownloaded || localSourceId || role === 'guest') return null;
+    // v4.5.0 — a direct source (the YouTube tab's identity URI) owns this
+    // playback: no engine run, no probing, PlayerCore resolves it itself.
+    if (directSource) return null;
     return {
       tmdbId: item.id,
       imdbId,
@@ -371,10 +379,23 @@ export const PlayerScreen = ({
       season: type === 'tv' ? season : undefined,
       episode: type === 'tv' ? episode : undefined,
     };
-  }, [playingDownloaded, localSourceId, role, item, imdbId, type, season, episode, year]);
+  }, [playingDownloaded, localSourceId, role, directSource, item, imdbId, type, season, episode, year]);
 
   const providerLinksState = useProviderLinks(providerMeta);
   const providerAutoPlayedRef = useRef(false);
+
+  // v4.5.0 — DIRECT SOURCE playback (the YouTube tab): the route carries a
+  // pre-resolved URI — a `flick-youtube://watch/<videoId>` identity — so the
+  // scraper/engine never runs; PlayerCore's internal NewPipe battery
+  // turns the identity into a real native stream (no WebView, the same
+  // single <Video> surface, room contracts intact).
+  useEffect(() => {
+    if (!directSource || resolvedRef.current || source) return;
+    setNoSource(false);
+    finish({ uri: directSource });
+    publishHostSource(directSource, partySourceKind(directSource));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [directSource]);
 
   const playProviderLink = useCallback(
     (
@@ -1032,13 +1053,23 @@ export const PlayerScreen = ({
     // start instead of continuing where they were. The room's content is
     // already exactly this content by construction.
     if (suppressContentPublishRef.current) return;
+    // v4.5.0 — a YouTube tab player turned room: the room's content is the
+    // VIDEO itself (a `youtube` PartyContent), never a tmdbId-0 movie —
+    // RoomScreen derives the same `flick-youtube://` source from it.
+    if (youtubeVideo) {
+      send({
+        type: 'content',
+        content: partyContentFromYoutube(youtubeVideo),
+      });
+      return;
+    }
     send({
       type: 'content',
       content: partyContentFromItem(item, season, episode, imdbId),
     });
     // Title identity only — episode switches use the episode message.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [role, item.id, item.media_type]);
+  }, [role, item.id, item.media_type, youtubeVideo?.videoId]);
 
   useEffect(() => {
     return subscribe((msg) => {
@@ -1173,7 +1204,16 @@ export const PlayerScreen = ({
         onPlaybackFailed={playingDownloaded ? undefined : handlePlaybackFailed}
         localSubtitles={localSubtitles}
         isLocalDownload={playingDownloaded}
-        onPlayRecommendation={handlePlayRecommendation}
+        // v4.5.0 — no TMDB watch-next for a direct YouTube source (the
+        // synthetic item has no TMDB identity to recommend from), and the
+        // lobby's content is the video itself so a room created FROM this
+        // player keeps its identity.
+        onPlayRecommendation={
+          youtubeVideo ? undefined : handlePlayRecommendation
+        }
+        partyContentOverride={
+          youtubeVideo ? partyContentFromYoutube(youtubeVideo) : undefined
+        }
         startPortrait
         fullscreen={fullscreen}
         onToggleFullscreen={toggleFullscreen}
@@ -1218,7 +1258,11 @@ export const PlayerScreen = ({
               !/^https?:\/\/(127\.0\.0\.1|localhost)(?::\d+)?\//i.test(uri)
             ) {
               void saveResolvedSource(
-                partyContentFromItem(item, season, episode, imdbId),
+                // v4.5.0 — the YouTube tab's player carries the video's own
+                // identity; cache under IT, not under the synthetic item.
+                youtubeVideo
+                  ? partyContentFromYoutube(youtubeVideo)
+                  : partyContentFromItem(item, season, episode, imdbId),
                 activeLinkId ?? 'engine',
                 { uri, kind: partySourceKind(uri) },
               );

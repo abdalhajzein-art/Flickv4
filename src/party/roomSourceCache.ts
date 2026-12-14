@@ -96,7 +96,13 @@ const isValidCache = (
   Number.isFinite(entry.savedAt);
 
 export const roomContentKey = (content: PartyContent): string =>
-  `${content.mediaType}:${content.tmdbId}:${content.season ?? ''}:${content.episode ?? ''}`;
+  // v4.5.0 — YouTube content carries tmdbId 0 for EVERY upload, so the
+  // videoId must be part of the identity or every YouTube video would
+  // collide onto one cache entry (instant re-entry would adopt the
+  // PREVIOUS video's stream).
+  `${content.mediaType}:${content.tmdbId}:${content.season ?? ''}:${
+    content.episode ?? ''
+  }${content.youtube?.videoId ? `:yt:${content.youtube.videoId}` : ''}`;
 
 /** Persist a resolved source for the given content + server. */
 export const saveResolvedSource = async (

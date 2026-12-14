@@ -52,9 +52,33 @@ const STRINGS = {
   // ---------------------------------------------------------------- tabs
   'tabs.home': { ar: 'الرئيسية', en: 'Home' },
   'tabs.search': { ar: 'بحث', en: 'Search' },
+  'tabs.youtube': { ar: 'يوتيوب', en: 'YouTube' },
   'tabs.rooms': { ar: 'الغرف', en: 'Rooms' },
   'tabs.downloads': { ar: 'التنزيلات', en: 'Downloads' },
   'tabs.settings': { ar: 'الإعدادات', en: 'Settings' },
+
+  // ------------------------------------------------------------ youtube tab
+  'yt.heading': { ar: 'يوتيوب', en: 'YouTube' },
+  'yt.searchPlaceholder': {
+    ar: 'ابحث عن فيديو أو أغنية…',
+    en: 'Search a video or song…',
+  },
+  'yt.trending': { ar: 'الأكثر رواجاً الآن', en: 'Trending now' },
+  'yt.trendingEmpty': {
+    ar: 'تعذر جلب الأكثر رواجاً. جرّب البحث.',
+    en: 'Couldn\u2019t load trending. Try searching.',
+  },
+  'yt.error': { ar: 'تعذر جلب الفيديوهات.', en: 'Couldn\u2019t load videos.' },
+  'yt.retry': { ar: 'إعادة المحاولة', en: 'Retry' },
+  'yt.noResults': { ar: 'لا توجد نتائج', en: 'No results' },
+  'yt.watchNow': { ar: 'شاهد الآن', en: 'Watch now' },
+  'yt.watchTogether': { ar: 'غرفة مشاهدة', en: 'Watch-party room' },
+  'yt.videoLabel': { ar: 'فيديو يوتيوب', en: 'YouTube video' },
+  'yt.views': { ar: '{n} مشاهدة', en: '{n} views' },
+  'yt.roomIntro': {
+    ar: 'شاهد الفيديو مع أصدقائك على ساعة واحدة متزامنة',
+    en: 'Watch this video with friends on one synced clock',
+  },
 
   // ------------------------------------------------------------- settings
   'settings.heading': { ar: 'الإعدادات', en: 'Settings' },
@@ -680,6 +704,13 @@ const STRINGS = {
     en: 'Could not prepare the content. Try again.',
   },
   'picker.title': { ar: 'اختيار فيلم أو مسلسل', en: 'Pick a movie or show' },
+  'picker.tabMovies': { ar: 'أفلام ومسلسلات', en: 'Movies & shows' },
+  'picker.tabYoutube': { ar: 'يوتيوب', en: 'YouTube' },
+  'picker.youtubePlaceholder': { ar: 'ابحث في يوتيوب…', en: 'Search YouTube…' },
+  'picker.youtubeHint': {
+    ar: 'ابحث عن أي فيديو أو أغنية لتشاهدها مع الغرفة',
+    en: 'Search any video or song to watch with the room',
+  },
   'picker.placeholder': { ar: 'ابحث بالاسم…', en: 'Search by name…' },
   'picker.preparing': { ar: 'جاري تجهيز المحتوى…', en: 'Preparing content…' },
   'picker.typeHint': {

@@ -81,8 +81,9 @@ interface YtVideo {
   durationSec: number;
 }
 
-/** Collect videoRenderer rows from either Innertube JSON or ytInitialData. */
-const collectVideos = (node: unknown, out: YtVideo[]): void => {
+/** Collect videoRenderer rows from either Innertube JSON or ytInitialData.
+ *  v4.5.0: shared with the discovery layer (`youtubeDiscover.ts`). */
+export const collectVideos = (node: unknown, out: YtVideo[]): void => {
   if (!node || typeof node !== 'object' || out.length >= 40) return;
   if (Array.isArray(node)) {
     for (const child of node) collectVideos(child, out);
@@ -126,8 +127,9 @@ const collectVideos = (node: unknown, out: YtVideo[]): void => {
   for (const value of Object.values(obj)) collectVideos(value, out);
 };
 
-/** Extract and parse a balanced ytInitialData JSON blob. */
-const parseInitialData = (html: string): unknown => {
+/** Extract and parse a balanced ytInitialData JSON blob. v4.5.0: shared
+ *  with the discovery layer (trending/related HTML pages). */
+export const parseInitialData = (html: string): unknown => {
   const marker = 'ytInitialData';
   let idx = html.indexOf(marker);
   while (idx !== -1) {
