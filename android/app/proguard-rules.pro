@@ -23,3 +23,9 @@
 -dontwarn org.schabi.newpipe.**
 -dontwarn com.grack.nanojson.**
 -dontwarn org.jsoup.**
+
+# Rhino (NewPipeExtractor's JS engine) references desktop-JVM-only classes
+# (java.beans.*, javax.script.*) on code paths the extractor never touches
+# on Android — the same -dontwarn NewPipe's own app ships.
+-dontwarn java.beans.**
+-dontwarn javax.script.**
