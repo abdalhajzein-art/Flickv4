@@ -1,39 +1,43 @@
 /**
- * YouTube PO Token engine (v2.6.36) — the ROOT fix for the dead YouTube
- * extraction.
+ * v4.1.0 — THE MINT IS BACK, AND THIS TIME THE TOKEN HAS SOMEWHERE TO GO.
  *
- * Why this file exists: since late 2026 YouTube answers every tokenless
- * innertube /player call with LOGIN_REQUIRED / "Precondition check
- * failed" — the ANDROID_VR/IOS clients the v2.6.35 provider shipped are
- * dead (verified live: sandbox probe + the user's "دمج يوتيوب فشل"
- * report). The ONLY thing that still gets direct stream URLs is a request
- * carrying a **PO Token** minted by YouTube's own BotGuard attestation —
- * exactly what yt-dlp/NewPipe users run via the bgutil provider.
+ * The v2.6.36 port of bgutils-js was architecturally right and its minting
+ * half was proven healthy again live in a real Chromium (2026-12-14: ytcfg →
+ * ytAtN bgChallenge → interpreter → VM snapshot → GenerateIT → WebPo minter
+ * → a 132-char PO token, on BOTH the desktop page and the m.youtube.com page
+ * a phone WebView holds). What killed every field attempt was the SECOND
+ * half: the in-page /player calls replayed the token through a client chain
+ * YouTube has since shut down for player calls — WEB (UNPLAYABLE «يجب إعادة
+ * تحميل الصفحة»), MWEB (UNPLAYABLE) and TVHTML5_SIMPLY_EMBEDDED_PLAYER
+ * (ERROR «لم يعُد YouTube متاحًا في هذا التطبيق») — and the response filter
+ * only kept formats carrying a plain `url`, discarding everything else. A
+ * healthy token fired into dead clients: «never once produced a playable
+ * stream», correctly observed.
  *
- * This module ports that provider INTO the app, reusing the existing
- * hidden-WebView cluster (CloudflareHost):
+ * v4.1.0 splits the flow at the natural seam:
  *
- *  1. `solveCloudflare('https://www.youtube.com/')` — no challenge there,
- *     so the WebView simply loads the YouTube homepage and the poll
- *     immediately registers it as a proxy host (the CF machinery doubles
- *     as a "load any site invisibly" facility).
- *  2. `webviewEval` runs the BotGuard flow INSIDE that page — the exact
- *     algorithm bgutils-js ships (homepage ytcfg + ytAtN challenge →
- *     interpreter script → BotGuard VM → snapshot → GenerateIT integrity
- *     token → WebPo minter → mint per videoId). The page gives us the
- *     real DOM the VM needs, YouTube's own cookies, and the same TLS
- *     stack + IP a real browser session uses.
- *  3. The /player call runs in the same page too (same-origin fetch with
- *     credentials) with `serviceIntegrityDimensions.poToken` — the
- *     streamingData that comes back carries `hlsManifestUrl` (native HLS
- *     ladder) and direct muxed formats.
+ *  1. THE MINT runs in the hidden youtube.com WebView (potPlayerJs below —
+ *     now mint-ONLY, no player calls in-page) and hands back
+ *     {poToken, visitorData, clientVersion}.
+ *  2. THE PLAYER CALL goes out over the app's NATIVE http client with
+ *     `serviceIntegrityDimensions.poToken` + the mint's own visitorData
+ *     riding the context AND the X-Goog-Visitor-Id header — the exact
+ *     yt-dlp/bgutil contract — through the clients that still live: IOS
+ *     (answers the HLS master with the whole adaptive ladder — live-verified
+ *     2026-12-14, HTTP 200 #EXTM3U), then ANDROID and ANDROID_VR (answer a
+ *     PLAIN muxed itag-18 mp4 — live-verified HTTP 206). The native
+ *     transport also sidesteps the in-page fetch's browser fingerprint
+ *     entirely, which is what got a headless sandbox LOGIN_REQUIRED while
+ *     the SAME token over native HTTP sailed through.
+ *
+ * The URLs come back already playable (pot baked into xpc/cps — the sandbox
+ * Range-probes 206/200 with no further arming), so the stream passes
+ * through as-is.
  *
  * Fallback tier: a self-hosted bgutil-ytdlp-pot-provider server (docker
  * one-liner on your own infra), configured through the SAME remote
- * providers.json with `{"id":"potServer","mainUrl":"http://host:4416"}`.
- * The token is then minted server-side and the player call goes out over
- * the native HTTP client (the yt-dlp contract — a valid po token is what
- * matters, the TLS fingerprint is secondary).
+ * providers.json with `{"id":"potServer","mainUrl":"http://host:4416"}` —
+ * unchanged below.
  *
  * Nothing here ever renders a WebView to the user — playback stays in
  * the native player, watch-party sync and PiP untouched.
@@ -126,6 +130,8 @@ const cachePot = (videoId: string, entry: PotCacheEntry): void => {
 };
 
 /** The mint result is usable only when it carries actual streams. */
+// (v4.1.0 — the usable-pot check moved into the native replay itself; this
+// guard stays for the pot-server lane's response mapping below.)
 const isUsablePot = (r: unknown): r is YtPotStreams => {
   if (!r || typeof (r as YtPotStreams).poToken !== 'string') return false;
   const streams = r as YtPotStreams;
@@ -545,105 +551,35 @@ export const potPlayerJs = (videoId: string): string => `
       minterEntry.cfg.INNERTUBE_CONTEXT.client && minterEntry.cfg.INNERTUBE_CONTEXT.client.visitorData || null;
   } catch (e) {}
   var poToken = await mintToken(VIDEO_ID);
-  var clientVersion = '2.20260817.01.00';
+  var clientVersion = '2.20261210.10.00';
   try {
     clientVersion = (minterEntry.cfg && minterEntry.cfg.INNERTUBE_CONTEXT &&
       minterEntry.cfg.INNERTUBE_CONTEXT.client && minterEntry.cfg.INNERTUBE_CONTEXT.client.clientVersion) || clientVersion;
   } catch (e) {}
-  // v3.2.0 — the CLIENT-VARIANT CHAIN. Live-audited in a real Chromium
-  // (2026-12): the mint itself is healthy (ytcfg → BotGuard → snapshot →
-  // GenerateIT → PO token all pass) but the /player call's ACCEPTANCE is
-  // network-reputation-scoped — a datacenter IP gets LOGIN_REQUIRED
-  // («يُرجى تسجيل الدخول لتأكيد أنّك لست روبوت دردشة») even with a valid
-  // token, on every client; residential/mobile networks pass at least one.
-  // So one refusal no longer ends the resolution: the same PO token and
-  // visitor identity are replayed through the OTHER innertube clients
-  // (the yt-dlp client ladder) before the extraction gives up.
-  //
-  // v4.0.0 — web_safari joins the chain (yt-dlp 2026.12's default WEB
-  // variant): the SAME WEB context carrying a SAFARI userAgent in
-  // context.client returns PRE-MERGED video+audio HLS formats — the exact
-  // ladder the native player prefers, and HLS is the one family whose
-  // PO-token policy stays merely «recommended» rather than required.
-  var CLIENTS = [
-    { clientName: 'WEB', clientVersion: clientVersion, thirdParty: null, userAgent: null },
-    {
-      clientName: 'WEB',
-      clientVersion: clientVersion,
-      thirdParty: null,
-      userAgent: 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/15.5 Safari/605.1.15,gzip(gfe)'
-    },
-    {
-      clientName: 'TVHTML5_SIMPLY_EMBEDDED_PLAYER',
-      clientVersion: '2.0',
-      thirdParty: { embedUrl: 'https://www.google.com/' },
-      userAgent: null
-    },
-    { clientName: 'MWEB', clientVersion: clientVersion, thirdParty: null, userAgent: null }
-  ];
-  var playerResp = null;
-  var out = {
-    visitorData: visitorData,
+  // v4.1.0 — MINT ONLY. The in-page /player client chain (WEB, web_safari,
+  // TVHTML5_SIMPLY_EMBEDDED_PLAYER, MWEB) is retired: every one of those
+  // clients is dead for player calls as of 2026-12 (live-audited — see the
+  // file header). The minted token now travels back to the app, which
+  // replays it through the LIVE clients (IOS → ANDROID → ANDROID_VR) over
+  // its own native HTTP client — the exact yt-dlp/bgutil contract.
+  return {
     poToken: poToken,
-    playability: null,
-    reason: null,
-    hls: null,
-    formats: []
+    visitorData: visitorData,
+    clientVersion: clientVersion
   };
-  for (var ci = 0; ci < CLIENTS.length; ci++) {
-    var cl = CLIENTS[ci];
-    var playerBody = {
-      videoId: VIDEO_ID,
-      contentCheckOk: true,
-      racyCheckOk: true,
-      context: {
-        client: {
-          clientName: cl.clientName,
-          clientVersion: cl.clientVersion,
-          hl: 'ar',
-          // v4.0.0 — the web_safari contract: the UA rides INSIDE the
-          // innertube context (exactly how yt-dlp sends it), not as an HTTP
-          // header — the in-page fetch keeps the page's own UA either way.
-          ...(cl.userAgent ? { userAgent: cl.userAgent } : {})
-        }
-      },
-      serviceIntegrityDimensions: { poToken: poToken }
-    };
-    if (visitorData) playerBody.context.client.visitorData = visitorData;
-    if (cl.thirdParty) playerBody.context.thirdParty = cl.thirdParty;
-    var resp = await fetch('/youtubei/v1/player?prettyPrint=false', {
-      method: 'POST',
-      credentials: 'include',
-      headers: {
-        'content-type': 'application/json',
-        // v2.7.3 — the visitor header yt-dlp/bgutils always send alongside
-        // the poToken for the WEB client; without it YouTube's GVS checks
-        // treat the call as a bare datacenter-style request on some
-        // networks and the playability verdict degrades.
-        ...(visitorData ? { 'x-goog-visitor-id': visitorData } : {})
-      },
-      body: JSON.stringify(playerBody)
-    }).then(function (r) { return r.json(); }).catch(function () { return null; });
-    var status = (resp && resp.playabilityStatus && resp.playabilityStatus.status) || null;
-    out.playability = status;
-    out.reason = (resp && resp.playabilityStatus && resp.playabilityStatus.reason) || null;
-    if (resp && resp.streamingData && (resp.streamingData.hlsManifestUrl ||
-        (resp.streamingData.formats || []).some(function (f) { return f && f.url; }))) {
-      playerResp = resp;
-      break;
-    }
-  }
-  var sd = playerResp && playerResp.streamingData;
-  if (sd) {
-    if (sd.hlsManifestUrl) out.hls = sd.hlsManifestUrl;
-    var fmts = (sd.formats || []).filter(function (f) { return f && f.url; });
-    out.formats = fmts.map(function (f) {
-      return { url: f.url, itag: f.itag, mimeType: f.mimeType || '', qualityLabel: f.qualityLabel || '' };
-    });
-  }
-  return out;
 })()
 `;
+
+/** The mint eval's answer (v4.1.0 — mint only; the replay is native). */
+export interface YtMintResult {
+  poToken: string;
+  visitorData: string | null;
+  clientVersion: string | null;
+}
+
+/** Truthy when the mint eval produced a usable token. */
+const isUsableMint = (r: unknown): r is YtMintResult =>
+  !!r && typeof (r as YtMintResult).poToken === 'string' && !!(r as YtMintResult).poToken;
 
 export interface YtPotStreams {
   poToken: string;
@@ -657,35 +593,93 @@ export interface YtPotStreams {
 }
 
 /**
- * Resolve direct stream URLs for one videoId through the on-device
- * BotGuard attestation (hidden WebView at youtube.com). Returns null when
- * the WebView path is unavailable (headless scripts, no host mounted) or
- * YouTube refused the attestation — callers fall back to the self-hosted
- * pot server, then to nothing (the pre-v2.6.36 behavior).
+ * v4.1.0 — THE REVIVED ON-DEVICE LANE: mint in the hidden WebView, then
+ * replay the token through the LIVE clients natively.
  *
- * v2.8.0 — BUDGET + SESSION HEALTH:
+ * Returns null when the WebView path is unavailable (headless scripts, no
+ * host mounted), the mint refused, or every replay client refused — callers
+ * fall back to the self-hosted pot server, then to nothing.
+ *
+ * Budget + session health (v2.8.0, still in force):
  *  • The mint is skipped outright while the session cooldown is armed
- *    (two consecutive total failures — see the MINT SESSION HEALTH note):
- *    a doomed mint returns null instantly instead of burning its full
- *    budget again on every retry button.
- *  • ONE retry on a FRESH page with tightened caps (30s evals, 15s
- *    re-solve) so the whole lane fits the YouTube provider's 120s budget.
- *  • A total failure (unusable after the retry) counts toward the
- *    cooldown; the "WebView not mounted" environmental path does NOT
- *    count (it clears the moment the host mounts).
+ *    (two consecutive mint failures): a doomed mint returns null instantly.
+ *  • ONE retry on a FRESH page when the mint EVAL itself fails (a stale
+ *    BotGuard session — the «sometimes it plays, sometimes not» root).
+ *    A healthy mint whose replay was refused does NOT re-burn the page:
+ *    the token was minted fine, the refusal is network/content-scoped and
+ *    re-minting cannot change it.
  */
+
+/** The LIVE replay clients (live-audited 2026-12-14; see the file header):
+ * IOS answers the HLS master, ANDROID/ANDROID_VR answer plain muxed mp4s. */
+const MINT_REPLAY_CLIENTS: {
+  name: string;
+  key: string;
+  headers: Record<string, string>;
+  client: Record<string, unknown>;
+}[] = [
+  {
+    name: 'IOS',
+    key: 'AIzaSyB-63vPrdThhKuerbB2N_l7Kwwcxj6yUAc',
+    headers: {
+      'User-Agent':
+        'com.google.ios.youtube/21.38.3 (iPhone17,3; U; CPU iOS 26_2 like Mac OS X)',
+      'Content-Type': 'application/json',
+    },
+    client: {
+      clientName: 'IOS',
+      clientVersion: '21.38.3',
+      deviceMake: 'APPLE',
+      deviceModel: 'iPhone17,3',
+      osName: 'iPhone',
+      osVersion: '26.2.23C64',
+      hl: 'ar',
+    },
+  },
+  {
+    name: 'ANDROID',
+    key: 'AIzaSyA8eiZmM1FaDVjRy-df2KTyQ_vz_yYM39w',
+    headers: {
+      'User-Agent':
+        'com.google.android.youtube/21.38.35 (Linux; U; Android 16) gzip',
+      'Content-Type': 'application/json',
+    },
+    client: {
+      clientName: 'ANDROID',
+      clientVersion: '21.38.35',
+      androidSdkVersion: 36,
+      osName: 'Android',
+      osVersion: '16',
+      hl: 'ar',
+    },
+  },
+  {
+    name: 'ANDROID_VR',
+    key: 'AIzaSyA8eiZmM1FaDVjRy-df2KTyQ_vz_yYM39w',
+    headers: {
+      'User-Agent':
+        'com.google.android.apps.youtube.vr.oculus/1.62.64 (Linux; U; Android 14; eureka-user) gzip',
+      'Content-Type': 'application/json',
+    },
+    client: {
+      clientName: 'ANDROID_VR',
+      clientVersion: '1.62.64',
+      deviceMake: 'META',
+      deviceModel: 'Quest 3',
+      androidSdkVersion: 34,
+      osName: 'Android',
+      osVersion: '14',
+      hl: 'ar',
+    },
+  },
+];
+
 /** One-line verdict for a mint eval result. */
-const describePotResult = (result: unknown): string => {
+const describeMintEval = (result: unknown): string => {
   if (!result || typeof result !== 'object') return 'eval-null/timeout';
-  const r = result as Partial<YtPotStreams> & {
-    playability?: string | null;
-    reason?: string | null;
-  };
-  const streams = (r.formats?.length ?? 0) > 0 || !!r.hls;
-  if (streams) return 'ok';
-  const status = r.playability ?? 'no-playability';
-  const reason = r.reason ? ` reason=${String(r.reason).slice(0, 80)}` : '';
-  return `playability=${status}${reason}`;
+  if (isUsableMint(result)) return 'minted';
+  const r = result as { error?: unknown };
+  return `error:${String(r.error ?? 'no-token').slice(0, 60)}`;
 };
 
 export const resolveYouTubeStreamOnDevice = async (
@@ -704,35 +698,123 @@ export const resolveYouTubeStreamOnDevice = async (
     lastMintDiagnostic = 'webview-not-live';
     return null;
   }
-  let result = (await webviewEval(YT_HOME, potPlayerJs(videoId), MINT_EVAL_TIMEOUT_MS)) as
-    | YtPotStreams
+  let mint = (await webviewEval(YT_HOME, potPlayerJs(videoId), MINT_EVAL_TIMEOUT_MS)) as
+    | YtMintResult
     | null;
-  lastMintDiagnostic = describePotResult(result);
-  if (!isUsablePot(result)) {
+  let mintVerdict = describeMintEval(mint);
+  if (!isUsableMint(mint)) {
+    // ONE retry on a FRESH page: a stale BotGuard session/visitor identity
+    // is the intermittent-mint root this has always chased.
     const fresh = await reloadYoutubeWebView();
     if (fresh) {
-      result = (await webviewEval(
+      mint = (await webviewEval(
         YT_HOME,
         potPlayerJs(videoId),
         MINT_EVAL_TIMEOUT_MS,
-      )) as YtPotStreams | null;
-      lastMintDiagnostic = `retry:${describePotResult(result)}`;
+      )) as YtMintResult | null;
+      mintVerdict = `retry:${describeMintEval(mint)}`;
     }
   }
-  if (!isUsablePot(result)) {
+  if (!isUsableMint(mint)) {
+    lastMintDiagnostic = mintVerdict;
     recordMintOutcome(false);
     return null;
   }
-  lastMintDiagnostic = 'ok';
-  recordMintOutcome(true);
-  const streams = result;
-  cachePot(videoId, {
-    poToken: streams.poToken,
-    visitorData: streams.visitorData,
-    at: Date.now(),
-    streams,
-  });
-  return streams;
+  const poToken = mint.poToken;
+  const visitorData = mint.visitorData;
+
+  // THE NATIVE REPLAY — the same token + visitor identity, through the
+  // clients that still answer, over the app's own HTTP client (no browser
+  // fingerprint in the path). IOS first: its HLS master carries the whole
+  // adaptive ladder, which is the best single link the player can get.
+  const replayVerdicts: string[] = [];
+  for (const c of MINT_REPLAY_CLIENTS) {
+    const client: Record<string, unknown> = { ...c.client };
+    if (visitorData) client.visitorData = visitorData;
+    const res = await http(
+      `${YT_HOME}youtubei/v1/player?key=${c.key}&prettyPrint=false`,
+      {
+        method: 'POST',
+        headers: {
+          ...c.headers,
+          ...(visitorData ? { 'X-Goog-Visitor-Id': visitorData } : {}),
+        },
+        body: JSON.stringify({
+          videoId,
+          contentCheckOk: true,
+          racyCheckOk: true,
+          context: { client },
+          serviceIntegrityDimensions: { poToken },
+        }),
+        timeoutMs: 12_000,
+      },
+    ).catch(() => null);
+    if (!res || !res.ok) {
+      replayVerdicts.push(`${c.name}=http${res?.status ?? 0}`);
+      continue;
+    }
+    let parsed: {
+      playabilityStatus?: { status?: string; reason?: string };
+      streamingData?: {
+        hlsManifestUrl?: string;
+        formats?: { url?: string; itag?: number; mimeType?: string; qualityLabel?: string }[];
+      };
+    } | null = null;
+    try {
+      parsed = JSON.parse(res.text);
+    } catch {
+      replayVerdicts.push(`${c.name}=bad-json`);
+      continue;
+    }
+    const status = parsed?.playabilityStatus?.status ?? 'none';
+    const sd = parsed?.streamingData;
+    // ANDROID-family answers carry PLAIN urls (no cipher); keep every muxed
+    // mp4 that has one, plus the HLS master when the client answered it.
+    const formats = (sd?.formats ?? [])
+      .filter(
+        (f) =>
+          f.url && String(f.mimeType ?? '').startsWith('video/mp4'),
+      )
+      .map((f) => ({
+        url: f.url as string,
+        itag: f.itag,
+        mimeType: f.mimeType,
+        qualityLabel: f.qualityLabel,
+      }));
+    const hls = sd?.hlsManifestUrl ?? null;
+    if (hls || formats.length) {
+      const streams: YtPotStreams = {
+        poToken,
+        visitorData,
+        playability: status,
+        reason: parsed?.playabilityStatus?.reason ?? null,
+        hls,
+        formats,
+      };
+      lastMintDiagnostic = `ok:${c.name}${hls ? '+hls' : ''}${
+        formats.length
+          ? `+itag${formats.map((f) => f.itag).join('/')}`
+          : ''
+      }`;
+      recordMintOutcome(true);
+      cachePot(videoId, {
+        poToken,
+        visitorData,
+        at: Date.now(),
+        streams,
+      });
+      return streams;
+    }
+    replayVerdicts.push(`${c.name}=${status === 'OK' ? 'ok-no-streams' : status}`);
+  }
+  // The mint itself was healthy — a refusal here is a network/content
+  // verdict, not a mint failure, so the session-health counters stay
+  // untouched and the trace carries every client's honest verdict.
+  lastMintDiagnostic = `${mintVerdict} replay:${replayVerdicts.join('|')}`.slice(
+    0,
+    240,
+  );
+  return null;
 };
 
 // ------------------------------------------------------- self-hosted bgutil
@@ -785,8 +867,10 @@ export const mintPotFromServer = async (
 
 /**
  * Fallback player call over the native HTTP client with a server-minted
- * token (the yt-dlp contract: valid po token + visitorData on the WEB
- * client). Returns the same shape as the on-device path.
+ * token. v4.1.0 — replays through the SAME live client ladder as the
+ * on-device lane (IOS → ANDROID → ANDROID_VR; the WEB client is dead for
+ * player calls since 2026-12). Returns the same shape as the on-device
+ * path.
  */
 export const resolveYouTubeStreamViaPotServer = async (
   videoId: string,
@@ -803,70 +887,68 @@ export const resolveYouTubeStreamViaPotServer = async (
     `${YT_HOME}youtubei/v1/visitor_id?prettyPrint=false`,
   ).catch(() => null);
   const visitorData = visitorResp?.visitorData ?? null;
-  const body: Record<string, unknown> = {
-    videoId,
-    contentCheckOk: true,
-    racyCheckOk: true,
-    context: {
-      client: {
-        clientName: 'WEB',
-        clientVersion: '2.20260817.01.00',
-        hl: 'ar',
-        ...(visitorData ? { visitorData } : {}),
+  for (const c of MINT_REPLAY_CLIENTS) {
+    const client: Record<string, unknown> = { ...c.client };
+    if (visitorData) client.visitorData = visitorData;
+    const res = await http(
+      `${YT_HOME}youtubei/v1/player?key=${c.key}&prettyPrint=false`,
+      {
+        method: 'POST',
+        headers: {
+          ...c.headers,
+          ...(visitorData ? { 'X-Goog-Visitor-Id': visitorData } : {}),
+        },
+        body: JSON.stringify({
+          videoId,
+          contentCheckOk: true,
+          racyCheckOk: true,
+          context: { client },
+          serviceIntegrityDimensions: { poToken },
+        }),
+        timeoutMs: 20_000,
       },
-    },
-    serviceIntegrityDimensions: { poToken },
-  };
-  const res = await http(
-    `${YT_HOME}youtubei/v1/player?prettyPrint=false`,
-    {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        Origin: 'https://www.youtube.com',
-        Referer: 'https://www.youtube.com/',
-      },
-      body: JSON.stringify(body),
-      timeoutMs: 20_000,
-    },
-  ).catch(() => null);
-  if (!res || !res.ok) return null;
-  let parsed: {
-    playabilityStatus?: { status?: string; reason?: string };
-    streamingData?: {
-      hlsManifestUrl?: string;
-      formats?: { url?: string; itag?: number; mimeType?: string; qualityLabel?: string }[];
+    ).catch(() => null);
+    if (!res || !res.ok) continue;
+    let parsed: {
+      playabilityStatus?: { status?: string; reason?: string };
+      streamingData?: {
+        hlsManifestUrl?: string;
+        formats?: { url?: string; itag?: number; mimeType?: string; qualityLabel?: string }[];
+      };
+    } | null = null;
+    try {
+      parsed = JSON.parse(res.text);
+    } catch {
+      continue;
+    }
+    const sd = parsed?.streamingData;
+    const formats = (sd?.formats ?? [])
+      .filter(
+        (f) => f.url && String(f.mimeType ?? '').startsWith('video/mp4'),
+      )
+      .map((f) => ({
+        url: f.url as string,
+        itag: f.itag,
+        mimeType: f.mimeType,
+        qualityLabel: f.qualityLabel,
+      }));
+    const hls = sd?.hlsManifestUrl ?? null;
+    if (!hls && !formats.length) continue;
+    const streams: YtPotStreams = {
+      poToken,
+      visitorData,
+      playability: parsed?.playabilityStatus?.status ?? null,
+      reason: parsed?.playabilityStatus?.reason ?? null,
+      hls,
+      formats,
     };
-  } | null = null;
-  try {
-    parsed = JSON.parse(res.text);
-  } catch {
-    return null;
+    cachePot(videoId, {
+      poToken,
+      visitorData,
+      at: Date.now(),
+      streams,
+    });
+    return streams;
   }
-  const sd = parsed?.streamingData;
-  if (!sd) return null;
-  const formats = (sd.formats ?? [])
-    .filter((f) => f.url)
-    .map((f) => ({
-      url: f.url as string,
-      itag: f.itag,
-      mimeType: f.mimeType,
-      qualityLabel: f.qualityLabel,
-    }));
-  if (!sd.hlsManifestUrl && !formats.length) return null;
-  const streams: YtPotStreams = {
-    poToken,
-    visitorData,
-    playability: parsed?.playabilityStatus?.status ?? null,
-    reason: parsed?.playabilityStatus?.reason ?? null,
-    hls: sd.hlsManifestUrl ?? null,
-    formats,
-  };
-  cachePot(videoId, {
-    poToken,
-    visitorData,
-    at: Date.now(),
-    streams,
-  });
-  return streams;
+  return null;
 };

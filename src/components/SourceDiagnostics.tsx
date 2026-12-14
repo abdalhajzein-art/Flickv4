@@ -136,6 +136,14 @@ export const SourceDiagnostics = ({
     [trace],
   );
 
+  // v4.1.0 — the revived on-device mint lane's verdict: the one line that
+  // separates «السك نجح والروابط جاهزة» (ok:IOS+hls) from a WebView that
+  // never loaded (webview-not-live) or a token every client refused.
+  const mintLine = useMemo(
+    () => (trace?.mint ? t('src.diag.mint', { diag: trace.mint }) : null),
+    [trace],
+  );
+
   const report = useMemo(() => {
     const lines = [
       `Flick source report`,
@@ -168,6 +176,7 @@ export const SourceDiagnostics = ({
             .join('\n')}`
         : null,
       trace?.watch ? `youtube.watch: ${trace.watch}` : null,
+      trace?.mint ? `youtube.mint: ${trace.mint}` : null,
       trace?.potServer ? `youtube.potServer: ${trace.potServer}` : null,
       trace?.nsig ? `youtube.nsig: ${trace.nsig}` : null,
       trace?.tokenless ? `youtube.tokenless: ${trace.tokenless}` : null,
@@ -234,6 +243,11 @@ export const SourceDiagnostics = ({
             {tokenlessLine ? (
               <Text size="xs" className="text-muted-foreground">
                 {tokenlessLine}
+              </Text>
+            ) : null}
+            {mintLine ? (
+              <Text size="xs" className="text-muted-foreground">
+                {mintLine}
               </Text>
             ) : null}
             {signInLine ? (

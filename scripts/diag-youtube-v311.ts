@@ -148,16 +148,17 @@ async function main(): Promise<void> {
         return durOk && titleOk && epOk;
       });
       if (first) {
-        console.log(`   → tokenless extraction attempt on ${first.videoId}...`);
+        console.log(`   → native-battery extraction attempt on ${first.videoId}...`);
         const stream = await extractYouTubeStream(first.videoId, {
-          allowTokenless: true,
+          allowNative: true,
+          allowWatch: false,
           allowPotServer: false,
           allowMint: false,
         });
         console.log(
           stream
-            ? `     ✅ tokenless OK: ${stream.mp4Quality}p ${stream.hlsUrl ? 'hls' : 'mp4'}`
-            : '     · tokenless refused (expected for hard content — the DEVICE mint is the definitive lane)',
+            ? `     ✅ native battery OK: ${stream.mp4Quality}p ${stream.hlsUrl ? 'hls' : 'mp4'}`
+            : '     · battery refused (expected for hard content — the DEVICE mint is the definitive lane)',
         );
       }
     }

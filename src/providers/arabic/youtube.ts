@@ -38,6 +38,30 @@
  * playable-tier gate (registry.ts) keeps the walk alive past tiers
  * whose only links are dead (the under-سابع أرض root), so a healthy
  * YouTube upload is no longer gated behind a corpse tier.
+ *
+ * v4.1.0 — THE FIELD DIRECTIVE «القضية أبسط من ذلك»: the wave-3 reports
+ * (ورود في تربة مالحة / أهل الراية: results=180 matched=110-147
+ * extracted=0) were re-audited live against every lane, and the fix is
+ * three-fold (all sandbox-proven 2026-12-14):
+ *
+ *  1. THE CLIENT LADDER WAS HALF DEAD: WEB/MWEB/TVHTML5 answer UNPLAYABLE
+ *     «يجب إعادة تحميل الصفحة» and the embedded family answers ERROR —
+ *     while ANDROID answers a PLAIN muxed mp4, IOS answers the HLS
+ *     master, and ANDROID_VR answers a plain muxed mp4, all playable
+ *     (HTTP 206) with no token at all. The battery now leads with the
+ *     living three.
+ *  2. THE MINT HAD NOWHERE TO GO: the v2.6.36 BotGuard port mints a
+ *     healthy PO token (proven again in a real Chromium — desktop AND
+ *     m.youtube.com) but replayed it in-page through the dead WEB-family
+ *     clients and discarded ciphered answers. It is revived mint-ONLY,
+ *     with the token replayed NATIVELY through IOS → ANDROID → ANDROID_VR
+ *     (youtubePot.ts) — the exact yt-dlp/bgutil contract, which the
+ *     sandbox proved unlocks streams even where tokenless calls wall.
+ *  3. THE ORDER IS CHEAP-FIRST: native battery (~2s) → watch page
+ *     (cipher solved natively) → on-device mint → pot server. An
+ *     unflagged upload resolves in the first lane; the GVS-flagged
+ *     official-episode class (OK-but-no-streams tokenless) resolves in
+ *     the mint lane; neither ever pays for the other.
  */
 
 import { http, httpGet } from '../http';
@@ -45,7 +69,11 @@ import {
   getNsigDiagnostic,
   solveStreamNChallenges,
 } from './ytNsig';
-import { resolveYouTubeStreamViaPotServer } from './youtubePot';
+import {
+  getYouTubeMintDiagnostic,
+  resolveYouTubeStreamOnDevice,
+  resolveYouTubeStreamViaPotServer,
+} from './youtubePot';
 import { getWatchDiagnostic, resolveYouTubeViaWatchPage } from './ytWatch';
 import {
   episodeOrdinalAr,
@@ -292,89 +320,77 @@ const SEARCH_ENDPOINT = 'https://www.youtube.com/youtubei/v1/search';
 const SEARCH_API_KEY = 'AIzaSyAO_FJ2SlqU8Q4STEHLGCilw_Y9_11qcW8';
 
 /**
- * v4.0.0 — THE TRADITIONAL FETCH (the field directive, verbatim:
- * «نجلب من يوتيوب جلب طبيعي تقليدي بدون تعقيدات وبدون ويب فيو»).
+ * v4.1.0 — THE CLIENT LADDER, RE-AUDITED LIVE (2026-12-14, sandbox probe
+ * against /youtubei/v1/player on an unrestricted video):
  *
- * The tokenless lane below is rebuilt as the honest signed-out browser
- * pipeline, nothing else: ONE homepage GET through the app's own cookie
- * jar (its Set-Cookie — VISITOR_INFO1_LIVE, consent state — persists
- * and rides every later /player call automatically), the page's OWN
- * ytcfg for today's clientVersion + visitorData, then the /player call
- * with the visitor header a browser sends. No PO token, no WebView, no
- * mirror instances — exactly what a NewPipe-class client does, and what
- * a lenient network answers with direct streamingData.
+ *   • ANDROID  — OK + a PLAIN muxed itag-18 mp4 (no cipher, no PO token;
+ *     Range-probe HTTP 206). Current-era version 21.38.35 accepted.
+ *   • IOS      — OK + the hlsManifestUrl master (the whole adaptive
+ *     ladder; manifest 200 #EXTM3U, segments 206).
+ *   • ANDROID_VR — OK + a plain muxed itag-18 mp4 (206).
+ *   • WEB / MWEB / TVHTML5 — UNPLAYABLE «يجب إعادة تحميل الصفحة»: dead for
+ *     tokenless player calls.
+ *   • TVHTML5_SIMPLY_EMBEDDED_PLAYER / WEB_EMBEDDED_PLAYER — ERROR «لم
+ *     يعُد YouTube متاحًا في هذا التطبيق»: dead entirely.
  *
- * The client ladder is refreshed to the 2026-12 state of the art
- * (yt-dlp 2026.12.12's own list): the EMBEDDED family — the app's FIRST
- * two clients until v3.9.1 — is dead since late 2026 (every /player call
- * answers ERROR «لم يعد YouTube متاحًا في هذا التطبيق»; live-verified
- * 2026-12-14 sandbox-side AND in the field trace), and each one burned
- * 8s of budget before dying. WEB now leads — the HLS-friendly client
- * whose own PO-token policy leaves the hlsManifestUrl UNGATED (token
- * required only for HTTPS/DASH; HLS is «recommended», not required) —
- * then the app-family ladder NewPipe/yt-dlp still ship.
+ * The old ladder spent its first eight seconds on WEB (login wall) and its
+ * last on dead embedded clients — the «فيها تعقيد غير ضروري» the user
+ * felt. The battery below is the three clients that still answer, in
+ * one pass, collecting the HLS master AND the muxed rungs together.
  */
-interface YtBrowserSession {
-  clientVersion: string | null;
-  visitorData: string | null;
-  at: number;
-}
-let ytBrowserSession: YtBrowserSession | null = null;
-const YT_SESSION_TTL_MS = 10 * 60 * 1000;
 
-/** Prime the signed-out browser session the traditional lane speaks. */
-const primeYoutubeSession = async (): Promise<YtBrowserSession | null> => {
-  if (
-    ytBrowserSession &&
-    Date.now() - ytBrowserSession.at < YT_SESSION_TTL_MS
-  ) {
-    return ytBrowserSession;
-  }
-  try {
-    // http() persists the response's Set-Cookie into the app's cookie
-    // jar, and SOCS=CAI (in ytHeaders) clears the EU consent wall on the
-    // way in — the jar then feeds every later same-host request.
-    const res = await httpGet('https://www.youtube.com/', {
-      headers: ytHeaders,
-      timeoutMs: 12_000,
-    });
-    if (!res.ok || !res.text) return null;
-    const clientVersion =
-      /"INNERTUBE_CONTEXT_CLIENT_VERSION":"([^"]+)"/.exec(res.text)?.[1] ??
-      null;
-    const visitorData =
-      /"visitorData":"([^"]+)"/.exec(res.text)?.[1]?.replace(
-        /\\u0026/g,
-        '&',
-      ) ?? null;
-    ytBrowserSession = { clientVersion, visitorData, at: Date.now() };
-    return ytBrowserSession;
-  } catch {
-    return null;
-  }
-};
-
+/**
+ * v4.1.0 — THE LIVE BATTERY. Three clients, each ~1s, no priming needed
+ * (the WEB-family session dance served the now-dead WEB client only):
+ *
+ *   ANDROID first — the plainest answer: a muxed itag-18 mp4 URL with no
+ *   cipher and no PO token, playable by the app's player as-is.
+ *   IOS second — the hlsManifestUrl master carrying the whole adaptive
+ *   ladder (the best single link: every quality in one manifest).
+ *   ANDROID_VR third — a second plain-muxed chance.
+ *
+ * The battery walks all of them (stopping early only once BOTH an HLS
+ * master and a muxed rung are in hand) so one lane's refusal never costs
+ * the other's streams.
+ */
 const INNERTUBE_CLIENTS: {
   name: string;
   key: string;
   headers: Record<string, string>;
   client: Record<string, unknown>;
-  /** The WEB family — speaks through the primed browser session. */
-  web?: boolean;
 }[] = [
   {
-    name: 'WEB',
-    web: true,
-    key: 'AIzaSyAO_FJ2SlqU8Q4STEHLGCilw_Y9_11qcW8',
+    name: 'ANDROID',
+    key: 'AIzaSyA8eiZmM1FaDVjRy-df2KTyQ_vz_yYM39w',
     headers: {
       'User-Agent':
-        'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0 Safari/537.36',
+        'com.google.android.youtube/21.38.35 (Linux; U; Android 16) gzip',
       'Content-Type': 'application/json',
-      Origin: 'https://www.youtube.com',
     },
     client: {
-      clientName: 'WEB',
-      clientVersion: '2.20260817.01.00',
+      clientName: 'ANDROID',
+      clientVersion: '21.38.35',
+      androidSdkVersion: 36,
+      osName: 'Android',
+      osVersion: '16',
+      hl: 'ar',
+    },
+  },
+  {
+    name: 'IOS',
+    key: 'AIzaSyB-63vPrdThhKuerbB2N_l7Kwwcxj6yUAc',
+    headers: {
+      'User-Agent':
+        'com.google.ios.youtube/21.38.3 (iPhone17,3; U; CPU iOS 26_2 like Mac OS X)',
+      'Content-Type': 'application/json',
+    },
+    client: {
+      clientName: 'IOS',
+      clientVersion: '21.38.3',
+      deviceMake: 'APPLE',
+      deviceModel: 'iPhone17,3',
+      osName: 'iPhone',
+      osVersion: '26.2.23C64',
       hl: 'ar',
     },
   },
@@ -394,71 +410,6 @@ const INNERTUBE_CLIENTS: {
       androidSdkVersion: 34,
       osName: 'Android',
       osVersion: '14',
-      hl: 'ar',
-    },
-  },
-  {
-    name: 'ANDROID',
-    key: 'AIzaSyA8eiZmM1FaDVjRy-df2KTyQ_vz_yYM39w',
-    headers: {
-      'User-Agent':
-        'com.google.android.youtube/20.10.38 (Linux; U; Android 14) gzip',
-      'Content-Type': 'application/json',
-    },
-    client: {
-      clientName: 'ANDROID',
-      clientVersion: '20.10.38',
-      androidSdkVersion: 34,
-      osName: 'Android',
-      osVersion: '14',
-      hl: 'ar',
-    },
-  },
-  {
-    name: 'IOS',
-    key: 'AIzaSyB-63vPrdThhKuerbB2N_l7Kwwcxj6yUAc',
-    headers: {
-      'User-Agent':
-        'com.google.ios.youtube/20.10.3 (iPhone17,3; U; CPU iOS 18_3_2 like Mac OS X)',
-      'Content-Type': 'application/json',
-    },
-    client: {
-      clientName: 'IOS',
-      clientVersion: '20.10.3',
-      deviceMake: 'APPLE',
-      deviceModel: 'iPhone17,3',
-      osName: 'iPhone',
-      osVersion: '18.3.2.22D86',
-      hl: 'ar',
-    },
-  },
-  {
-    name: 'TVHTML5',
-    key: 'AIzaSyAO_FJ2SlqU8Q4STEHLGCilw_Y9_11qcW8',
-    headers: {
-      // yt-dlp's cobalt UA — the TV app's own stack.
-      'User-Agent':
-        'Mozilla/5.0 (ChromiumStylePlatform) Cobalt/25.lts.30.1034943-gold (unlike Gecko), Unknown_TV_Unknown_0/Unknown (Unknown, Unknown)',
-      'Content-Type': 'application/json',
-    },
-    client: {
-      clientName: 'TVHTML5',
-      clientVersion: '7.20260707.07.00',
-      hl: 'ar',
-    },
-  },
-  {
-    name: 'MWEB',
-    key: 'AIzaSyAO_FJ2SlqU8Q4STEHLGCilw_Y9_11qcW8',
-    headers: {
-      'User-Agent':
-        'Mozilla/5.0 (iPhone; CPU iPhone OS 17_5 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.5 Mobile/15E148 Safari/604.1',
-      'Content-Type': 'application/json',
-      Origin: 'https://www.youtube.com',
-    },
-    client: {
-      clientName: 'MWEB',
-      clientVersion: '2.20241202.07.00',
       hl: 'ar',
     },
   },
@@ -604,43 +555,38 @@ const potToYtStream = (
 
 /**
  * v2.8.0 — the per-resolution LANE BUDGET. YouTube's extraction lanes
- * have wildly different costs, and the old single-flight order (mint →
- * pot server → tokenless) had two field-fatal flaws, both live-audited:
+ * have wildly different costs, and a failed lane re-burning its budget
+ * for every candidate video is pure waste: the budget object is created
+ * ONCE per resolveTmdb call and shared by every candidate, and a lane
+ * that failed flips its flag and is never re-burned within the same
+ * resolution.
  *
- *  • COST ORDER: the BotGuard mint (WebView solve + eval + a fresh-page
- *    retry — 25-100s) ran FIRST for every candidate video, so cheap
- *    lanes that answer in seconds never got a turn before the provider's
- *    wall-clock budget died. On this network the mint could not finish
- *    inside the fleet's 45s cap at all: the provider errored out and
- *    the episode dead-ended at "No qualities available" even though the
- *    correct upload was matched and sitting right there.
- *  • RE-BURN: with MAX_EMITTED=2 candidates, a failed lane chain ran
- *    AGAIN (same 25-100s) for the second candidate — pure waste: the
- *    mint's outcome is session-constant (same WebView, same page, same
- *    network), not per-video luck.
- *
- * The budget object is created ONCE per resolveTmdb call and shared by
- * every candidate: a lane that failed flips its flag and is never
- * re-burned within the same resolution.
- *
- * v4.0.1 — THE WATCH PAGE LEADS («الجلب الطبيعي التقليدي»): one browser-
- * shaped GET, the page's own player response, cipher + n solved natively
- * (./ytWatch.ts + ./ytEjs.ts) — proven live end-to-end (watch page →
- * decipher → n-solve → HTTP 206 googlevideo bytes). Then the primed
- * tokenless ladder (v4.0.0's session), then the optional pot server.
- * The MIRROR lane is dead (v4.0.0's live sweep) and the BotGuard MINT is
- * retired — the directive: fetch like a browser, no PO-token machine,
- * no WebView anywhere in the wave.
+ * v4.1.0 — FOUR lanes, CHEAP-FIRST (the re-audited order):
+ *   1. the NATIVE BATTERY (ANDROID → IOS → ANDROID_VR, ~1s per client,
+ *      plain URLs, no cipher, no token) — the happy path for every
+ *      unflagged upload;
+ *   2. the TRADITIONAL WATCH PAGE (cipher + n solved natively —
+ *      ./ytWatch.ts, proven end-to-end with HTTP 206 googlevideo bytes);
+ *   3. the ON-DEVICE PO-TOKEN MINT (revived + fixed — ./youtubePot.ts:
+ *      mint in the hidden WebView, replay natively through the live
+ *      clients). This is the lane for the GVS-flagged class — official
+ *      full-episode uploads that answer OK-but-no-streams to every
+ *      tokenless call (the ورود/أهل الراية field reports);
+ *   4. the self-hosted pot server (instant null when unconfigured).
  */
 export interface YtLaneBudget {
+  /** v4.1.0 — the fast native ANDROID/IOS/ANDROID_VR battery. */
+  allowNative: boolean;
   /** v4.0.1 — the traditional watch-page lane. */
   allowWatch: boolean;
-  allowTokenless: boolean;
+  /** v4.1.0 — the revived on-device BotGuard mint + native replay. */
+  allowMint: boolean;
   allowPotServer: boolean;
 }
 export const newYtLaneBudget = (): YtLaneBudget => ({
+  allowNative: true,
   allowWatch: true,
-  allowTokenless: true,
+  allowMint: true,
   allowPotServer: true,
 });
 
@@ -649,23 +595,26 @@ export const newYtLaneBudget = (): YtLaneBudget => ({
  * `lanes` is the shared per-resolution budget (see YtLaneBudget) —
  * pass the object returned by newYtLaneBudget() and keep the reference
  * across the candidate loop; failed lanes disable themselves inside it.
- *
- * v4.0.1 — THREE lanes: the WATCH PAGE first (the traditional fetch the
- * user directed, deciphered natively), the primed tokenless ladder
- * second, the optional pot server last. The mirror lane is gone
- * (v4.0.0's live sweep: every public instance 403/dead) and so is the
- * BotGuard mint (the directive's «بدون تعقيد و بدون ويب فيو» — it never
- * once produced a playable stream in any field report).
  */
 export const extractYouTubeStream = async (
   videoId: string,
   lanes: YtLaneBudget = newYtLaneBudget(),
 ): Promise<YtStream | null> => {
-  // Lane 1 (v4.0.1) — THE TRADITIONAL WATCH PAGE: one browser-shaped
+  // Lane 1 (v4.1.0) — THE NATIVE BATTERY: ANDROID → IOS → ANDROID_VR,
+  // one fast pass that collects the HLS master AND the muxed rungs. On
+  // a clean network this is the whole story (~2s, no cipher, no token).
+  if (lanes.allowNative) {
+    const native = await extractYouTubeStreamNativeBattery(videoId);
+    if (native) {
+      // v3.9.1 — solve any n-challenges the answered URLs carry (the
+      // android-family URLs usually carry none; the solver no-ops).
+      return await solveStreamNChallenges(native);
+    }
+    lanes.allowNative = false;
+  }
+  // Lane 2 (v4.0.1) — THE TRADITIONAL WATCH PAGE: one browser-shaped
   // GET, the page's own ytInitialPlayerResponse, cipher + n solved
-  // natively (./ytWatch.ts). Proven live end-to-end: decipher → solve →
-  // real googlevideo bytes. On the phone's mobile network (where the
-  // user's own browser plays these uploads) this is the lane that wins.
+  // natively (./ytWatch.ts).
   if (lanes.allowWatch) {
     const watchStreams = await resolveYouTubeViaWatchPage(videoId);
     if (watchStreams?.length) {
@@ -680,23 +629,20 @@ export const extractYouTubeStream = async (
     }
     lanes.allowWatch = false;
   }
-  // Lane 2 — the primed, browser-faithful tokenless call (v4.0.0): no
-  // token, no WebView, no mirror. On a lenient network this alone
-  // answers; on a gated one it fails fast (≤8s per client, hard
-  // verdicts in ~1s) and hands the wall clock to the pot server.
-  if (lanes.allowTokenless) {
-    const tokenless = await extractYouTubeStreamTokenless(videoId);
-    // v3.9.1 — solve the n-challenges on whatever URLs this lane answered
-    // with (web-family client URLs carry them even on OK playability):
-    // an unsolved n throttles the very playback the link promises. No
-    // WebView page live → the solver no-ops and the URLs pass as-is.
-    const solvedTokenless = tokenless
-      ? await solveStreamNChallenges(tokenless)
-      : null;
-    if (solvedTokenless) return solvedTokenless;
-    lanes.allowTokenless = false;
+  // Lane 3 (v4.1.0) — THE ON-DEVICE MINT: BotGuard attestation in the
+  // hidden youtube.com WebView, then the token replayed NATIVALLY
+  // through the live clients (IOS → ANDROID → ANDROID_VR). This is the
+  // lane that answers the GVS-flagged official uploads — the exact
+  // content class the user's field reports are about.
+  if (lanes.allowMint) {
+    const minted = await resolveYouTubeStreamOnDevice(videoId);
+    if (minted) {
+      const mapped = potToYtStream(minted);
+      if (mapped) return mapped;
+    }
+    lanes.allowMint = false;
   }
-  // Lane 2 — the self-hosted bgutil pot server (instant null when
+  // Lane 4 — the self-hosted bgutil pot server (instant null when
   // unconfigured; fast + reliable when the user runs one).
   if (lanes.allowPotServer) {
     // v3.7.1 — the pot server is the ONE lane that fixes YouTube natively
@@ -706,12 +652,9 @@ export const extractYouTubeStream = async (
     potServerDiagnostic = 'unconfigured';
     try {
       const pot = await resolveYouTubeStreamViaPotServer(videoId);
-      const mapped = pot ? potToYtStream(pot, pot.poToken) : null;
+      const mapped = pot ? potToYtStream(pot) : null;
       if (mapped) {
         potServerDiagnostic = 'ok';
-        // v3.9.1 — the server-minted token arms the player call, but the
-        // returned URLs still carry n-challenges: solve them through the
-        // same WebView machinery when a page is live.
         return await solveStreamNChallenges(mapped);
       }
       potServerDiagnostic = pot ? 'no-stream' : 'unconfigured';
@@ -724,14 +667,14 @@ export const extractYouTubeStream = async (
 };
 
 /**
- * v4.0.0 — THE TRADITIONAL FETCH itself. Each client's verdict is
- * APPENDED to a list (the v3.x single-string register kept only the LAST
- * client's verdict — the ورود report hid five refusals behind MWEB's
- * alone). The WEB client speaks through the primed session: today's
- * clientVersion, the page's visitorData in the context AND the
- * X-Goog-Visitor-Id header, and the cookie jar's cookies (the homepage
- * GET persisted them — http() attaches them on same-host requests
- * automatically). That is the full signed-out browser contract.
+ * v4.1.0 — THE NATIVE BATTERY (the old tokenless ladder, rebuilt on the
+ * live clients). Each client's verdict is APPENDED to a list so a field
+ * report sees every refusal, never just the last one. The battery
+ * COLLECTS across clients instead of returning the first answer: ANDROID
+ * hands the muxed rungs, IOS hands the HLS master, and the stream the
+ * caller receives carries both (the quality drawer lists the rungs, the
+ * player auto-ladders the HLS). It stops early only once BOTH shapes are
+ * in hand.
  */
 let tokenlessDiagnostic: string | null = null;
 const tokenlessVerdicts: string[] = [];
@@ -740,41 +683,48 @@ let potServerDiagnostic: string | null = null;
 
 export const getPotServerDiagnostic = (): string | null => potServerDiagnostic;
 
-const extractYouTubeStreamTokenless = async (
+/**
+ * v4.1.0 — every lane's latest verdict in one object, for the sandbox
+ * regression scripts (scripts/test-youtube-v401.ts) and any future field
+ * report: the trace object proper is only written by resolveTmdb, so a
+ * direct extractYouTubeStream call needs this reader.
+ */
+export const getYoutubeLaneDiagnostics = (): {
+  battery: string | null;
+  watch: string | null;
+  mint: string | null;
+  potServer: string | null;
+} => ({
+  battery: tokenlessDiagnostic,
+  watch: getWatchDiagnostic(),
+  mint: getYouTubeMintDiagnostic(),
+  potServer: potServerDiagnostic,
+});
+
+const extractYouTubeStreamNativeBattery = async (
   videoId: string,
 ): Promise<YtStream | null> => {
   tokenlessVerdicts.length = 0;
   tokenlessDiagnostic = null;
-  const session = await primeYoutubeSession();
+  let hlsUrl: string | undefined;
+  const muxed: { url: string; itag?: number; mimeType?: string; qualityLabel?: string }[] = [];
   for (const c of INNERTUBE_CLIENTS) {
     try {
-      const client = { ...c.client };
-      const headers = { ...c.headers };
-      if (c.web && session) {
-        // The primed session: today's clientVersion from the page's own
-        // ytcfg, its visitorData riding both the context and the header
-        // (the exact pair a signed-out browser sends).
-        if (session.clientVersion) client.clientVersion = session.clientVersion;
-        if (session.visitorData) {
-          client.visitorData = session.visitorData;
-          headers['X-Goog-Visitor-Id'] = session.visitorData;
-        }
-      }
       const res = await http(
         `${PLAYER_ENDPOINT}?key=${c.key}&prettyPrint=false`,
         {
           method: 'POST',
-          headers,
+          headers: { ...c.headers },
           referer: `https://www.youtube.com/watch?v=${videoId}`,
           body: JSON.stringify({
             videoId,
             contentCheckOk: true,
             racyCheckOk: true,
-            context: { client },
+            context: { client: { ...c.client } },
           }),
-          // v2.8.0 — 8s per client (was 12): the lane's job is to be
-          // CHEAP; a hard answer (LOGIN_REQUIRED/ERROR) arrives in
-          // ~1s, and a hung client must not eat the mint's budget.
+          // v2.8.0 — 8s per client: the lane's job is to be CHEAP; a hard
+          // answer (LOGIN_REQUIRED/ERROR) arrives in ~1s, and a hung
+          // client must not eat the mint lane's budget.
           timeoutMs: 8_000,
         },
       );
@@ -795,26 +745,39 @@ const extractYouTubeStreamTokenless = async (
         );
         continue;
       }
-      const hlsUrl = data.streamingData?.hlsManifestUrl || undefined;
+      if (!hlsUrl && data.streamingData?.hlsManifestUrl) {
+        hlsUrl = data.streamingData.hlsManifestUrl;
+        tokenlessVerdicts.push(`hls@${c.name}`);
+      }
       // Muxed (audio+video) progressive formats only — adaptiveFormats
       // are video-only streams react-native-video cannot play alone.
-      const muxed = (data.streamingData?.formats ?? []).filter(
-        (f) => f.url && (f.mimeType ?? '').startsWith('video/mp4'),
-      );
-      // The HLS manifest alone is a valid answer: YouTube's own PO-token
-      // policy gates HTTPS/DASH but leaves HLS merely «recommended» —
-      // and the hlsManifestUrl carries the whole adaptive ladder.
-      if (hlsUrl || muxed.length) {
-        tokenlessDiagnostic = `ok@${c.name}`;
-        return formatsToYtStream(
-          hlsUrl,
-          muxed as { url: string; itag?: number; mimeType?: string; qualityLabel?: string }[],
-        );
+      for (const f of data.streamingData?.formats ?? []) {
+        if (
+          f.url &&
+          (f.mimeType ?? '').startsWith('video/mp4') &&
+          !muxed.some((m) => m.itag === f.itag)
+        ) {
+          muxed.push({
+            url: f.url,
+            itag: f.itag,
+            mimeType: f.mimeType,
+            qualityLabel: f.qualityLabel,
+          });
+        }
       }
-      tokenlessVerdicts.push(`ok-no-streams@${c.name}`);
+      if (hlsUrl && muxed.length) break; // both shapes in hand — done
+      if (!hlsUrl && !muxed.length) {
+        tokenlessVerdicts.push(`ok-no-streams@${c.name}`);
+      }
     } catch {
       tokenlessVerdicts.push(`net@${c.name}`);
     }
+  }
+  if (hlsUrl || muxed.length) {
+    tokenlessDiagnostic = `ok@${
+      hlsUrl && muxed.length ? 'hls+muxed' : hlsUrl ? 'hls' : 'muxed'
+    }`;
+    return formatsToYtStream(hlsUrl, muxed);
   }
   tokenlessDiagnostic =
     tokenlessVerdicts.join('|').slice(0, 240) || 'no-client-answered';
@@ -869,8 +832,12 @@ export interface YoutubeTrace {
    * The primary lane's verdict leads the report.
    */
   watch: string | null;
-  /** The primed tokenless ladder's per-client verdict list. */
+  /** v4.1.0 — the native battery's per-client verdict list (ANDROID/IOS/
+   * ANDROID_VR — the live clients; the tokenless ladder of record). */
   tokenless: string | null;
+  /** v4.1.0 — the revived on-device mint lane's verdict (`ok:IOS+hls`,
+   * `webview-not-live`, `cooldown`, `minted replay:…`). */
+  mint?: string | null;
   /** v3.7.1 — the self-hosted PO-token server verdict. */
   potServer?: string | null;
   /**
@@ -963,6 +930,7 @@ export const youtubeProvider: TmdbDirectProvider = {
       extractOk: 0,
       watch: null,
       tokenless: null,
+      mint: null,
     };
     lastYoutubeTrace = trace;
     const isTv =
@@ -1130,14 +1098,13 @@ export const youtubeProvider: TmdbDirectProvider = {
         // the shared lane budget: only not-yet-failed lanes re-run).
         trace.extractTried += 1;
         const stream = await extractYouTubeStream(video.videoId, lanes);
-        // v4.0.1 — the trace keeps the lanes' HONEST verdicts, never
-        // overwritten: the watch lane's own diagnostic and the per-client
-        // tokenless list are what the next report carries. (v3.x's
-        // hardGateStreak inference that relabeled the mint 'sign-in-wall'
-        // is gone; with the mint itself retired, the lane budget makes
-        // the walk cheap and the wall clock is the only stop.)
+        // v4.1.0 — the trace keeps the lanes' HONEST verdicts, never
+        // overwritten: the watch lane's own diagnostic, the native
+        // battery's per-client list, the mint lane's verdict and the pot
+        // server's state are what the next report carries.
         trace.watch = getWatchDiagnostic();
         trace.tokenless = tokenlessDiagnostic;
+        trace.mint = getYouTubeMintDiagnostic();
         trace.potServer = potServerDiagnostic;
         // v3.9.1 — the n-solve verdict rides the trace (the solver no-ops
         // silently when there is nothing to solve; this is the line that

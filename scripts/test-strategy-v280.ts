@@ -309,14 +309,15 @@ async function main() {
   /* ------------------------------ 6. YouTube lane budget */
   console.log('\n--- 6. YOUTUBE LANE BUDGET ---');
   const deadBudget = newYtLaneBudget();
-  deadBudget.allowTokenless = false;
+  deadBudget.allowNative = false;
+  deadBudget.allowWatch = false;
   deadBudget.allowPotServer = false;
   deadBudget.allowMint = false;
   const t0 = Date.now();
   expect('failed lanes return null instantly', await extractYouTubeStream('dQw4w9WgXcQ', deadBudget), null);
   expect('no lane re-burned (fast null)', Date.now() - t0 < 250, true);
   const fresh = newYtLaneBudget();
-  expect('fresh budget armed', fresh.allowTokenless && fresh.allowPotServer && fresh.allowMint, true);
+  expect('fresh budget armed', fresh.allowNative && fresh.allowWatch && fresh.allowPotServer && fresh.allowMint, true);
 
   /* --------------------------- 7. watch-party tokenized TTL */
   console.log('\n--- 7. WATCH-PARTY TOKENIZED-URI TTL ---');
