@@ -396,7 +396,10 @@ const main = async (): Promise<void> => {
   ok('@ReactMethod fun related( exists', /fun related\(/.test(kt));
   ok('search runs SearchInfo on the worker thread', /SearchInfo\.getInfo/.test(kt));
   ok('trending reads the Trending kiosk', /KioskInfo\.getInfo\(\s*ServiceList\.YouTube,\s*"Trending"/.test(kt));
-  ok('related uses RelatedStreamInfo', /RelatedStreamInfo/.test(kt));
+  // 0.27.1 has no RelatedStreamInfo class — related items live on the
+  // full StreamInfo, exactly how the NewPipe app lists them.
+  ok('related resolves through StreamInfo.getInfo', /StreamInfo\.getInfo\(\s*ServiceList\.YouTube,/.test(kt));
+  ok('thumbnails come from the 0.27.x Images list', /item\.thumbnails\.maxByOrNull/.test(kt));
   ok('rows normalize to raw videoIds', /getStreamLHFactory\(\)\.fromUrl/.test(kt));
   ok('only StreamInfoItem rows map', /is StreamInfoItem/.test(kt));
   ok('every discovery method stays off the JS thread', (kt.match(/Thread\s*\{/g) ?? []).length >= 4);

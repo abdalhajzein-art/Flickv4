@@ -17,6 +17,7 @@ import org.schabi.newpipe.extractor.kiosk.KioskInfo
 import org.schabi.newpipe.extractor.localization.ContentCountry
 import org.schabi.newpipe.extractor.localization.Localization
 import org.schabi.newpipe.extractor.search.SearchInfo
+import org.schabi.newpipe.extractor.stream.StreamInfo
 import org.schabi.newpipe.extractor.stream.StreamInfoItem
 import org.schabi.newpipe.extractor.stream.StreamType
 
@@ -127,7 +128,10 @@ class NewPipeStreamModule(reactContext: ReactApplicationContext) :
             row.putString("title", item.name ?: "")
             row.putString("channel", item.uploaderName ?: "")
             row.putDouble("durationSec", item.duration.toDouble())
-            row.putString("thumbnailUrl", item.thumbnailUrl ?: "")
+            // 0.27.x dropped the single-URL thumbnail getter — pick the
+            // tallest of the item's Images for the card art.
+            val thumb = item.thumbnails.maxByOrNull { it.height }?.url
+            row.putString("thumbnailUrl", thumb ?: "")
             if (item.viewCount >= 0) row.putDouble("viewCount", item.viewCount.toDouble())
             row.putBoolean("live", item.streamType == StreamType.LIVE_STREAM)
             row
@@ -204,10 +208,14 @@ class NewPipeStreamModule(reactContext: ReactApplicationContext) :
                     promise.reject("EINVAL", "invalid YouTube video id")
                     return@Thread
                 }
-                val link = ServiceList.YouTube.getStreamLHFactory()
-                    .fromUrl("https://www.youtube.com/watch?v=$clean")
-                val info = org.schabi.newpipe.extractor.stream.RelatedStreamInfo
-                    .getInfo(ServiceList.YouTube, link)
+                // The library has no dedicated "related" endpoint: a full
+                // StreamInfo (same object extractStreams builds) carries the
+                // recommendations — the exact call the NewPipe app itself
+                // uses to list them under the video.
+                val info = StreamInfo.getInfo(
+                    ServiceList.YouTube,
+                    "https://www.youtube.com/watch?v=$clean"
+                )
                 promise.resolve(itemsToArray(info.relatedItems))
             } catch (t: Throwable) {
                 Log.w(TAG, "related failed: ${t.message}")
