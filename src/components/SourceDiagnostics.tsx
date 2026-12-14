@@ -8,6 +8,7 @@ import { Pressable } from '@/components/ui/pressable';
 import { t } from '@/src/i18n';
 import { providerDisplayName } from '@/src/providers/strategy';
 import { getYoutubeTrace } from '@/src/providers/arabic/youtube';
+import { getYoutubeNativeTrace } from '@/src/providers/arabic/youtubeNative';
 import { getArabseedTrace } from '@/src/providers/arabic/arabseed';
 import { getOpenHostDiagnostics } from '@/src/providers/arabic/openHosts';
 import type { ProviderProgress } from '@/src/providers/registry';
@@ -37,6 +38,10 @@ export const SourceDiagnostics = ({
   context,
 }: SourceDiagnosticsProps) => {
   const trace = getYoutubeTrace();
+  // v4.4.0 — the native resolver's lane verdicts (NewPipe / Invidious /
+  // Piped / potServer / innertube / on-device mint), for "which lane
+  // refused this time" in one pasted line.
+  const nativeTrace = getYoutubeNativeTrace();
   // v3.7.8 — the عرب سيد lane's own counters (search / match / watch /
   // links + WHICH host answered): «عرب سيد: 0» was the whole story in the
   // ليل report while the same chain answers 2 links from other networks —
@@ -79,7 +84,7 @@ export const SourceDiagnostics = ({
 
   const youtubeLine = useMemo(() => {
     if (!trace) return t('src.diag.youtubeless');
-    if (trace.mode === 'official-embed') {
+    if (trace.mode === 'native-stream') {
       if (trace.results === 0) return t('src.diag.empty');
       return t('src.diag.embedStats', {
         results: trace.results,
@@ -99,13 +104,12 @@ export const SourceDiagnostics = ({
     });
   }, [trace]);
 
-  // v4.2.0 — in official-embed mode the ONLY diagnostic verdict is
-  // the strategy itself: no watch page, no PO-token mint, no /player
-  // ladder. Legacy traces (from historical scripts) keep their old
-  // watch/mint/tokenless lines below.
-  const embedLine = useMemo(
+  // v4.3.0 — in native-stream mode the provider emits a video identity;
+  // playback resolves it to a real HTTP(S) stream through bounded native
+  // lanes. Legacy extraction traces keep their old watch/mint lines below.
+  const nativeStreamLine = useMemo(
     () =>
-      trace?.mode === 'official-embed' ? t('src.diag.embedMode') : null,
+      trace?.mode === 'native-stream' ? t('src.diag.embedMode') : null,
     [trace],
   );
 
@@ -166,11 +170,11 @@ export const SourceDiagnostics = ({
         ? `youtube.names: ${trace.names.join(' | ')}`
         : 'youtube: not run',
       trace ? `youtube.queries: ${trace.queries.join(' | ')}` : null,
-      trace && trace.mode === 'official-embed'
-        ? `youtube.mode: official-iframe (search → match → play, no stream extraction)`
+      trace && trace.mode === 'native-stream'
+        ? `youtube.mode: native-http (search → match → direct HLS/MP4 resolver)`
         : null,
-      trace && trace.mode === 'official-embed'
-        ? `youtube.results=${trace.results} matched=${trace.matched} embeds=${trace.embeds}`
+      trace && trace.mode === 'native-stream'
+        ? `youtube.results=${trace.results} matched=${trace.matched} identities=${trace.embeds}`
         : trace
           ? `youtube.results=${trace.results} matched=${trace.matched} extracted=${trace.extractOk}/${trace.extractTried}`
           : null,
@@ -198,8 +202,15 @@ export const SourceDiagnostics = ({
       trace?.potServer ? `youtube.potServer: ${trace.potServer}` : null,
       trace?.nsig ? `youtube.nsig: ${trace.nsig}` : null,
       trace?.tokenless ? `youtube.tokenless: ${trace.tokenless}` : null,
+      nativeTrace
+        ? `youtube.native (v4.4.0 lanes): ${Object.entries(
+            nativeTrace.lanes,
+          )
+            .map(([lane, verdict]) => `${lane}=${verdict}`)
+            .join(' ')}${nativeTrace.best ? ` best=${nativeTrace.best}` : ''}`
+        : null,
       trace &&
-      trace.mode !== 'official-embed' &&
+      trace.mode !== 'native-stream' &&
       trace.extractOk === 0 &&
       (/LOGIN_REQUIRED/.test(trace.tokenless ?? '') ||
         trace.watch === 'login-required')
@@ -239,9 +250,9 @@ export const SourceDiagnostics = ({
         <Text size="xs" className="text-muted-foreground">
           {youtubeLine}
         </Text>
-        {embedLine ? (
+        {nativeStreamLine ? (
           <Text size="xs" className="text-muted-foreground">
-            {embedLine}
+            {nativeStreamLine}
           </Text>
         ) : null}
         {arabseedLine ? (

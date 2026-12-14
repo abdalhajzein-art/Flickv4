@@ -252,6 +252,11 @@ dependencies {
     // The version of react-native is set by the React Native Gradle Plugin
     implementation("com.facebook.react:react-android")
 
+    // v4.4.0 — YouTube via NewPipeExtractor (GPL-3.0, same license as this
+    // app): the library's own Java solver stack turns a gate-approved
+    // videoId into direct muxed MP4 / HLS URLs. No playback WebView.
+    implementation("com.github.TeamNewPipe:NewPipeExtractor:v0.27.1")
+
     def isGifEnabled = (findProperty('expo.gif.enabled') ?: "") == "true";
     def isWebpEnabled = (findProperty('expo.webp.enabled') ?: "") == "true";
     def isWebpAnimatedEnabled = (findProperty('expo.webp.animated') ?: "") == "true";

@@ -149,10 +149,10 @@ export interface ProbeVerdict {
 export const probeLinkDetailed = (link: ExtractorLink): Promise<ProbeVerdict> =>
   new Promise((resolve) => {
     const { url } = link;
-    // v4.2.0 — official YouTube embeds are identities, not media files:
-    // there is nothing to range-probe. Their readiness is reported by the
-    // IFrame API (onReady/onError) inside PlayerCore. Local/offline files
-    // keep their existing "already healthy" shortcut.
+    // v4.3.0 — YouTube identities are not media files: there is nothing
+    // to range-probe. PlayerCore resolves them to a real HTTP(S) URL and
+    // reports readiness through ExoPlayer's own onLoad/onError events.
+    // Local/offline files keep their existing "already healthy" shortcut.
     if (link.type === 'youtube' || !/^https?:\/\//i.test(url)) {
       resolve({ ok: true, reason: 'ok' });
       return;

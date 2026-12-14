@@ -82,7 +82,7 @@ import {
   partyContentFromItem,
 } from '@/src/party/content';
 import { restoreOrientationThen } from '@/src/utils/orientation';
-import { isYoutubeEmbedUri } from '@/src/utils/youtubeVideoId';
+import { isYoutubeIdentityUri } from '@/src/utils/youtubeVideoId';
 import { useFullscreenOrientation } from '@/src/hooks/useFullscreenOrientation';
 
 export const PlayerScreen = ({
@@ -228,9 +228,9 @@ export const PlayerScreen = ({
   const publishHostSource = useCallback(
     (url: string, kind?: 'hls' | 'file', sourceId?: string) => {
       if (role !== 'host') return;
-      // v4.2.0 — direct media URLs OR the tiny official-YouTube identity.
-      // Never a watch/embed PAGE URL (the room shares the videoId only).
-      if (!/^https?:\/\//i.test(url) && !isYoutubeEmbedUri(url)) return;
+      // v4.3.0 — direct media URLs OR the tiny YouTube identity. The
+      // room shares only the videoId; each device resolves its own URL.
+      if (!/^https?:\/\//i.test(url) && !isYoutubeIdentityUri(url)) return;
       send({
         type: 'source',
         uri: url.slice(0, PARTY_URI_MAX),
@@ -604,8 +604,8 @@ export const PlayerScreen = ({
   // answered 4xx/5xx in ~1s instead of stalling the player for many
   // seconds per hop) and a re-entrancy guard stops overlapping walks.
   //
-  // v4.2.0 — YouTube rescue: when the walk exhausts every site link, the
-  // screen does NOT despair yet. One search/match pass emits official-embed
+  // v4.3.0 — YouTube rescue: when the walk exhausts every site link, the
+  // screen does NOT despair yet. One search/match pass emits native-stream
   // identities; rescued links join the walk as first-class candidates, so
   // a refused upload also walks to its matched sibling. No /player call.
   //
@@ -693,10 +693,10 @@ export const PlayerScreen = ({
       if (failingOverRef.current) return;
 
       // LAW 1 — the same-link reconnect, before any server flip.
-      // v4.2.0: an official-embed error is DEFINITIVE (the IFrame API
-      // itself refused the upload). A health probe of a video identity
-      // always answers "ok", so reconnecting it would burn one retry on
-      // the same refused upload — walk to the next candidate instead.
+      // v4.3.0: PlayerCore already tried every native resolver lane for
+      // this identity. A health probe of a video identity always answers
+      // "ok", so reconnecting it would burn one retry on the same dead
+      // upload — walk to the next candidate instead.
       const link = activeLinkRef.current;
       const uri =
         source && typeof source.uri === 'string' ? source.uri : null;
@@ -875,8 +875,8 @@ export const PlayerScreen = ({
         link: auto,
       });
     }
-    // v4.2.0 — every official YouTube upload is its own row (same video,
-    // different channel/copy). YouTube owns the quality ladder internally.
+    // v4.3.0 — every matched YouTube upload is its own row (same video,
+    // different channel/copy). The native resolver supplies the ladder.
     for (const link of providerLinksState.links) {
       if (link.type !== 'youtube') continue;
       out.push({

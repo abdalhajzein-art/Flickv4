@@ -41,6 +41,12 @@
  *
  * Nothing here ever renders a WebView to the user — playback stays in
  * the native player, watch-party sync and PiP untouched.
+ *
+ * v4.3.0 note: `youtubeNative.ts` uses ONLY the self-hosted pot-server
+ * replay helper from this module as an optional bounded fallback. The
+ * hidden youtube.com mint WebView below is an ATTESTATION/eval proxy, not
+ * a playback surface, and is NOT mounted inside PlayerCore. Public
+ * Invidious/Piped native HTTP resolvers run first.
  */
 
 import { solveCloudflare, webviewEval } from '../cloudflare';

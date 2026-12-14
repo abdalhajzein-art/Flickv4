@@ -124,8 +124,8 @@ export const pinPreferredOrder = (
   const rest: ExtractorLink[] = [];
   const youtube: ExtractorLink[] = [];
   for (const link of links) {
-    // v4.2.0 — the user's Arabic order is absolute: an official YouTube
-    // identity is the LAST surface even when a previous episode pinned
+    // v4.3.0 — the user's Arabic order is absolute: a YouTube identity
+    // is the LAST source even when a previous episode pinned
     // `youtube` as this show's sticky source. Native direct files from
     // عرب سيد / Dailymotion always get first refusal.
     if (link.type === 'youtube') youtube.push(link);

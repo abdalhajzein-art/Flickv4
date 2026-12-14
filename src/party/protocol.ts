@@ -7,7 +7,7 @@
 
 import { t } from '@/src/i18n';
 import { sha256 } from '@noble/hashes/sha2.js';
-import { isYoutubeEmbedUri } from '@/src/utils/youtubeVideoId';
+import { isYoutubeIdentityUri } from '@/src/utils/youtubeVideoId';
 
 /** Stream URLs (signed m3u8s) are often far longer than a typical page link. */
 export const PARTY_URI_MAX = 8192;
@@ -22,10 +22,10 @@ const STREAM_URI_RE =
   /\.(m3u8|mp4|webm|mkv)(\?|#|$)|(mpegurl|\/playlist|\/manifest|\/hls)(\/|\?|#|$)/i;
 
 export const isPartyStreamUri = (uri: string): boolean =>
-  // v4.2.0 — a YouTube video identity is a legitimate room source: it is
-  // tiny, IP-independent and guarantees every member plays the SAME upload.
-  // `kind` stays 'file' for wire compatibility; PlayerCore detects the URI.
-  isYoutubeEmbedUri(uri) ||
+  // v4.3.0 — a YouTube video identity is a legitimate room source: it is
+  // tiny, IP-independent and guarantees every member plays the SAME upload
+  // while resolving their own direct URL. `kind` stays 'file' on the wire.
+  isYoutubeIdentityUri(uri) ||
   (/^https?:\/\//i.test(uri) && STREAM_URI_RE.test(uri));
 
 export const partySourceKind = (uri: string): 'hls' | 'file' =>

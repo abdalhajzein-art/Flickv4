@@ -34,10 +34,6 @@ import { Center } from '@/components/ui/center';
 import { Spinner } from '@/components/ui/spinner';
 import { Text } from '@/components/ui/text';
 import { PlayerControls } from '@/src/components/player/PlayerControls';
-import {
-  YoutubeEmbedSurface,
-  type YoutubeEmbedHandle,
-} from '@/src/components/player/YoutubeEmbedSurface';
 import { PlayerEpisodeDrawer } from '@/src/components/player/PlayerEpisodeDrawer';
 import { PartyLobbyModal } from '@/src/components/party/PartyLobbyModal';
 import { PlayerChatDrawer } from '@/src/components/party/PlayerChatDrawer';
@@ -90,9 +86,14 @@ import type { ExtractorLink } from '@/src/providers/types';
 import type { WyzieSubtitle } from '@/src/services/WyzieService';
 import { writeNativeVttCache } from '@/src/utils/nativeSubtitleCache';
 import {
-  isYoutubeEmbedUri,
+  isYoutubeIdentityUri,
   youtubeVideoIdOf,
 } from '@/src/utils/youtubeVideoId';
+import {
+  reportYoutubeNativeStreamFailure,
+  resolveYoutubeNativeStreamsWithMint,
+  type NativeYoutubeStream,
+} from '@/src/providers/arabic/youtubeNative';
 import { WyzieService } from '@/src/services/WyzieService';
 import type { LocalDownloadedSubtitle } from '@/src/services/DownloadService';
 import type { Episode, MediaItem } from '@/src/types';
@@ -437,43 +438,62 @@ export const PlayerCore = ({
   } = useDevicePlaybackLevels();
   const { aspect, setAspect } = useVideoAspect();
 
-  // HLS-variant state. The master URI is captured once from the initial
-  // `source` prop so quality swaps can always jump back to Auto.
-  // v4.2.0 — the SAME source object also carries a `flick-youtube://` video
-  // identity; that branch renders the official embed instead of <Video>.
+  // HLS-variant state. `masterUri` is the ROOM/ENGINE identity: for
+  // YouTube it stays the tiny `flick-youtube://watch/<videoId>` URI that
+  // the host publishes to guests. `playbackUri` is what ExoPlayer really
+  // receives — a real HTTP(S) HLS/MP4 URL resolved from that identity.
+  // v4.3.0: there is exactly ONE playback surface, no IFrame/WebView.
   const sourceObj = typeof source === 'object' && source ? source : null;
   const masterUri = typeof sourceObj?.uri === 'string' ? sourceObj.uri : null;
-  const isHls =
-    !!masterUri && (sourceObj?.type === 'm3u8' || masterUri.includes('.m3u8'));
-  const isYoutubeEmbed = isYoutubeEmbedUri(masterUri);
-  const youtubeVideoId = isYoutubeEmbed
+  const isYoutubeIdentity = isYoutubeIdentityUri(masterUri);
+  const youtubeVideoId = isYoutubeIdentity
     ? youtubeVideoIdOf(masterUri ?? '')
     : null;
+  const [nativeYoutubeStreams, setNativeYoutubeStreams] = useState<
+    NativeYoutubeStream[]
+  >([]);
+  const [nativeYoutubeIndex, setNativeYoutubeIndex] = useState(0);
+  const [youtubeResolveFailed, setYoutubeResolveFailed] = useState(false);
+  const nativeYoutubeStream = isYoutubeIdentity
+    ? nativeYoutubeStreams[nativeYoutubeIndex] ?? null
+    : null;
+  const playbackUri = isYoutubeIdentity
+    ? nativeYoutubeStream?.url ?? null
+    : masterUri;
+  const isHls =
+    !!playbackUri &&
+    (nativeYoutubeStream?.type === 'hls' ||
+      sourceObj?.type === 'm3u8' ||
+      playbackUri.includes('.m3u8'));
 
   const videoRef = useRef<VideoRef>(null);
-  const youtubeRef = useRef<YoutubeEmbedHandle | null>(null);
   const isTVShow = item.media_type === 'tv';
   // v3.9.1 — the playhead mirror (see the prop doc). REF-BACKED so the
   // callback identity never re-renders this component: the 1 Hz interval
   // below reads it fresh each tick.
   const onPlayheadRef = useRef(onPlayhead);
   onPlayheadRef.current = onPlayhead;
+  /** Stable refs so the native resolver / watchdog never re-run on a new
+   *  callback identity from the parent screen. */
+  const onPlaybackFailedRef = useRef(onPlaybackFailed);
+  onPlaybackFailedRef.current = onPlaybackFailed;
+  const playbackFailureHandlerRef = useRef<
+    (seconds: number, reason: string) => void
+  >(() => {});
   /**
-   * v4.2.0 — ONE seek contract for both playback surfaces. Every resume,
-   * scrub, guest-clock correction and host control message lands here;
-   * neither the callers nor the watch-party protocol know which surface
-   * is mounted.
+   * v4.3.0 — ONE seek contract. Every resume, scrub, guest-clock
+   * correction and host control message lands on the SAME native
+   * ExoPlayer instance, so the room clock is driven by real progress
+   * events rather than a second player's poll.
    */
-  const seekTo = useCallback(
-    (seconds: number) => {
-      if (isYoutubeEmbed) youtubeRef.current?.seekTo(seconds);
-      else videoRef.current?.seek(seconds);
-    },
-    [isYoutubeEmbed],
-  );
-  // Android PiP belongs to the native ExoPlayer surface. The official
-  // YouTube IFrame player cannot be mirrored into that window.
-  const pipSupported = !isYoutubeEmbed && isPipSupported();
+  const seekTo = useCallback((seconds: number) => {
+    videoRef.current?.seek(seconds);
+  }, []);
+  // Android PiP belongs to the same native ExoPlayer surface — a direct
+  // YouTube stream can be mirrored into that window normally. Hide the
+  // button while an identity is still resolving into that stream.
+  const pipSupported =
+    (!isYoutubeIdentity || !!nativeYoutubeStream) && isPipSupported();
   const enterPip = useCallback(() => {
     videoRef.current?.enterPictureInPicture();
   }, []);
@@ -577,10 +597,9 @@ export const PlayerCore = ({
   // drawn by `SubtitleOverlay`) instead of showing nothing, which is what
   // "native" mode did before this migration (there was never anything
   // embedded to select).
+  // v4.3.0 — YouTube now plays through the SAME <Video> source, so
+  // native sidecar captions, PiP and quality ladders work here too.
   const useNativeSidecar =
-    // The official embed has no react-native-video source to setSource()
-    // sidecar tracks on. Component-mode SubtitleCueTicker stays available.
-    !isYoutubeEmbed &&
     nativeSubtitlesEnabled &&
     !(Platform.OS === 'ios' && isHls);
 
@@ -849,6 +868,43 @@ export const PlayerCore = ({
   const isPlaying = !paused;
   const [status, setStatus] = useState<PlaybackStatus>('loading');
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
+
+  // v4.4.0 — NATIVE RESOLUTION, NewPipeExtractor-first. A compact YouTube
+  // identity is NOT media: before <Video> mounts, resolve it to a real
+  // HTTP(S) stream (NewPipe native lane → public API fleet → tokenless
+  // battery → one bounded on-device mint tier for bot-walled uploads).
+  // The room keeps publishing the identity; only THIS device's playback
+  // source changes. Solo player and guest/host clock therefore share one
+  // ExoPlayer progress/seek/buffer/end/error path.
+  useEffect(() => {
+    if (!isYoutubeIdentity || !youtubeVideoId) {
+      setYoutubeResolveFailed(false);
+      return;
+    }
+    let cancelled = false;
+    setStatus('loading');
+    setErrorMessage(null);
+    setYoutubeResolveFailed(false);
+    setNativeYoutubeStreams([]);
+    setNativeYoutubeIndex(0);
+    void resolveYoutubeNativeStreamsWithMint(youtubeVideoId, 8_000)
+      .catch(() => [] as NativeYoutubeStream[])
+      .then((streams) => {
+        if (cancelled) return;
+        if (!streams.length) {
+          setYoutubeResolveFailed(true);
+          setStatus('error');
+          setErrorMessage(t('pc.errYoutubeNetwork'));
+          onPlaybackFailedRef.current?.(currentTimeRef.current);
+          return;
+        }
+        setNativeYoutubeStreams(streams);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [isYoutubeIdentity, youtubeVideoId, t]);
+
   /** True once onLoad fired for the current source (watchdog below). */
   const loadReadyRef = useRef(false);
   const [duration, setDuration] = useState(0);
@@ -1064,42 +1120,53 @@ export const PlayerCore = ({
     [],
   );
 
-  // Fetch HLS variants once per remote source. Offline playlists (file://
-  // on Android, loopback HTTP on iOS) are already a single downloaded media
-  // playlist — fetching them would try the CDN and break airplane mode.
+  // Fetch HLS variants once per remote PLAYBACK source. Offline playlists
+  // (file:// on Android, loopback HTTP on iOS) are already a single
+  // downloaded media playlist — fetching them would try the CDN and break
+  // airplane mode. `masterUri` may still be a private identity here.
   const isOfflineSource =
-    !!masterUri &&
-    (masterUri.startsWith('file:') ||
-      /^https?:\/\/127\.0\.0\.1(?::\d+)?\//i.test(masterUri) ||
-      /^https?:\/\/localhost(?::\d+)?\//i.test(masterUri));
+    !!playbackUri &&
+    (playbackUri.startsWith('file:') ||
+      /^https?:\/\/127\.0\.0\.1(?::\d+)?\//i.test(playbackUri) ||
+      /^https?:\/\/localhost(?::\d+)?\//i.test(playbackUri));
+  const playbackHeaders = useMemo<Record<string, string>>(
+    () => ({
+      ...((sourceObj?.headers as Record<string, string> | undefined) ?? {}),
+      ...(nativeYoutubeStream?.headers ?? {}),
+    }),
+    [sourceObj?.headers, nativeYoutubeStream?.headers],
+  );
   // A new stream means the guest's join-sync runs again: re-arm the gate.
+  // v4.3.0 — this keys on the RESOLVED URL, not the room identity, so the
+  // async YouTube resolution genuinely re-arms the guest clock.
   useEffect(() => {
     guestSyncReadyRef.current = false;
     pendingGuestSeekRef.current = null;
-  }, [masterUri]);
+  }, [playbackUri]);
   useEffect(() => {
-    if (!isHls || !masterUri || isOfflineSource) {
+    if (!isHls || !playbackUri || isOfflineSource) {
       setVariants([]);
       return;
     }
     let cancelled = false;
-    fetchHlsVariants(masterUri, sourceObj?.headers).then((v) => {
+    fetchHlsVariants(playbackUri, playbackHeaders).then((v) => {
       if (!cancelled) setVariants(v);
     });
     return () => {
       cancelled = true;
     };
-  }, [isHls, masterUri, isOfflineSource, sourceObj?.headers]);
+  }, [isHls, playbackUri, isOfflineSource, playbackHeaders]);
 
   // -------------------------------------------------------------------------
-  // Source construction. The `source` PROP given to `<Video>` is built ONCE
-  // at mount (`initialSource` below) and never changed afterwards — sidecar
-  // text tracks arriving go through the imperative
-  // `videoRef.current.setSource()` (see the sidecar-apply effect). HLS
-  // quality stays on the master URI and is pinned with `selectedVideoTrack`
-  // / `maxBitRate` so demuxed AUDIO groups keep working.
+  // Source construction. The `source` PROP given to `<Video>` is built once
+  // per resolved URL (`initialSource` below); sidecar text tracks arriving
+  // go through the imperative `videoRef.current.setSource()` (see the
+  // sidecar-apply effect). HLS quality stays on the master URI and is
+  // pinned with `selectedVideoTrack` / `maxBitRate` so demuxed AUDIO groups
+  // keep working. A YouTube identity NEVER reaches this object: only the
+  // HTTP(S) URL returned by `youtubeNative.ts` does.
   // -------------------------------------------------------------------------
-  const activeUriRef = useRef<string | null>(masterUri);
+  const activeUriRef = useRef<string | null>(playbackUri);
   const activeTextTracksRef = useRef<TextTracks | undefined>(undefined);
   const pendingSeekRef = useRef<number | null>(null);
   // Native sync/offset sidecar reloads call setSource and briefly jump to 0 —
@@ -1109,18 +1176,46 @@ export const PlayerCore = ({
   const sidecarWasPlayingRef = useRef(false);
 
   const buildSource = useCallback(
-    (uri: string, textTracks: TextTracks | undefined): ReactVideoSource => ({
+    (
+      uri: string,
+      textTracks: TextTracks | undefined,
+      stream: NativeYoutubeStream | null = nativeYoutubeStream,
+    ): ReactVideoSource => ({
       ...(sourceObj ?? {}),
       uri,
+      type: stream
+        ? stream.type === 'hls'
+          ? 'm3u8'
+          : undefined
+        : sourceObj?.type,
+      headers: stream
+        ? {
+            ...((sourceObj?.headers as Record<string, string> | undefined) ?? {}),
+            ...(stream.headers ?? {}),
+          }
+        : sourceObj?.headers,
       bufferConfig: androidBufferConfigRef.current,
       textTracks,
     }),
-    [sourceObj],
+    [sourceObj, nativeYoutubeStream],
   );
 
-  const [initialSource] = useState<ReactVideoSource>(() =>
-    buildSource(masterUri ?? '', undefined),
+  // DERIVED, not a frozen state: the YouTube resolver is asynchronous, so
+  // the very first render legitimately has NO media URL. Deriving the source
+  // means the render that first mounts <Video> already carries the resolved
+  // HTTP URL — there is no one-frame `uri: ''` ExoPlayer error.
+  const initialSource = useMemo<ReactVideoSource>(
+    () =>
+      buildSource(
+        playbackUri ?? '',
+        activeTextTracksRef.current,
+        nativeYoutubeStream,
+      ),
+    [playbackUri, nativeYoutubeStream, buildSource],
   );
+  useEffect(() => {
+    activeUriRef.current = playbackUri;
+  }, [playbackUri]);
 
   // The quality list the UI shows/uses: the JS-parsed master when it has
   // real choices, else the native tracks (see `nativeVariants`).
@@ -1348,12 +1443,15 @@ export const PlayerCore = ({
         message = raw || t('pc.errLoadSource');
       }
       setErrorMessage(message);
-      // Let `PlayerScreen` fail over to another server — this inline error
-      // card gets unmounted anyway once it nulls `source` and remounts a
-      // fresh `PlayerCore` against the next one.
-      onPlaybackFailed?.(currentTimeRef.current);
+      // First try another native resolver lane for the SAME videoId;
+      // only when those are exhausted let the screen walk to another
+      // upload/provider.
+      playbackFailureHandlerRef.current(
+        currentTimeRef.current,
+        raw || 'native-error',
+      );
     },
-    [onPlaybackFailed, isLocalDownload, t],
+    [isLocalDownload, t],
   );
 
   // v2.6.24 start watchdog: some CDN links stall silently — ExoPlayer
@@ -1367,24 +1465,24 @@ export const PlayerCore = ({
   // was the single biggest chunk of the reported "slow to start".)
   const startWatchdogRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   useEffect(() => {
-    const uri =
-      source && typeof source.uri === 'string' ? source.uri : null;
+    // v4.3.0 — use the RESOLVED media URL. A private YouTube identity is
+    // not mounted into <Video>, so it must not start this 8s clock.
+    const uri = playbackUri;
     loadReadyRef.current = false;
     if (startWatchdogRef.current) clearTimeout(startWatchdogRef.current);
     startWatchdogRef.current = null;
-    if (!uri || isLocalDownload || !onPlaybackFailed) return;
+    if (!uri || isLocalDownload || !onPlaybackFailedRef.current) return;
     if (!/^https?:\/\//i.test(uri)) return;
     startWatchdogRef.current = setTimeout(() => {
       if (!loadReadyRef.current) {
-        onPlaybackFailed?.(currentTimeRef.current);
+        playbackFailureHandlerRef.current(currentTimeRef.current, 'start-timeout');
       }
     }, 8_000);
     return () => {
       if (startWatchdogRef.current) clearTimeout(startWatchdogRef.current);
       startWatchdogRef.current = null;
     };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [source, isLocalDownload, onPlaybackFailed]);
+  }, [playbackUri, isLocalDownload]);
 
   // v2.6.45 mid-stream stall watchdog — the SECOND field failure class
   // the start watchdog cannot see: onLoad FIRED (duration parsed, the
@@ -1413,16 +1511,12 @@ export const PlayerCore = ({
   const stallRef = useRef({ armed: false, since: 0, lastPos: -1, rebuffer: 0 });
   const STALL_GRACE_SEC = 12;
   useEffect(() => {
-    const uri =
-      source && typeof source.uri === 'string' ? source.uri : null;
+    const uri = playbackUri;
     stallRef.current = { armed: false, since: 0, lastPos: -1, rebuffer: 0 };
     if (stallWatchdogRef.current) clearInterval(stallWatchdogRef.current);
     stallWatchdogRef.current = null;
-    if (!uri || isLocalDownload || !onPlaybackFailed) return;
-    // v4.2.0 — the official IFrame has no HTTP range probe, but its
-    // 1 Hz getCurrentTime poll feeds the SAME playhead ref. A frozen
-    // embed (including an invisible sign-in wall) must fail over too.
-    if (!/^https?:\/\//i.test(uri) && !isYoutubeEmbedUri(uri)) return;
+    if (!uri || isLocalDownload || !onPlaybackFailedRef.current) return;
+    if (!/^https?:\/\//i.test(uri)) return;
     // Watchdog arms on onLoad (see onLoad handler below) — the stall
     // clock starts only once the media actually parsed.
     stallWatchdogRef.current = setInterval(() => {
@@ -1463,7 +1557,7 @@ export const PlayerCore = ({
         if (rebufferTerminal(false, s.rebuffer)) {
           s.armed = false;
           if (stallWatchdogRef.current) clearInterval(stallWatchdogRef.current);
-          onPlaybackFailed?.(currentTimeRef.current);
+          playbackFailureHandlerRef.current(currentTimeRef.current, 'rebuffer-terminal');
         }
         return;
       }
@@ -1472,15 +1566,14 @@ export const PlayerCore = ({
       if (s.since >= STALL_GRACE_SEC) {
         s.armed = false;
         if (stallWatchdogRef.current) clearInterval(stallWatchdogRef.current);
-        onPlaybackFailed?.(currentTimeRef.current);
+        playbackFailureHandlerRef.current(currentTimeRef.current, 'stall');
       }
     }, 1_000);
     return () => {
       if (stallWatchdogRef.current) clearInterval(stallWatchdogRef.current);
       stallWatchdogRef.current = null;
     };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [source, isLocalDownload, onPlaybackFailed]);
+  }, [playbackUri, isLocalDownload]);
   /** Fired on the FIRST onLoad of a remote source: arms the mid-stream
    *  stall watchdog (see the effect above). */
   const armStallWatchdog = useCallback((): void => {
@@ -1494,6 +1587,35 @@ export const PlayerCore = ({
     if (stallWatchdogRef.current) clearInterval(stallWatchdogRef.current);
     stallWatchdogRef.current = null;
   }, []);
+
+  // v4.3.0 — ONE failure funnel. A dead public proxy / expired direct URL
+  // is first swapped for another native resolver lane for the SAME videoId
+  // (preserving the live playhead and the room clock). Only an exhausted
+  // resolver list falls through to the screen's upload/provider walk.
+  playbackFailureHandlerRef.current = (seconds, reason) => {
+    void reason;
+    const current = nativeYoutubeStream;
+    if (youtubeVideoId && current) {
+      const remaining = nativeYoutubeStreams.filter(
+        (candidate) => candidate.url !== current.url,
+      );
+      // Keep the module-level cache in step, but trust THIS player's own
+      // candidate list for the next URL (another screen may share the cache).
+      reportYoutubeNativeStreamFailure(youtubeVideoId, current.url);
+      if (remaining.length) {
+        disarmStallWatchdog();
+        loadReadyRef.current = false;
+        pendingSeekRef.current = seconds > 1 ? seconds : null;
+        didResumeRef.current = true;
+        setErrorMessage(null);
+        setStatus('loading');
+        setNativeYoutubeStreams(remaining);
+        setNativeYoutubeIndex(0);
+        return;
+      }
+    }
+    onPlaybackFailedRef.current?.(seconds);
+  };
 
   const onProgress = useCallback(
     (e: OnProgressData) => {
@@ -2012,73 +2134,6 @@ export const PlayerCore = ({
     [partyRole, sendParty],
   );
 
-  // --------------------------------------------------- official YouTube lane
-  // These adapters feed the IFrame surface into the SAME refs, watchdog
-  // gates, controls, continue-watching clock and party subscriber as
-  // react-native-video. No second play/pause state exists.
-  const onYoutubeReady = useCallback(
-    (readyDuration: number) => {
-      setStatus('ready');
-      loadReadyRef.current = true;
-      if (readyDuration > 0) {
-        setDuration(readyDuration);
-        durationRef.current = readyDuration;
-      }
-      if (!didResumeRef.current && resumeFrom != null && resumeFrom > 0) {
-        didResumeRef.current = true;
-        seekTo(resumeFrom);
-      }
-      armStallWatchdog();
-    },
-    [resumeFrom, seekTo, armStallWatchdog],
-  );
-
-  const onYoutubeDuration = useCallback((nextDuration: number) => {
-    setDuration(nextDuration);
-    durationRef.current = nextDuration;
-  }, []);
-
-  const onYoutubeProgress = useCallback(
-    (currentTime: number) => {
-      onProgress({
-        currentTime,
-        // The IFrame API exposes no buffered range. Show an honest empty
-        // buffer bar instead of pretending the whole episode is cached.
-        playableDuration: currentTime,
-        seekableDuration: durationRef.current,
-      });
-    },
-    [onProgress],
-  );
-
-  const onYoutubeEnd = useCallback(() => {
-    // A natural end is not a stalled link: stop the watchdog before the
-    // Up Next / series-end overlay takes over.
-    disarmStallWatchdog();
-    onEnd();
-  }, [disarmStallWatchdog, onEnd]);
-
-  const onYoutubeError = useCallback(
-    (reason: string) => {
-      // An IFrame error is definitive: do not let the stall watchdog
-      // report the SAME dead upload a second time 12s later.
-      disarmStallWatchdog();
-      setStatus('error');
-      if (reason === 'embed_not_allowed' || reason === 'invalid_parameter') {
-        setErrorMessage(t('pc.errYoutubeBlocked'));
-      } else if (reason === 'video_not_found') {
-        setErrorMessage(t('pc.errYoutubeGone'));
-      } else if (reason === 'ready-timeout' || reason === 'HTML5_error') {
-        setErrorMessage(t('pc.errYoutubeNetwork'));
-      } else {
-        setErrorMessage(t('pc.errYoutubeGeneric', { reason }));
-      }
-      // Let the screen walk to the next matched upload / provider.
-      onPlaybackFailed?.(currentTimeRef.current);
-    },
-    [onPlaybackFailed, t, disarmStallWatchdog],
-  );
-
   useEffect(() => {
     if (chatOpen) {
       setChatToast(null);
@@ -2188,24 +2243,14 @@ export const PlayerCore = ({
       }}
     >
       <StatusBar hidden={!compact} />
-      {isFocused && boxSize.width > 0 && (
-        isYoutubeEmbed && youtubeVideoId ? (
-          <YoutubeEmbedSurface
-            ref={youtubeRef}
-            videoId={youtubeVideoId}
-            play={!paused}
-            playbackRate={playbackRate}
-            volume={videoVolume}
-            resumeFrom={resumeFrom ?? 0}
-            onReady={onYoutubeReady}
-            onDuration={onYoutubeDuration}
-            onProgress={onYoutubeProgress}
-            onBuffering={(buffering) => onBuffer({ isBuffering: buffering })}
-            onEnd={onYoutubeEnd}
-            onError={onYoutubeError}
-          />
-        ) : (
+      {isFocused &&
+        boxSize.width > 0 &&
+        (!isYoutubeIdentity || (!!nativeYoutubeStream && !youtubeResolveFailed)) && (
         <Video
+          // v4.3.0 — the key changes when the resolver swaps to another
+          // real media URL, so ExoPlayer is genuinely remounted with a
+          // fresh connection instead of reusing a dead source.
+          key={playbackUri ?? 'native-source'}
           ref={videoRef}
           source={initialSource}
           // Sizing: FILL THE PARENT, never JS-measured pixels. A measured
@@ -2300,7 +2345,6 @@ export const PlayerCore = ({
           onPictureInPictureStatusChanged={onPipStatusChanged}
           onPlaybackStateChanged={onPlaybackStateChanged}
         />
-        )
       )}
 
       {status === 'loading' && (
