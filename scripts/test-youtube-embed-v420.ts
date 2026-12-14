@@ -28,6 +28,25 @@ require.cache[asPath] = {
   exports: asShim,
 } as unknown as (typeof require.cache)[string];
 
+// protocol.ts → i18n → react-native. RN's Flow-typed index.js cannot be
+// loaded by Node/esbuild; the same property-multiplying stub used by
+// scripts/test-room-v330.ts keeps the import graph loadable.
+const rnPath = require.resolve('react-native');
+require.cache[rnPath] = {
+  id: rnPath,
+  filename: rnPath,
+  loaded: true,
+  exports: new Proxy(
+    {},
+    {
+      get: () => () => ({
+        addEventListener: () => ({ remove: () => {} }),
+        removeEventListener: () => {},
+      }),
+    },
+  ),
+} as unknown as (typeof require.cache)[string];
+
 // A videoRenderer answer for the Innertube /search endpoint. `collectVideos`
 // walks recursively, so only the renderer shape matters.
 const searchPayload = (videoId: string, title: string) =>
@@ -119,6 +138,16 @@ const {
   youtubeEmbedLinkFromUri,
   getYoutubeTrace,
 } = require('../src/providers/arabic/youtube');
+const {
+  PARTY_URI_MAX,
+  isPartyStreamUri,
+  partySourceKind,
+} = require('../src/party/protocol');
+const {
+  cachedSourceToVideoSource,
+  loadResolvedSource,
+  saveResolvedSource,
+} = require('../src/party/roomSourceCache');
 
 const metaFor = (title: string, year: number) => ({
   tmdbId: 12345,
@@ -223,6 +252,40 @@ async function main(): Promise<void> {
     );
   })());
   ok('YouTube search-only budget is 20s (was 120s)', providerTimeoutMs({ id: 'youtube' }) === 20_000);
+
+  console.log('\n▪ watch-party sync invariants');
+  const content = {
+    tmdbId: 12345,
+    mediaType: 'tv' as const,
+    title: 'ورود في تربة مالحة',
+    season: 1,
+    episode: 1,
+  };
+  ok('host can publish the YouTube identity', isPartyStreamUri(uri));
+  ok('wire kind stays file (no protocol break)', partySourceKind(uri) === 'file');
+  ok('identity fits the 8192-char room source cap', uri.length < PARTY_URI_MAX);
+  ok('an invalid identity is not publishable', !isPartyStreamUri('flick-youtube://watch/'));
+  const cachedSource = cachedSourceToVideoSource({ uri, kind: 'file' });
+  ok('cached room source keeps the same videoId', cachedSource.uri === uri && !cachedSource.type);
+  await saveResolvedSource(content, 'youtube', { uri, kind: 'file' });
+  const cached = await loadResolvedSource(content);
+  ok('re-entering the room replays the same upload', cached?.uri === uri && cached?.kind === 'file');
+  // A private identity is NOT an IP-bound CDN token, even if an encoded
+  // title happens to contain a token-looking query parameter.
+  const oldIdentity = `${youtubeEmbedUri('pCUJqqLxDzQ')}&exp=999`;
+  asStore.set(
+    'flick.room.resolvedSource.v1',
+    JSON.stringify({
+      contentKey: 'tv:12345:1:1',
+      serverId: 'youtube',
+      uri: oldIdentity,
+      kind: 'file',
+      savedAt: Date.now() - 60 * 60 * 1000,
+    }),
+  );
+  const oldCached = await loadResolvedSource(content);
+  ok('YouTube identity never gets the 45-min token TTL', oldCached?.uri === oldIdentity);
+  ok('native HLS keeps its hls wire kind', partySourceKind('https://cdn.example/master.m3u8') === 'hls');
 
   globalThis.fetch = realFetch;
   console.log(`\n${checks - failures}/${checks} checks green${failures ? ' — FAILED' : ''}\n`);
