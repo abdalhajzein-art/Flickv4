@@ -88,6 +88,7 @@ import type { WyzieSubtitle } from '@/src/services/WyzieService';
 import { writeNativeVttCache } from '@/src/utils/nativeSubtitleCache';
 import {
   isYoutubeIdentityUri,
+  youtubeContinueItem,
   youtubeVideoIdOf,
 } from '@/src/utils/youtubeVideoId';
 import {
@@ -1872,8 +1873,25 @@ export const PlayerCore = ({
     const pos = currentTimeRef.current;
     const dur = durationRef.current;
     if (pos < 5) return;
-    upsert({ item, position: pos, duration: dur, season, episode });
-  }, [upsert, item, season, episode]);
+    // v4.5.2 — a direct YouTube playback (the tab, a room pick, or a
+    // resumed entry) saves its own identity on the entry — the upload's
+    // thumbnail as the row poster + the videoId every consumer keys on.
+    // Without this, every upload collapsed onto the same id-0 row (each
+    // video overwriting the previous) with a poster-less card, and the
+    // resume ran a dead by-title provider search instead of re-opening
+    // YouTube (the «تعذّر التشغيل عند المتابعة» report).
+    const savedItem =
+      isYoutubeIdentity && masterUri
+        ? (youtubeContinueItem(item, masterUri, title) ?? item)
+        : item;
+    upsert({
+      item: savedItem,
+      position: pos,
+      duration: dur,
+      season,
+      episode,
+    });
+  }, [upsert, item, season, episode, isYoutubeIdentity, masterUri, title]);
 
   useEffect(() => {
     const timer = setInterval(() => {

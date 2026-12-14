@@ -30,8 +30,14 @@ import {
   type WatchModeSoloOptions,
 } from '@/src/components/WatchModeSheet';
 import { useDeviceKind } from '@/src/hooks/useDeviceKind';
-import { getReleaseDate, getTitle, type MediaItem } from '@/src/types';
+import {
+  getReleaseDate,
+  getTitle,
+  youtubeIdentityOf,
+  type MediaItem,
+} from '@/src/types';
 import { getComingSoon } from '@/src/utils/comingSoon';
+import { youtubeIdentityUri } from '@/src/utils/youtubeVideoId';
 import type { RootStackParamList } from '@/src/navigation/types';
 
 type Nav = NativeStackNavigationProp<RootStackParamList>;
@@ -93,6 +99,10 @@ export const HomeScreen = () => {
     (item: MediaItem) =>
       continueWatching.find(
         (e) =>
+          // v4.5.2 — YouTube rows share id 0: the upload's OWN identity is
+          // the match (two different videos must never swap progress).
+          youtubeIdentityOf(e.item)?.videoId ===
+            youtubeIdentityOf(item)?.videoId &&
           e.item.id === item.id &&
           (e.item.media_type ?? 'movie') === (item.media_type ?? 'movie'),
       ),
@@ -131,10 +141,14 @@ export const HomeScreen = () => {
 
   // The sheet's SOLO answer — For TV, hand the Player the watched
   // season/episode so it resumes that exact episode; movies resume from
-  // `resumeFrom` (undefined when starting over).
+  // `resumeFrom` (undefined when starting over). v4.5.2 — a YouTube row
+  // resumes THROUGH its stored identity (directSource + youtube param):
+  // the provider engine would otherwise run a dead by-title search for
+  // content that was never scraped in the first place.
   const playSoloFromSheet = useCallback(
     (opts: WatchModeSoloOptions) => {
       if (!modeSheet) return;
+      const yt = youtubeIdentityOf(modeSheet.item);
       navigation.navigate('Player', {
         item: modeSheet.item,
         title: getTitle(modeSheet.item),
@@ -145,6 +159,21 @@ export const HomeScreen = () => {
             ? `S${opts.season} E${opts.episode}`
             : undefined,
         resumeFrom: opts.resumeFrom,
+        ...(yt
+          ? {
+              directSource: youtubeIdentityUri(yt.videoId, {
+                title: yt.title,
+                channel: yt.channel ?? undefined,
+                durationSec: yt.durationSec || undefined,
+              }),
+              youtube: {
+                videoId: yt.videoId,
+                title: yt.title,
+                channel: yt.channel,
+                durationSec: yt.durationSec,
+              },
+            }
+          : {}),
       });
     },
     [modeSheet, navigation],

@@ -36,9 +36,22 @@ mkdir -p "$GATE_CACHE/jars"
 
 fetch() { # fetch <url> <dest-file>
   local url="$1" dest="$2"
-  if [ ! -s "$dest" ]; then
-    echo "gate: downloading $(basename "$dest") ..."
-    curl -sL --retry 3 --max-time 300 -o "$dest" "$url"
+  if [ -s "$dest" ] && [ "$(head -c 4 "$dest" | od -An -tx1 | tr -d ' \n')" = "504b0304" ]; then
+    return 0 # cached and really a ZIP
+  fi
+  echo "gate: downloading $(basename "$dest") ..."
+  curl -sL --retry 3 --max-time 300 -o "$dest" "$url"
+  # v4.5.2 — rate-limited IPs (sandbox/CI-shared egress) get a 96-byte
+  # 429 text page that still counts as "-s non-empty". Retry once through
+  # Google's Central mirror before giving up.
+  if [ "$(head -c 4 "$dest" | od -An -tx1 | tr -d ' \n')" != "504b0304" ]; then
+    local mirror="https://maven-central.storage-download.googleapis.com/maven2/${url#https://repo1.maven.org/maven2/}"
+    echo "gate: primary gave no ZIP — retrying via Central mirror ..."
+    curl -sL --retry 3 --max-time 300 -o "$dest" "$mirror"
+  fi
+  if [ "$(head -c 4 "$dest" | od -An -tx1 | tr -d ' \n')" != "504b0304" ]; then
+    echo "gate: $dest is not a ZIP (bad download?)" >&2
+    exit 3
   fi
 }
 

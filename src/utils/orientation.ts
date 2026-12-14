@@ -1,3 +1,4 @@
+import { AppState } from 'react-native';
 import * as ScreenOrientation from 'expo-screen-orientation';
 import { isTablet } from '@/src/utils/responsive';
 
@@ -130,6 +131,17 @@ export const restoreOrientationThen = async (
   await restoreOrientation();
   if (!shouldLockOrientation()) {
     // Tablets rotate freely — no metrics change to wait for.
+    then();
+    return;
+  }
+  // v4.5.2 — BACKGROUND FAST-PATH: the PiP-dismissal room exit pops while
+  // the app is backgrounded, and RN freezes JS timers the whole time the
+  // host activity is paused — the wait-poll's setTimeout calls below would
+  // never fire until the user returns to the app, stranding the room
+  // screen mounted (streaming on) for the entire backgrounded session.
+  // Nothing is visible to reflow at stale metrics, so navigate NOW; the
+  // rotation settles unseen and the unmount cleanup repeats the restore.
+  if (AppState.currentState !== 'active') {
     then();
     return;
   }

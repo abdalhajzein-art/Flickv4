@@ -1,0 +1,25 @@
+diff --git a/node_modules/react-native-video/android/src/main/java/com/brentvatne/exoplayer/PictureInPictureUtil.kt b/node_modules/react-native-video/android/src/main/java/com/brentvatne/exoplayer/PictureInPictureUtil.kt
+index 5e36ef2..5b41a2e 100644
+--- a/node_modules/react-native-video/android/src/main/java/com/brentvatne/exoplayer/PictureInPictureUtil.kt
++++ b/node_modules/react-native-video/android/src/main/java/com/brentvatne/exoplayer/PictureInPictureUtil.kt
+@@ -45,7 +45,19 @@ object PictureInPictureUtil {
+             view.setIsInPictureInPicture(info.isInPictureInPictureMode)
+             if (!info.isInPictureInPictureMode && activity.lifecycle.currentState == Lifecycle.State.CREATED) {
+                 // when user click close button of PIP
+-                if (!view.playInBackground) view.setPausedModifier(true)
++                // FLICK PATCH (v4.5.2): DISMISSAL ALWAYS PAUSES — drop the
++                // `!view.playInBackground` gate. The watch-party room sets
++                // playInBackground so its broadcast survives a plain Home
++                // press, which made closing the PiP window a NO-OP there:
++                // the audio kept streaming with no window, and the JS-side
++                // dismissal detection (which needs this native pause event
++                // to reach it event-driven, because JS timers are frozen
++                // while the app is backgrounded) never fired — the room
++                // never took its back-button temporary exit. Pausing here is
++                // always correct on DISMISSAL (the X means "stop showing
++                // me this"); playInBackground still keeps the stream alive
++                // on the plain background-without-PiP path.
++                view.setPausedModifier(true)
+             }
+         }
+ 

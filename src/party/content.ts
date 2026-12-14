@@ -3,8 +3,13 @@ import type { MediaItem } from '@/src/types';
 import type { PartyContent, PartyYoutubeMeta } from '@/src/party/protocol';
 import {
   youtubeIdentityUri,
+  youtubeThumbnailUrl,
   youtubeVideoIdOf,
 } from '@/src/utils/youtubeVideoId';
+
+// v4.5.2 — the builder moved to utils/youtubeVideoId.ts (no deps); this
+// re-export keeps every existing `party/content` importer unchanged.
+export { youtubeThumbnailUrl };
 
 export const mediaItemFromPartyContent = async (
   content: PartyContent,
@@ -58,9 +63,8 @@ export const partyYoutubeVideo = (
   };
 };
 
-/** The upload's stable thumbnail (absolute — NOT a TMDB path). */
-export const youtubeThumbnailUrl = (videoId: string): string =>
-  `https://i.ytimg.com/vi/${videoId}/hqdefault.jpg`;
+/** The upload's stable thumbnail (absolute — NOT a TMDB path).
+ *  v4.5.2 — moved to utils/youtubeVideoId.ts; re-exported above. */
 
 /**
  * v4.5.0 — room content for a YouTube upload. `tmdbId` is 0 and `posterPath`

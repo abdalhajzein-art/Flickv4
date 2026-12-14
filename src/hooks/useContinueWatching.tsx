@@ -9,7 +9,8 @@ import {
 } from 'react';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { useFinishedMovies } from '@/src/hooks/useFinishedMovies';
-import type { MediaItem } from '@/src/types';
+import { youtubeIdentityOf, type MediaItem } from '@/src/types';
+import type { YoutubeVideoMeta } from '@/src/utils/youtubeVideoId';
 
 const STORAGE_KEY = 'flick.continueWatching';
 
@@ -29,12 +30,19 @@ export interface ContinueWatchingEntry {
  * only ONE entry per show is ever stored — always the most-recently-watched
  * episode. This keeps the row clean (one card per show) and lets resume land
  * on the latest episode you actually watched.
+ *
+ * v4.5.2 — a direct YouTube playback mounts with a synthetic id-0 item, so
+ * EVERY upload would collide on `movie-0` (each new video silently
+ * overwriting the previous one). Those items carry `youtube_video` — key
+ * on the upload's own videoId instead: one row per video, removal and
+ * progress lookups match by the same identity.
  */
 const keyFor = (
-  item: Pick<MediaItem, 'id' | 'media_type'>,
+  item: Pick<MediaItem, 'id' | 'media_type'> & { youtube_video?: YoutubeVideoMeta },
   _season?: number,
   _episode?: number,
 ) => {
+  if (item.youtube_video?.videoId) return `yt-${item.youtube_video.videoId}`;
   const media = item.media_type ?? 'movie';
   return media === 'tv' ? `tv-${item.id}` : `movie-${item.id}`;
 };
@@ -133,9 +141,13 @@ export const ContinueWatchingProvider = ({
         // A movie that's been watched to completion graduates into the
         // "Finished Movies" list instead of just vanishing. TV shows are
         // excluded — finishing one episode doesn't mean the series is done.
+        // v4.5.2 — YouTube uploads are excluded too: a finished music video
+        // (or any upload) is not a "finished movie", and their shared id 0
+        // would collapse every finished upload into one Finished card.
         if (
           ratio > 0.95 &&
-          (entry.item.media_type ?? 'movie') !== 'tv'
+          (entry.item.media_type ?? 'movie') !== 'tv' &&
+          !youtubeIdentityOf(entry.item)
         ) {
           markFinished(entry.item);
         }

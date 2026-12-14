@@ -13,9 +13,12 @@ import { Focusable } from '@/src/components/Focusable';
 import { TV_FOCUS_BORDER_CLASSNAME } from '@/src/utils/tv';
 import { useLanguage } from '@/src/i18n';
 import { PartyLobbyModal } from '@/src/components/party/PartyLobbyModal';
-import { partyContentFromItem } from '@/src/party/content';
+import {
+  partyContentFromItem,
+  partyContentFromYoutube,
+} from '@/src/party/content';
 import type { ContinueWatchingEntry } from '@/src/hooks/useContinueWatching';
-import type { MediaItem } from '@/src/types';
+import { youtubeIdentityOf, type MediaItem } from '@/src/types';
 import type { RootStackParamList } from '@/src/navigation/types';
 
 type Nav = NativeStackNavigationProp<RootStackParamList>;
@@ -209,11 +212,31 @@ export const WatchModeSheet = ({
       </Modal>
 
       {/* The ROOM path: lobby with the content pre-attached and the clock
-       *  seeded at the saved position (or 0 for start-over). */}
+       *  seeded at the saved position (or 0 for start-over). v4.5.2 — a
+       *  YouTube row must re-enter through its stored upload identity:
+       *  partyContentFromItem would hand the room a tmdbId-0 movie whose
+       *  by-title scrape dead-ends (the «ارتباك عند المتابعة جماعي»
+       *  report); partyContentFromYoutube keeps every member resolving
+       * the same upload natively. */}
       {lobbyOpen && (
         <PartyLobbyModal
           visible={lobbyOpen}
-          content={partyContentFromItem(item, entry?.season, entry?.episode)}
+          content={(() => {
+            // v4.5.2 — a YouTube row re-enters through its stored upload
+            // identity: partyContentFromItem would hand the room a tmdbId-0
+            // movie whose by-title scrape dead-ends (the «ارتباك عند
+            // المتابعة جماعي» report); partyContentFromYoutube keeps every
+            // member resolving the same upload natively.
+            const yt = youtubeIdentityOf(item);
+            return yt
+              ? partyContentFromYoutube({
+                  videoId: yt.videoId,
+                  title: yt.title,
+                  channel: yt.channel ?? undefined,
+                  durationSec: yt.durationSec,
+                })
+              : partyContentFromItem(item, entry?.season, entry?.episode);
+          })()}
           clock={{
             positionSeconds: lobbyMode === 'resume' ? (entry?.position ?? 0) : 0,
             paused: true,

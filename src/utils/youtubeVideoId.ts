@@ -95,3 +95,59 @@ export const youtubeIdentityField = (
 
 /** v4.2.0 alias. */
 export const youtubeEmbedField = youtubeIdentityField;
+
+/** The upload's stable thumbnail (absolute — NOT a TMDB path).
+ *  v4.5.2: moved here from party/content.ts (no deps) so the player and
+ *  the Continue-Watching save path share the one URL builder. */
+export const youtubeThumbnailUrl = (videoId: string): string =>
+  `https://i.ytimg.com/vi/${videoId}/hqdefault.jpg`;
+
+/** v4.5.2 — the full upload identity carried on a Continue-Watching entry's
+ *  synthetic item (same shape as the Player route's `youtube` param). */
+export interface YoutubeVideoMeta {
+  videoId: string;
+  title: string;
+  channel?: string | null;
+  durationSec?: number;
+}
+
+/**
+ * v4.5.2 — the Continue-Watching save for a direct YouTube playback.
+ *
+ * The synthetic id-0 item the player mounts with carries NO poster (the
+ * row showed a bare title card) and — worse — every upload dedupes onto
+ * the same `movie-0` key, so each new video silently overwrote the
+ * previous one's progress row. Derive the row-worthy item from the
+ * identity URI itself: the upload's OWN thumbnail (an absolute ytimg URL
+ * — TMDBService.getImageUrl passes absolutes through verbatim) and the
+ * full identity (videoId + title/channel/duration) every consumer keys
+ * on (useContinueWatching.keyFor, removal, the solo/room resume routing).
+ * `fallbackTitle` is the player's own display title (the room may build
+ * its item before the identity's title param existed). Returns null when
+ * the URI carries no valid videoId — callers fall back to the bare item.
+ */
+export const youtubeContinueItem = <T extends { poster_path: string | null }>(
+  item: T,
+  identityUri: string,
+  fallbackTitle: string,
+): (T & { poster_path: string; youtube_video: YoutubeVideoMeta }) | null => {
+  const videoId = youtubeVideoIdOf(identityUri);
+  if (!videoId) return null;
+  const uriTitle = youtubeIdentityField(identityUri, 'title');
+  const channel = youtubeIdentityField(identityUri, 'channel');
+  const duration = Number(youtubeIdentityField(identityUri, 'duration') ?? 0);
+  const title = (uriTitle || fallbackTitle || `YouTube ${videoId}`).slice(
+    0,
+    180,
+  );
+  return {
+    ...item,
+    poster_path: youtubeThumbnailUrl(videoId),
+    youtube_video: {
+      videoId,
+      title,
+      channel: channel ?? null,
+      durationSec: duration > 0 ? Math.round(duration) : undefined,
+    },
+  };
+};

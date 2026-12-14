@@ -1,3 +1,5 @@
+import type { YoutubeVideoMeta } from '@/src/utils/youtubeVideoId';
+
 export interface Movie {
   id: number;
   title: string;
@@ -9,6 +11,15 @@ export interface Movie {
   popularity?: number;
   genre_ids?: number[];
   media_type?: 'movie';
+  /**
+   * Flick v4.5.2 — set on the SYNTHETIC item a direct YouTube playback
+   * mounts with (the YouTube tab, a room's YouTube pick, a Continue
+   * Watching resume). The upload's identity rides on the item so every
+   * consumer that already flows MediaItem — the Continue-Watching dedupe
+   * key, row removal, the solo/room resume routing — can key and resolve
+   * on it without new plumbing. Absent on every real TMDB item.
+   */
+  youtube_video?: YoutubeVideoMeta;
 }
 
 export interface TVShow {
@@ -25,6 +36,16 @@ export interface TVShow {
 }
 
 export type MediaItem = Movie | TVShow;
+
+/**
+ * v4.5.2 — the YouTube upload identity riding on a SYNTHETIC id-0 item
+ * (see Movie.youtube_video), or undefined for every real TMDB item. A
+ * union-safe read: the field only exists on the Movie arm.
+ */
+export const youtubeIdentityOf = (
+  item: MediaItem | null | undefined,
+): YoutubeVideoMeta | undefined =>
+  item && 'youtube_video' in item ? item.youtube_video : undefined;
 
 export interface Genre {
   id: number;
