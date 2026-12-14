@@ -19,6 +19,10 @@ interface TrailerWebViewProps {
  * always hidden (per product spec) via `initialPlayerParams.controls: false`.
  * The library needs numeric width/height, so we measure the container via
  * `onLayout` and only mount the player once dimensions are known.
+ *
+ * v4.3.0 scope: this is the optional TRAILER preview on the detail screen.
+ * It is NOT part of PlayerCore / episode playback / watch-party sync; those
+ * paths use the one native `<Video>` surface and direct HTTP streams.
  */
 export const TrailerWebView = ({
   youtubeKey,

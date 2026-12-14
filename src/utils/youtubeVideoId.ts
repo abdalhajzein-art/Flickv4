@@ -1,24 +1,35 @@
 /**
- * YouTube identity + the official-embed link scheme (v4.2.0).
+ * YouTube identity + the native-stream link scheme (v4.3.0).
  *
- * A YouTube source in Flick is NO LONGER a `googlevideo.com` URL: it is a
- * stable video identity played by YouTube's own IFrame player. The app
- * passes that identity through the SAME link/provider/room pipeline as a
- * direct MP4/HLS link, using a private URI scheme so no layer can mistake
- * it for a file to range-probe or download.
+ * A YouTube source in Flick is NOT a `googlevideo.com` URL and NOT a
+ * WebView/IFrame surface. It is a stable video identity that the app's
+ * ONE native player resolves to a real HTTP(S) media URL at playback
+ * time. The identity flows through the same link/provider/room pipeline
+ * as a direct MP4/HLS link, using a private URI scheme so no layer can
+ * mistake it for a file to range-probe or download.
+ *
+ * `flick-youtube://watch/<videoId>` stays tiny and IP-independent: the
+ * host publishes it to the room, every guest resolves their OWN direct
+ * stream, and the shared clock remains the only synced playback state.
  *
  * This module deliberately has no React Native / provider imports: both
  * the app and the Node regression scripts parse the same URI shape.
+ * The old `...Embed...` names remain as aliases for wire compatibility
+ * with v4.2.0 room snapshots and regression scripts.
  */
 
-export const YOUTUBE_EMBED_SCHEME = 'flick-youtube';
-export const YOUTUBE_EMBED_PREFIX = `${YOUTUBE_EMBED_SCHEME}://watch/`;
+export const YOUTUBE_IDENTITY_SCHEME = 'flick-youtube';
+export const YOUTUBE_IDENTITY_PREFIX = `${YOUTUBE_IDENTITY_SCHEME}://watch/`;
+
+/** Backwards-compatible v4.2.0 names (same URI scheme, new semantics). */
+export const YOUTUBE_EMBED_SCHEME = YOUTUBE_IDENTITY_SCHEME;
+export const YOUTUBE_EMBED_PREFIX = YOUTUBE_IDENTITY_PREFIX;
 
 /** Validate a YouTube video id without assuming the current id length. */
 const isVideoId = (value: string): boolean => /^[\w-]{6,20}$/.test(value);
 
 /** Encode a video identity as an internal, NON-MEDIA playback URI. */
-export const youtubeEmbedUri = (
+export const youtubeIdentityUri = (
   videoId: string,
   meta: { title?: string; channel?: string; durationSec?: number } = {},
 ): string => {
@@ -34,23 +45,31 @@ export const youtubeEmbedUri = (
   if (meta.durationSec && meta.durationSec > 0) {
     params.push(`duration=${Math.round(meta.durationSec)}`);
   }
-  return `${YOUTUBE_EMBED_PREFIX}${id}${params.length ? `?${params.join('&')}` : ''}`;
+  return `${YOUTUBE_IDENTITY_PREFIX}${id}${params.length ? `?${params.join('&')}` : ''}`;
 };
 
-/** True for the private URI that PlayerCore renders as an official embed.
+/** v4.2.0 alias — the URI is unchanged, only its playback meaning. */
+export const youtubeEmbedUri = youtubeIdentityUri;
+
+/** True for the private URI PlayerCore resolves to a native HTTP stream.
  *  A well-formed videoId is part of the check: a bare scheme must never
  *  reach the native player or the room's source validator. */
-export const isYoutubeEmbedUri = (uri: string | null | undefined): boolean => {
-  if (!uri || !uri.startsWith(YOUTUBE_EMBED_PREFIX)) return false;
-  const id = uri.slice(YOUTUBE_EMBED_PREFIX.length).split(/[?&#/]/, 1)[0];
+export const isYoutubeIdentityUri = (
+  uri: string | null | undefined,
+): boolean => {
+  if (!uri || !uri.startsWith(YOUTUBE_IDENTITY_PREFIX)) return false;
+  const id = uri.slice(YOUTUBE_IDENTITY_PREFIX.length).split(/[?&#/]/, 1)[0];
   return isVideoId(id);
 };
 
-/** The videoId behind an internal embed URI (or any known YouTube URL). */
+/** v4.2.0 alias. */
+export const isYoutubeEmbedUri = isYoutubeIdentityUri;
+
+/** The videoId behind an internal identity URI (or any known YouTube URL). */
 export const youtubeVideoIdOf = (url: string): string | null => {
   if (!url) return null;
-  if (isYoutubeEmbedUri(url)) {
-    return url.slice(YOUTUBE_EMBED_PREFIX.length).split(/[?&#/]/, 1)[0];
+  if (isYoutubeIdentityUri(url)) {
+    return url.slice(YOUTUBE_IDENTITY_PREFIX.length).split(/[?&#/]/, 1)[0];
   }
   const watch = /[?&]v=([\w-]{6,20})/.exec(url);
   if (watch) return watch[1];
@@ -60,8 +79,8 @@ export const youtubeVideoIdOf = (url: string): string | null => {
   return null;
 };
 
-/** Read one display field back from an internal embed URI. */
-export const youtubeEmbedField = (
+/** Read one display field back from an internal identity URI. */
+export const youtubeIdentityField = (
   uri: string,
   field: 'title' | 'channel' | 'duration',
 ): string | null => {
@@ -73,3 +92,6 @@ export const youtubeEmbedField = (
     return match[1] || null;
   }
 };
+
+/** v4.2.0 alias. */
+export const youtubeEmbedField = youtubeIdentityField;

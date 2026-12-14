@@ -1,5 +1,9 @@
 /**
- * v4.2.0 OFFLINE REGRESSION — YouTube as an official, controlled embed.
+ * HISTORICAL — v4.2.0 OFFLINE REGRESSION (rejected in-player WebView).
+ *
+ * Kept for archaeology only. The active contract is
+ * `scripts/test-youtube-native-v430.ts`; this file still expects the
+ * v4.2.0 `official-embed` trace mode and is NOT part of `npm test`.
  *
  * No network, no device, no PO token. This is the gate that keeps the
  * radical simplification honest:

@@ -127,9 +127,9 @@ export const SourcePickerSheet = ({
     visible ? meta : null,
   );
   /**
-   * v4.2.0 — official YouTube identities are PLAY links, never files to
-   * download. Hiding them in download mode also keeps the download queue
-   * from receiving a non-HTTP URI through any manual path.
+   * v4.3.0 — YouTube identities are PLAY links resolved at playback
+   * time, never files to download. Hiding them in download mode keeps
+   * the queue from receiving a non-HTTP URI through any manual path.
    */
   const visibleLinks = useMemo(
     () =>
@@ -199,8 +199,9 @@ export const SourcePickerSheet = ({
   }, [mode, visible, visibleLinks]);
 
   /** One row per DISTINCT quality (best link wins), Auto ladder last.
-   * v4.2.0 — the ONLY embedded rows are controlled official YouTube
-   * identities, appended in play mode and hidden from downloads. */
+   * v4.3.0 — the ONLY identity rows are controlled YouTube uploads,
+   * appended in play mode and hidden from downloads. They resolve to
+   * direct media inside the ONE native player. */
   const rows = useMemo<QualityRow[]>(() => {
     const byQuality = new Map<number, QualityRow>();
     const addIfAbsent = (row: QualityRow) => {
@@ -257,7 +258,7 @@ export const SourcePickerSheet = ({
       });
     }
 
-    // 4. v4.2.0 — controlled official-player rows (PLAY only). These are
+    // 4. v4.3.0 — controlled native-stream identity rows (PLAY only):
     // video identities, not qualities or downloadable files.
     if (mode === 'play') {
       for (const link of visibleLinks) {

@@ -1,14 +1,15 @@
 /**
  * DORMANT LEGACY — direct googlevideo extraction (v4.1.0 and earlier).
  *
- * This module is NOT imported by the app's runtime provider. Flick v4.2.0
- * plays YouTube through the official IFrame player instead of minting
- * BotGuard PO tokens and scraping player responses. The code is kept ONLY
+ * This module is NOT imported by the app's runtime provider. Flick v4.3.0
+ * resolves YouTube identities through healthy Invidious/Piped APIs and a
+ * bounded native fallback in `youtubeNative.ts`, not through this on-device
+ * BotGuard mint / cipher / player-response chain. The code is kept ONLY
  * so historical field-diagnostic scripts and stream-shape regressions can
  * still exercise the old lane; nothing in `youtube.ts`, `registry.ts`,
  * `PlayerCore` or a release bundle reaches it.
  *
- * Do not re-enable it as the default playback strategy: the exact failure
+ * Do not re-enable it as the default extraction strategy: the exact failure
  * in the ورود في تربة مالحة / أهل الراية reports was
  * `matched=99 extracted=0` + `LOGIN_REQUIRED` on the /player endpoint.
  */

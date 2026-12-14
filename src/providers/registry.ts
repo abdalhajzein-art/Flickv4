@@ -207,10 +207,9 @@ export const sortLinks = (
   userLang: 'ar' | 'en',
 ): ExtractorLink[] =>
   [...links].sort((a, b) => {
-    // v4.2.0 — the official YouTube embed is always the LAST surface,
-    // independent of quality/volatility ties. Waves 1–2 already own the
-    // direct-file lanes; this keeps any late YouTube candidate behind
-    // every native MP4/HLS candidate in the sheet too.
+    // v4.3.0 — the YouTube identity is always LAST, independent of
+    // quality/volatility ties. Waves 1–2 own the direct-file lanes; this
+    // keeps any late YouTube candidate behind every native MP4/HLS link.
     const aYoutube = a.type === 'youtube';
     const bYoutube = b.type === 'youtube';
     if (aYoutube !== bYoutube) return aYoutube ? 1 : -1;
@@ -265,7 +264,7 @@ export const orderForStart = (
   userLang: 'ar' | 'en',
 ): ExtractorLink[] =>
   [...links].sort((a, b) => {
-    // v4.2.0 — official embed last, after every native direct-file rung.
+    // v4.3.0 — YouTube identity last, after every native direct-file rung.
     const aYoutube = a.type === 'youtube';
     const bYoutube = b.type === 'youtube';
     if (aYoutube !== bYoutube) return aYoutube ? 1 : -1;
@@ -298,7 +297,7 @@ export const orderForStart = (
  * 45s fleet default (v2.6.25's tuning — CF solves run parallel per host,
  * slow embed pages and multi-page season walks land well under it),
  * 60s Dailymotion (episode queries + the channel sweep), 20s YouTube
- * (v4.2.0 SEARCH ONLY — no /player call or BotGuard mint). A single
+ * (v4.3.0 SEARCH ONLY — no /player call or BotGuard mint). A single
  * dead site must never hold a whole cycle hostage; the per-link probe
  * and the player watchdog catch the rest.
  */
@@ -515,8 +514,8 @@ export const resolveAllLinks = async (
     };
     try {
       // v2.8.0 — the budget is per-provider (strategy.ts): the fleet
-      // default 45s, YouTube 20s (v4.2.0 search + match + official
-      // embed identities only; the 120s BotGuard mint is dormant),
+      // default 45s, YouTube 20s (v4.3.0 search + match + native
+      // stream identities only; the 120s BotGuard mint is dormant),
       // Dailymotion 60s (per-episode queries + the channel sweep),
       // arabseed 60s (the CF solve's headroom, v3.8.0).
       await withTimeout(run(), providerTimeoutMs(provider));

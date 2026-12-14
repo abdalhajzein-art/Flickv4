@@ -79,7 +79,7 @@ export const SourceDiagnostics = ({
 
   const youtubeLine = useMemo(() => {
     if (!trace) return t('src.diag.youtubeless');
-    if (trace.mode === 'official-embed') {
+    if (trace.mode === 'native-stream') {
       if (trace.results === 0) return t('src.diag.empty');
       return t('src.diag.embedStats', {
         results: trace.results,
@@ -99,13 +99,12 @@ export const SourceDiagnostics = ({
     });
   }, [trace]);
 
-  // v4.2.0 — in official-embed mode the ONLY diagnostic verdict is
-  // the strategy itself: no watch page, no PO-token mint, no /player
-  // ladder. Legacy traces (from historical scripts) keep their old
-  // watch/mint/tokenless lines below.
-  const embedLine = useMemo(
+  // v4.3.0 — in native-stream mode the provider emits a video identity;
+  // playback resolves it to a real HTTP(S) stream through bounded native
+  // lanes. Legacy extraction traces keep their old watch/mint lines below.
+  const nativeStreamLine = useMemo(
     () =>
-      trace?.mode === 'official-embed' ? t('src.diag.embedMode') : null,
+      trace?.mode === 'native-stream' ? t('src.diag.embedMode') : null,
     [trace],
   );
 
@@ -166,11 +165,11 @@ export const SourceDiagnostics = ({
         ? `youtube.names: ${trace.names.join(' | ')}`
         : 'youtube: not run',
       trace ? `youtube.queries: ${trace.queries.join(' | ')}` : null,
-      trace && trace.mode === 'official-embed'
-        ? `youtube.mode: official-iframe (search → match → play, no stream extraction)`
+      trace && trace.mode === 'native-stream'
+        ? `youtube.mode: native-http (search → match → direct HLS/MP4 resolver)`
         : null,
-      trace && trace.mode === 'official-embed'
-        ? `youtube.results=${trace.results} matched=${trace.matched} embeds=${trace.embeds}`
+      trace && trace.mode === 'native-stream'
+        ? `youtube.results=${trace.results} matched=${trace.matched} identities=${trace.embeds}`
         : trace
           ? `youtube.results=${trace.results} matched=${trace.matched} extracted=${trace.extractOk}/${trace.extractTried}`
           : null,
@@ -199,7 +198,7 @@ export const SourceDiagnostics = ({
       trace?.nsig ? `youtube.nsig: ${trace.nsig}` : null,
       trace?.tokenless ? `youtube.tokenless: ${trace.tokenless}` : null,
       trace &&
-      trace.mode !== 'official-embed' &&
+      trace.mode !== 'native-stream' &&
       trace.extractOk === 0 &&
       (/LOGIN_REQUIRED/.test(trace.tokenless ?? '') ||
         trace.watch === 'login-required')
@@ -239,9 +238,9 @@ export const SourceDiagnostics = ({
         <Text size="xs" className="text-muted-foreground">
           {youtubeLine}
         </Text>
-        {embedLine ? (
+        {nativeStreamLine ? (
           <Text size="xs" className="text-muted-foreground">
-            {embedLine}
+            {nativeStreamLine}
           </Text>
         ) : null}
         {arabseedLine ? (

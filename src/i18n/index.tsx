@@ -363,12 +363,12 @@ const STRINGS = {
     en: 'YouTube: {results} results, {matched} matched, {ok}/{tried} extracted.',
   },
   'src.diag.embedStats': {
-    ar: 'يوتيوب: {results} نتيجة، {matched} مطابقة، {embeds} رابط للمشغّل الرسمي (بلا استخراج).',
-    en: 'YouTube: {results} results, {matched} matched, {embeds} official-player links (no extraction).',
+    ar: 'يوتيوب: {results} نتيجة، {matched} مطابقة، {embeds} هوية تُحل إلى بث أصلي.',
+    en: 'YouTube: {results} results, {matched} matched, {embeds} identities resolved to native streams.',
   },
   'src.diag.embedMode': {
-    ar: 'استراتيجية يوتيوب: بحث → مطابقة → مشغّل رسمي مضمّن؛ لا سَكّ توكنات ولا روابط googlevideo.',
-    en: 'YouTube strategy: search → match → official embedded player; no PO-token mint or googlevideo extraction.',
+    ar: 'استراتيجية يوتيوب: بحث → مطابقة → حلّ هوية إلى رابط HLS/MP4 للمشغّل الأصلي؛ لا ويب فيو داخل المشغّل.',
+    en: 'YouTube strategy: search → match → resolve an identity to an HLS/MP4 URL for the native player; no in-player WebView.',
   },
   'src.diag.names': { ar: 'الأسماء المستخدمة: {names}', en: 'Names used: {names}' },
   'src.diag.watch': {
@@ -738,22 +738,22 @@ const STRINGS = {
     ar: 'تعذّر فك ترميز هذا الملف على جهازك.',
     en: "This file can't be decoded on your device.",
   },
-  // v4.2.0 — official YouTube IFrame errors, in plain language.
+  // v4.3.0 — native YouTube stream resolver errors, in plain language.
   'pc.errYoutubeBlocked': {
-    ar: 'صاحب الفيديو منع تضمينه في التطبيقات — جارٍ تجربة رفع آخر…',
-    en: 'The upload owner disabled embedded playback — trying another upload…',
+    ar: 'تعذّر الحصول على بث أصلي لهذا الفيديو — جارٍ تجربة رفع آخر…',
+    en: 'Could not obtain a native stream for this upload — trying another upload…',
   },
   'pc.errYoutubeGone': {
     ar: 'هذا الرفع غير متاح الآن — جارٍ تجربة رفع آخر…',
     en: 'This upload is unavailable — trying another upload…',
   },
   'pc.errYoutubeNetwork': {
-    ar: 'تعذّر تحميل مشغّل يوتيوب — تحقّق من الشبكة ثم أعد المحاولة.',
-    en: "YouTube's player could not load — check your connection and retry.",
+    ar: 'تعذّر جلب رابط البث الأصلي من يوتيوب — تحقّق من الشبكة ثم أعد المحاولة.',
+    en: 'Could not resolve a native YouTube stream — check your connection and retry.',
   },
   'pc.errYoutubeGeneric': {
-    ar: 'رفض يوتيوب تشغيل هذا الرفع ({reason}) — جارٍ تجربة مصدر آخر…',
-    en: 'YouTube refused this upload ({reason}) — trying another source…',
+    ar: 'فشل تشغيل البث الأصلي ({reason}) — جارٍ تجربة مصدر آخر…',
+    en: 'Native stream failed ({reason}) — trying another source…',
   },
 
   // ------------------------------------------------------ party validation
@@ -836,8 +836,8 @@ const STRINGS = {
     en: 'Auto — all qualities',
   },
   'src.youtubeEmbed': {
-    ar: 'يوتيوب — المشغّل الرسمي',
-    en: 'YouTube — official player',
+    ar: 'يوتيوب — بث في المشغّل الأصلي',
+    en: 'YouTube — native player stream',
   },
   'src.via': { ar: 'عبر {name}', en: 'via {name}' },
   'src.searchingCount': {

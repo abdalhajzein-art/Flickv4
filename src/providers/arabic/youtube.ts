@@ -1,5 +1,5 @@
 /**
- * YouTube provider — SEARCH + MATCH + OFFICIAL EMBED (v4.2.0).
+ * YouTube provider — SEARCH + MATCH + NATIVE STREAM (v4.3.0).
  *
  * THE ROOT CAUSE, from the user's own field reports:
  *
@@ -9,25 +9,24 @@
  *   verdict: youtube demands sign-in for this video (bot check)
  *
  * Searching and matching were ALWAYS healthy. The failure was the attempt
- * to turn a YouTube watch page into a private `googlevideo.com` media URL:
- * Innertube player calls, cipher/n solvers, BotGuard PO-token mints and a
- * pot server. YouTube answers that entire family of calls with
- * `LOGIN_REQUIRED` on a device/network it considers automated. No amount of
- * client-ladder tuning can make a third-party /player extraction reliable.
+ * to turn a YouTube watch page into a private `googlevideo.com` media URL
+ * from the device. The v4.2.0 answer — an IFrame/WebView inside the main
+ * player — was REJECTED: it broke the individual player and cannot carry
+ * the host/guest room clock.
  *
- * THE RADICAL SIMPLIFICATION: stop extracting YouTube. A matched upload is
- * emitted as a stable `flick-youtube://watch/<videoId>` identity, played by
- * YouTube's OWN IFrame API (`src/components/player/YoutubeEmbedSurface.tsx`).
- * There is no player API call to wall, no PO token, no signed CDN URL and no
- * cipher. The same `ExtractorLink` pipeline, source picker, play/pause/seek
- * controls and watch-party clock drive it; PlayerCore swaps ONLY the video
- * surface, not the player experience. Rooms publish the tiny video identity,
- * so every member is guaranteed to be on the same upload while still
- * following the host's clock on their own device.
+ * THE v4.3.0 FIX: a gate-approved upload is emitted as a stable
+ * `flick-youtube://watch/<videoId>` identity. At playback time the ONE
+ * native <Video> surface resolves that identity to a real HTTP(S)
+ * HLS/muxed-MP4 URL through healthy Invidious/Piped APIs, an optional
+ * self-hosted PO-token server, or a minimal tokenless native battery
+ * (see `youtubeNative.ts`). No WebView is mounted in the player
+ * hierarchy. The same `ExtractorLink` pipeline, source picker,
+ * play/pause/seek controls, PiP and watch-party clock drive it.
  *
- * The old extraction chain is preserved, DORMANT, in `ytLegacy.ts` for
- * historical diagnostics only. It is not imported here and is not bundled
- * into the app's runtime path.
+ * Rooms publish the tiny video identity, so every member is guaranteed
+ * to be on the SAME upload while each device mints its own playable URL
+ * and follows the host's clock. The old on-device extraction chain is
+ * preserved, DORMANT, in `ytLegacy.ts` for historical diagnostics only.
  */
 
 import { http, httpGet } from '../http';
@@ -46,9 +45,9 @@ import type {
   TmdbMeta,
 } from '../types';
 import {
-  isYoutubeEmbedUri,
-  youtubeEmbedField,
-  youtubeEmbedUri,
+  isYoutubeIdentityUri,
+  youtubeIdentityField,
+  youtubeIdentityUri,
   youtubeVideoIdOf,
 } from '../../utils/youtubeVideoId';
 import { yearConflicts } from './gates';
@@ -301,14 +300,14 @@ const SPAM_HASHTAGS = (title: string): boolean =>
 
 export interface YoutubeTrace {
   at: number;
-  /** v4.2.0 — the lane is always the official player, never extraction. */
-  mode: 'official-embed';
+  /** v4.3.0 — the lane resolves a native HTTP stream, never a WebView. */
+  mode: 'native-stream';
   names: string[];
   queries: string[];
   results: number;
   /** Candidates that passed ALL identity/duration/episode/season gates. */
   matched: number;
-  /** Embed identities handed to the player engine. */
+  /** Video identities handed to the native resolver. */
   embeds: number;
   /** Legacy counters kept for report compatibility; mirror `embeds`. */
   extractTried: number;
@@ -336,16 +335,16 @@ const healedNameCandidates = async (meta: TmdbMeta): Promise<string[]> => {
 };
 
 /** Build one engine link from a gate-approved YouTube upload. */
-const embedLinkFor = (video: YtVideo): ExtractorLink => ({
+const identityLinkFor = (video: YtVideo): ExtractorLink => ({
   source: 'youtube',
   name: `YouTube · ${video.channel}`.slice(0, 60),
-  url: youtubeEmbedUri(video.videoId, {
+  url: youtubeIdentityUri(video.videoId, {
     title: video.title,
     channel: video.channel,
     durationSec: video.durationSec,
   }),
   type: 'youtube',
-  // YouTube owns the adaptive quality ladder; the app shows one "Auto" row.
+  // The native resolver picks the best muxed/ladder URL per device.
   quality: 0,
   language: 'ar',
   parentUrl: `https://www.youtube.com/watch?v=${video.videoId}`,
@@ -357,17 +356,20 @@ const embedLinkFor = (video: YtVideo): ExtractorLink => ({
  * Guests use it to lock onto the EXACT same upload instead of re-ranking a
  * fresh search result on a different device/network.
  */
-export const youtubeEmbedLinkFromUri = (
+export const youtubeNativeLinkFromUri = (
   uri: string,
 ): ExtractorLink | null => {
-  if (!isYoutubeEmbedUri(uri)) return null;
+  if (!isYoutubeIdentityUri(uri)) return null;
   const videoId = youtubeVideoIdOf(uri);
   if (!videoId) return null;
-  const title = youtubeEmbedField(uri, 'title') ?? `YouTube ${videoId}`;
-  const channel = youtubeEmbedField(uri, 'channel') ?? 'YouTube';
-  const durationSec = Number(youtubeEmbedField(uri, 'duration') ?? 0) || 0;
-  return embedLinkFor({ videoId, title, channel, durationSec });
+  const title = youtubeIdentityField(uri, 'title') ?? `YouTube ${videoId}`;
+  const channel = youtubeIdentityField(uri, 'channel') ?? 'YouTube';
+  const durationSec = Number(youtubeIdentityField(uri, 'duration') ?? 0) || 0;
+  return identityLinkFor({ videoId, title, channel, durationSec });
 };
+
+/** v4.2.0 alias — same identity, now played by the native resolver. */
+export const youtubeEmbedLinkFromUri = youtubeNativeLinkFromUri;
 
 export const youtubeProvider: TmdbDirectProvider = {
   id: 'youtube',
@@ -376,7 +378,8 @@ export const youtubeProvider: TmdbDirectProvider = {
   mainUrl: 'https://www.youtube.com',
   priority: 1,
   // Wave 3 / absolute last resort behind عرب سيد and Dailymotion. Its
-  // budget is now 20s because it SEARCHES ONLY (strategy.ts).
+  // budget stays 20s because this provider SEARCHES ONLY; the native
+  // stream resolver has its own bounded playback-time budget.
 
   async search() {
     return [];
@@ -394,7 +397,7 @@ export const youtubeProvider: TmdbDirectProvider = {
     const showName = names[0];
     const trace: YoutubeTrace = {
       at: Date.now(),
-      mode: 'official-embed',
+      mode: 'native-stream',
       names,
       queries: [],
       results: 0,
@@ -458,7 +461,7 @@ export const youtubeProvider: TmdbDirectProvider = {
 
     for (let qi = 0; qi < queries.length; qi++) {
       // Every query shares ONE wall-clock budget. Late queries can never
-      // emit an embed after the 20s provider wave has already timed out.
+      // emit an identity after the 20s provider wave has already timed out.
       const remainingMs =
         SEARCH_BUDGET_MS - (Date.now() - searchStartedAt);
       if (remainingMs < 1_000) break;
@@ -507,14 +510,14 @@ export const youtubeProvider: TmdbDirectProvider = {
             continue;
           }
         }
-        emitted.push(embedLinkFor(video));
+        emitted.push(identityLinkFor(video));
       }
 
       if (emitted.length) {
         trace.matched += emitted.length;
         trace.embeds += emitted.length;
-        // Legacy report fields: an embed is not an "extraction", but these
-        // counters keep old diagnostics/tests from reading undefined.
+        // Legacy report fields: an identity is not an "extraction", but
+        // these counters keep old diagnostics/tests from reading undefined.
         trace.extractTried += emitted.length;
         trace.extractOk += emitted.length;
         emitted.forEach(onLink);
