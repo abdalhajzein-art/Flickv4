@@ -11,6 +11,8 @@
  * first-class citizen, not a side effect of server choice.
  */
 
+import { YOUTUBE_EMBED_PREFIX, isYoutubeEmbedUri } from '../utils/youtubeVideoId';
+
 /** A subtitle track attached to a link (VTT/SRT URL). */
 export interface ProviderSubtitleFile {
   label: string;
@@ -18,15 +20,15 @@ export interface ProviderSubtitleFile {
 }
 
 /**
- * v2.7.4 — NATIVE-ONLY: the v2.7.3 `'youtube'` member (an embedded-player
- * lane whose link was an ordinary watch URL played through a WebView
- * surface) is REMOVED — the field verdict rejected WebView playback
- * outright (it desyncs watch-party rooms and splits the experience).
- * Every emitted link is a direct media URL ExoPlayer plays; a YouTube
- * upload whose stream mint is refused is skipped exactly like a dead
- * site link (see src/providers/arabic/youtube.ts).
+ * v4.2.0 — ONE controlled exception to native-only playback:
+ * `'youtube'` is a stable video identity played by YouTube's official
+ * IFrame player, not a direct media URL. The v2.7.3 attempt was rejected
+ * because it was an UNCONTROLLED WebView surface that desynced rooms.
+ * `YoutubeEmbedSurface` now implements the same play/pause/seek/progress
+ * contract as ExoPlayer, so PlayerCore's room clock and controls stay the
+ * single source of truth. Every OTHER link remains a direct HLS/MP4 file.
  */
-export type ProviderLinkType = 'hls' | 'mp4' | 'dash';
+export type ProviderLinkType = 'hls' | 'mp4' | 'dash' | 'youtube';
 
 /**
  * One playable link — the TypeScript twin of CloudStream's `ExtractorLink`.
@@ -40,7 +42,10 @@ export interface ExtractorLink {
   source: string;
   /** Human label shown in lists, e.g. `FaselHD · 1080p`. */
   name: string;
-  /** Direct media URL. */
+  /**
+   * Direct media URL, or a `flick-youtube://watch/<videoId>` identity for
+   * the official YouTube player. Never a watch/embed PAGE URL.
+   */
   url: string;
   type: ProviderLinkType;
   /** Video height. 0 = auto (HLS master, switch in player). */
@@ -245,6 +250,7 @@ export const qualityFromLabel = (label: string | null | undefined): number => {
 
 /** Infer the link type from a URL (mirrors CloudStream's inferTypeFromUrl). */
 export const inferLinkType = (url: string): ProviderLinkType => {
+  if (url.startsWith(YOUTUBE_EMBED_PREFIX)) return 'youtube';
   const clean = url.split('?')[0].toLowerCase();
   if (clean.endsWith('.m3u8') || /[?&](type|ext)=m3u8\b/i.test(url)) {
     return 'hls';
@@ -268,6 +274,9 @@ export const inferLinkType = (url: string): ProviderLinkType => {
  * plus the provider UA when none is set.
  */
 export const linkHeaders = (link: ExtractorLink): Record<string, string> => {
+  // An official embed is not an HTTP file: sending a fake CDN User-Agent
+  // or Referer to it would be meaningless (and could confuse diagnostics).
+  if (link.type === 'youtube' || isYoutubeEmbedUri(link.url)) return {};
   const headers: Record<string, string> = { ...(link.headers ?? {}) };
   if (
     link.referer &&

@@ -330,7 +330,7 @@ block('FOCUS strategy routing', () => {
   ok('arabseed skipped for foreign', strategyWaveFor(provider('arabseed'), false) === null);
   ok('youtube skipped for foreign', strategyWaveFor(provider('youtube'), false) === null);
   ok('mycima skipped for foreign', strategyWaveFor(provider('mycima'), false) === null);
-  ok('youtube budget 120s', providerTimeoutMs(provider('youtube')) === 120_000);
+  ok('youtube search-only budget 20s (v4.2.0)', providerTimeoutMs(provider('youtube')) === 20_000);
   ok('dailymotion budget 60s', providerTimeoutMs(provider('dailymotion')) === 60_000);
   ok(
     'arabseed budget 60s (CF solve headroom, v3.8.0)',
@@ -1102,8 +1102,8 @@ block('start-low ordering (v3.9.1)', () => {
 });
 
 // ------------------------------------------------- v4.0.0 traditional fetch
-import { formatsToYtStream } from '../src/providers/arabic/youtube';
-import { attachPotToStream } from '../src/providers/arabic/youtube';
+import { formatsToYtStream } from '../src/providers/arabic/ytLegacy';
+import { attachPotToStream } from '../src/providers/arabic/ytLegacy';
 block('v4.0.0 traditional-fetch stream shape', () => {
   // A realistic streamingData answer: two muxed mp4 rungs, out of order
   // (the call sites hand over PRE-FILTERED video/mp4 rows only — the

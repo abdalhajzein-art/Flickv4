@@ -79,6 +79,14 @@ export const SourceDiagnostics = ({
 
   const youtubeLine = useMemo(() => {
     if (!trace) return t('src.diag.youtubeless');
+    if (trace.mode === 'official-embed') {
+      if (trace.results === 0) return t('src.diag.empty');
+      return t('src.diag.embedStats', {
+        results: trace.results,
+        matched: trace.matched,
+        embeds: trace.embeds,
+      });
+    }
     if (trace.results === 0) return t('src.diag.empty');
     if (trace.matched > 0 && trace.extractOk === 0) {
       return t('src.diag.zeroExtract');
@@ -91,11 +99,16 @@ export const SourceDiagnostics = ({
     });
   }, [trace]);
 
-  // v3.9.2 — the TRADITIONAL watch-page lane's verdict. This is the
-  // primary lane now, so its line replaces the mint's: `ok:360p` says
-  // the fetch worked, `login-required` names the bot-wall, and
-  // everything else (no-player-response, net, unsolved-challenges) is
-  // the next field report's answer.
+  // v4.2.0 — in official-embed mode the ONLY diagnostic verdict is
+  // the strategy itself: no watch page, no PO-token mint, no /player
+  // ladder. Legacy traces (from historical scripts) keep their old
+  // watch/mint/tokenless lines below.
+  const embedLine = useMemo(
+    () =>
+      trace?.mode === 'official-embed' ? t('src.diag.embedMode') : null,
+    [trace],
+  );
+
   const watchLine = useMemo(() => {
     if (!trace || !trace.watch) return null;
     return t('src.diag.watch', { diag: trace.watch });
@@ -153,9 +166,14 @@ export const SourceDiagnostics = ({
         ? `youtube.names: ${trace.names.join(' | ')}`
         : 'youtube: not run',
       trace ? `youtube.queries: ${trace.queries.join(' | ')}` : null,
-      trace
-        ? `youtube.results=${trace.results} matched=${trace.matched} extracted=${trace.extractOk}/${trace.extractTried}`
+      trace && trace.mode === 'official-embed'
+        ? `youtube.mode: official-iframe (search → match → play, no stream extraction)`
         : null,
+      trace && trace.mode === 'official-embed'
+        ? `youtube.results=${trace.results} matched=${trace.matched} embeds=${trace.embeds}`
+        : trace
+          ? `youtube.results=${trace.results} matched=${trace.matched} extracted=${trace.extractOk}/${trace.extractTried}`
+          : null,
       openHosts.length
         ? `openHosts: ${openHosts
             .map((host) => {
@@ -181,6 +199,7 @@ export const SourceDiagnostics = ({
       trace?.nsig ? `youtube.nsig: ${trace.nsig}` : null,
       trace?.tokenless ? `youtube.tokenless: ${trace.tokenless}` : null,
       trace &&
+      trace.mode !== 'official-embed' &&
       trace.extractOk === 0 &&
       (/LOGIN_REQUIRED/.test(trace.tokenless ?? '') ||
         trace.watch === 'login-required')
@@ -220,6 +239,11 @@ export const SourceDiagnostics = ({
         <Text size="xs" className="text-muted-foreground">
           {youtubeLine}
         </Text>
+        {embedLine ? (
+          <Text size="xs" className="text-muted-foreground">
+            {embedLine}
+          </Text>
+        ) : null}
         {arabseedLine ? (
           <Text size="xs" className="text-muted-foreground">
             {arabseedLine}

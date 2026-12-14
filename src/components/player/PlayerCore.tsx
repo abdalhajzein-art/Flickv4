@@ -34,6 +34,10 @@ import { Center } from '@/components/ui/center';
 import { Spinner } from '@/components/ui/spinner';
 import { Text } from '@/components/ui/text';
 import { PlayerControls } from '@/src/components/player/PlayerControls';
+import {
+  YoutubeEmbedSurface,
+  type YoutubeEmbedHandle,
+} from '@/src/components/player/YoutubeEmbedSurface';
 import { PlayerEpisodeDrawer } from '@/src/components/player/PlayerEpisodeDrawer';
 import { PartyLobbyModal } from '@/src/components/party/PartyLobbyModal';
 import { PlayerChatDrawer } from '@/src/components/party/PlayerChatDrawer';
@@ -85,6 +89,10 @@ import type { StreamflixSubtitle } from '@/src/services/StreamflixService';
 import type { ExtractorLink } from '@/src/providers/types';
 import type { WyzieSubtitle } from '@/src/services/WyzieService';
 import { writeNativeVttCache } from '@/src/utils/nativeSubtitleCache';
+import {
+  isYoutubeEmbedUri,
+  youtubeVideoIdOf,
+} from '@/src/utils/youtubeVideoId';
 import { WyzieService } from '@/src/services/WyzieService';
 import type { LocalDownloadedSubtitle } from '@/src/services/DownloadService';
 import type { Episode, MediaItem } from '@/src/types';
@@ -428,14 +436,44 @@ export const PlayerCore = ({
     videoVolume,
   } = useDevicePlaybackLevels();
   const { aspect, setAspect } = useVideoAspect();
+
+  // HLS-variant state. The master URI is captured once from the initial
+  // `source` prop so quality swaps can always jump back to Auto.
+  // v4.2.0 — the SAME source object also carries a `flick-youtube://` video
+  // identity; that branch renders the official embed instead of <Video>.
+  const sourceObj = typeof source === 'object' && source ? source : null;
+  const masterUri = typeof sourceObj?.uri === 'string' ? sourceObj.uri : null;
+  const isHls =
+    !!masterUri && (sourceObj?.type === 'm3u8' || masterUri.includes('.m3u8'));
+  const isYoutubeEmbed = isYoutubeEmbedUri(masterUri);
+  const youtubeVideoId = isYoutubeEmbed
+    ? youtubeVideoIdOf(masterUri ?? '')
+    : null;
+
   const videoRef = useRef<VideoRef>(null);
+  const youtubeRef = useRef<YoutubeEmbedHandle | null>(null);
   const isTVShow = item.media_type === 'tv';
   // v3.9.1 — the playhead mirror (see the prop doc). REF-BACKED so the
   // callback identity never re-renders this component: the 1 Hz interval
   // below reads it fresh each tick.
   const onPlayheadRef = useRef(onPlayhead);
   onPlayheadRef.current = onPlayhead;
-  const pipSupported = isPipSupported();
+  /**
+   * v4.2.0 — ONE seek contract for both playback surfaces. Every resume,
+   * scrub, guest-clock correction and host control message lands here;
+   * neither the callers nor the watch-party protocol know which surface
+   * is mounted.
+   */
+  const seekTo = useCallback(
+    (seconds: number) => {
+      if (isYoutubeEmbed) youtubeRef.current?.seekTo(seconds);
+      else videoRef.current?.seek(seconds);
+    },
+    [isYoutubeEmbed],
+  );
+  // Android PiP belongs to the native ExoPlayer surface. The official
+  // YouTube IFrame player cannot be mirrored into that window.
+  const pipSupported = !isYoutubeEmbed && isPipSupported();
   const enterPip = useCallback(() => {
     videoRef.current?.enterPictureInPicture();
   }, []);
@@ -497,12 +535,6 @@ export const PlayerCore = ({
   const [showWatchNext, setShowWatchNext] = useState(false);
   const [pendingWatchNext, setPendingWatchNext] = useState(false);
 
-  // HLS-variant state. The master URI is captured once from the initial
-  // `source` prop so quality swaps can always jump back to Auto.
-  const sourceObj = typeof source === 'object' && source ? source : null;
-  const masterUri = typeof sourceObj?.uri === 'string' ? sourceObj.uri : null;
-  const isHls =
-    !!masterUri && (sourceObj?.type === 'm3u8' || masterUri.includes('.m3u8'));
   const [variants, setVariants] = useState<Variant[]>([]);
   // Fallback quality list straight from the native player (ExoPlayer's
   // parsed rendition tracks, reported by `onLoad`). Some CDNs serve the
@@ -546,7 +578,11 @@ export const PlayerCore = ({
   // "native" mode did before this migration (there was never anything
   // embedded to select).
   const useNativeSidecar =
-    nativeSubtitlesEnabled && !(Platform.OS === 'ios' && isHls);
+    // The official embed has no react-native-video source to setSource()
+    // sidecar tracks on. Component-mode SubtitleCueTicker stays available.
+    !isYoutubeEmbed &&
+    nativeSubtitlesEnabled &&
+    !(Platform.OS === 'ios' && isHls);
 
   // Online: Wyzie SRT search drives the picker (format=vtt often returns an
   // empty list). Offline: `localSubtitles` skips the network. Cue parse is
@@ -1153,7 +1189,7 @@ export const PlayerCore = ({
     const resumeAt =
       sidecarResumeSecRef.current ?? pendingSeekRef.current ?? null;
     if (resumeAt != null && resumeAt > 0) {
-      videoRef.current?.seek(resumeAt);
+      seekTo(resumeAt);
       currentTimeRef.current = resumeAt;
       setCurrentTime(resumeAt);
     }
@@ -1166,7 +1202,7 @@ export const PlayerCore = ({
       }
       sidecarWasPlayingRef.current = false;
     }
-  }, []);
+  }, [seekTo]);
 
   // Apply (or clear) the local-VTT sidecar whenever the converted file is
   // ready or the user turns captions Off / changes sync offset. Preserve
@@ -1269,10 +1305,10 @@ export const PlayerCore = ({
         finishSidecarResume();
       } else if (!didResumeRef.current && resumeFrom != null && resumeFrom > 0) {
         didResumeRef.current = true;
-        videoRef.current?.seek(resumeFrom);
+        seekTo(resumeFrom);
       }
     },
-    [resumeFrom, finishSidecarResume, isHls],
+    [resumeFrom, finishSidecarResume, isHls, seekTo],
   );
 
   const onError = useCallback(
@@ -1383,7 +1419,10 @@ export const PlayerCore = ({
     if (stallWatchdogRef.current) clearInterval(stallWatchdogRef.current);
     stallWatchdogRef.current = null;
     if (!uri || isLocalDownload || !onPlaybackFailed) return;
-    if (!/^https?:\/\//i.test(uri)) return;
+    // v4.2.0 — the official IFrame has no HTTP range probe, but its
+    // 1 Hz getCurrentTime poll feeds the SAME playhead ref. A frozen
+    // embed (including an invisible sign-in wall) must fail over too.
+    if (!/^https?:\/\//i.test(uri) && !isYoutubeEmbedUri(uri)) return;
     // Watchdog arms on onLoad (see onLoad handler below) — the stall
     // clock starts only once the media actually parsed.
     stallWatchdogRef.current = setInterval(() => {
@@ -1450,6 +1489,12 @@ export const PlayerCore = ({
     }
   }, []);
 
+  const disarmStallWatchdog = useCallback((): void => {
+    stallRef.current.armed = false;
+    if (stallWatchdogRef.current) clearInterval(stallWatchdogRef.current);
+    stallWatchdogRef.current = null;
+  }, []);
+
   const onProgress = useCallback(
     (e: OnProgressData) => {
       // REF ONLY — no setState here. Every progress event used to
@@ -1474,7 +1519,7 @@ export const PlayerCore = ({
         const resumeAt = sidecarResumeSecRef.current;
         // Backup seek if onLoad missed and we're still at the reload origin.
         if (resumeAt != null && resumeAt > 1 && e.currentTime < 1) {
-          videoRef.current?.seek(resumeAt);
+          seekTo(resumeAt);
           return;
         }
         if (resumeAt != null && Math.abs(e.currentTime - resumeAt) < 1.5) {
@@ -1493,13 +1538,13 @@ export const PlayerCore = ({
         const pending = pendingGuestSeekRef.current;
         pendingGuestSeekRef.current = null;
         if (pending != null && Math.abs(e.currentTime - pending) > 1.5) {
-          videoRef.current?.seek(pending);
+          seekTo(pending);
           currentTimeRef.current = pending;
           return;
         }
       }
     },
-    [finishSidecarResume, partyRole, settleUserSeek],
+    [finishSidecarResume, partyRole, settleUserSeek, seekTo],
   );
 
   // ------------------------------------------------- PiP-native transport
@@ -1811,19 +1856,19 @@ export const PlayerCore = ({
           return;
         }
         sendParty({ type: 'control', action: 'seek', positionSeconds: next });
-        videoRef.current?.seek(next);
+        seekTo(next);
         armUserSeek(next);
         show();
         return;
       }
-      videoRef.current?.seek(next);
+      seekTo(next);
       armUserSeek(next);
       if (partyRole === 'host') {
         sendParty({ type: 'seek', positionSeconds: next });
       }
       show();
     },
-    [show, partyRole, partyCanControl, sendParty, armUserSeek],
+    [show, partyRole, partyCanControl, sendParty, armUserSeek, seekTo],
   );
 
   const seekToFraction = useCallback(
@@ -1836,18 +1881,18 @@ export const PlayerCore = ({
             return;
           }
           sendParty({ type: 'control', action: 'seek', positionSeconds: next });
-          videoRef.current?.seek(next);
+          seekTo(next);
           armUserSeek(next);
           return;
         }
-        videoRef.current?.seek(next);
+        seekTo(next);
         armUserSeek(next);
         if (partyRole === 'host') {
           sendParty({ type: 'seek', positionSeconds: next });
         }
       }
     },
-    [duration, partyRole, sendParty, armUserSeek],
+    [duration, partyRole, sendParty, armUserSeek, seekTo],
   );
 
   useEffect(() => {
@@ -1904,7 +1949,7 @@ export const PlayerCore = ({
           return;
         }
         if (Math.abs(currentTimeRef.current - target) > 1.5) {
-          videoRef.current?.seek(target);
+          seekTo(target);
           currentTimeRef.current = target;
         }
       }
@@ -1922,12 +1967,12 @@ export const PlayerCore = ({
             positionSeconds: currentTimeRef.current,
           });
         } else if (msg.action === 'seek' && msg.positionSeconds != null) {
-          videoRef.current?.seek(msg.positionSeconds);
+          seekTo(msg.positionSeconds);
           sendParty({ type: 'seek', positionSeconds: msg.positionSeconds });
         }
       }
     });
-  }, [subscribeParty, partyRole, sendParty]);
+  }, [subscribeParty, partyRole, sendParty, seekTo]);
 
   useEffect(() => {
     if (partyRole !== 'host' || !partyRoom) return;
@@ -1965,6 +2010,73 @@ export const PlayerCore = ({
       sendParty({ type: 'buffering', buffering: !!e.isBuffering });
     },
     [partyRole, sendParty],
+  );
+
+  // --------------------------------------------------- official YouTube lane
+  // These adapters feed the IFrame surface into the SAME refs, watchdog
+  // gates, controls, continue-watching clock and party subscriber as
+  // react-native-video. No second play/pause state exists.
+  const onYoutubeReady = useCallback(
+    (readyDuration: number) => {
+      setStatus('ready');
+      loadReadyRef.current = true;
+      if (readyDuration > 0) {
+        setDuration(readyDuration);
+        durationRef.current = readyDuration;
+      }
+      if (!didResumeRef.current && resumeFrom != null && resumeFrom > 0) {
+        didResumeRef.current = true;
+        seekTo(resumeFrom);
+      }
+      armStallWatchdog();
+    },
+    [resumeFrom, seekTo, armStallWatchdog],
+  );
+
+  const onYoutubeDuration = useCallback((nextDuration: number) => {
+    setDuration(nextDuration);
+    durationRef.current = nextDuration;
+  }, []);
+
+  const onYoutubeProgress = useCallback(
+    (currentTime: number) => {
+      onProgress({
+        currentTime,
+        // The IFrame API exposes no buffered range. Show an honest empty
+        // buffer bar instead of pretending the whole episode is cached.
+        playableDuration: currentTime,
+        seekableDuration: durationRef.current,
+      });
+    },
+    [onProgress],
+  );
+
+  const onYoutubeEnd = useCallback(() => {
+    // A natural end is not a stalled link: stop the watchdog before the
+    // Up Next / series-end overlay takes over.
+    disarmStallWatchdog();
+    onEnd();
+  }, [disarmStallWatchdog, onEnd]);
+
+  const onYoutubeError = useCallback(
+    (reason: string) => {
+      // An IFrame error is definitive: do not let the stall watchdog
+      // report the SAME dead upload a second time 12s later.
+      disarmStallWatchdog();
+      setStatus('error');
+      if (reason === 'embed_not_allowed' || reason === 'invalid_parameter') {
+        setErrorMessage(t('pc.errYoutubeBlocked'));
+      } else if (reason === 'video_not_found') {
+        setErrorMessage(t('pc.errYoutubeGone'));
+      } else if (reason === 'ready-timeout' || reason === 'HTML5_error') {
+        setErrorMessage(t('pc.errYoutubeNetwork'));
+      } else {
+        setErrorMessage(t('pc.errYoutubeGeneric', { reason }));
+      }
+      // Let the screen walk to the next matched upload / provider.
+      onPlaybackFailed?.(currentTimeRef.current);
+    },
+    [onPlaybackFailed, t, disarmStallWatchdog],
   );
 
   useEffect(() => {
@@ -2077,6 +2189,22 @@ export const PlayerCore = ({
     >
       <StatusBar hidden={!compact} />
       {isFocused && boxSize.width > 0 && (
+        isYoutubeEmbed && youtubeVideoId ? (
+          <YoutubeEmbedSurface
+            ref={youtubeRef}
+            videoId={youtubeVideoId}
+            play={!paused}
+            playbackRate={playbackRate}
+            volume={videoVolume}
+            resumeFrom={resumeFrom ?? 0}
+            onReady={onYoutubeReady}
+            onDuration={onYoutubeDuration}
+            onProgress={onYoutubeProgress}
+            onBuffering={(buffering) => onBuffer({ isBuffering: buffering })}
+            onEnd={onYoutubeEnd}
+            onError={onYoutubeError}
+          />
+        ) : (
         <Video
           ref={videoRef}
           source={initialSource}
@@ -2172,6 +2300,7 @@ export const PlayerCore = ({
           onPictureInPictureStatusChanged={onPipStatusChanged}
           onPlaybackStateChanged={onPlaybackStateChanged}
         />
+        )
       )}
 
       {status === 'loading' && (

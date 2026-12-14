@@ -71,7 +71,11 @@ import {
   type PartyContent,
 } from '@/src/party/protocol';
 import { mediaItemFromPartyContent } from '@/src/party/content';
-import { youtubeProvider } from '@/src/providers/arabic/youtube';
+import {
+  youtubeEmbedLinkFromUri,
+  youtubeProvider,
+} from '@/src/providers/arabic/youtube';
+import { isYoutubeEmbedUri } from '@/src/utils/youtubeVideoId';
 import {
   cachedSourceToVideoSource,
   loadResolvedSource,
@@ -361,10 +365,63 @@ export const RoomScreen = ({
     [finish],
   );
 
-  // v2.6.34 — YouTube rescue (parity with the solo player's v2.6.33):
-  // when the walk exhausts every engine link (dead site CDNs are the
-  // classic-drama norm), one direct YouTube pass runs before the room
-  // despairs. Rescued links join the walk as first-class candidates.
+  /**
+   * v4.2.0 — THE SAME UPLOAD ON EVERY SCREEN.
+   *
+   * Direct media links must stay per-device (IP-bound Dailymotion/HLS
+   * tokens). A YouTube videoId has no such binding: the host publishes the
+   * tiny official-embed URI and guests adopt it verbatim. This removes the
+   * last watch-party mismatch where two devices could independently rank
+   * two different full-episode uploads of the same title. The clock stays
+   * the ONLY continuously synced playback state.
+   */
+  const hostYoutubeUri =
+    role === 'guest' && isYoutubeEmbedUri(room?.source?.uri)
+      ? room?.source?.uri ?? null
+      : null;
+  // Adopt ONCE per (content, host upload). A later manual pick or failover
+  // must not be yanked back to the host's upload forever.
+  const adoptedHostYoutubeKeyRef = useRef<string | null>(null);
+  useEffect(() => {
+    if (!hostYoutubeUri) return;
+    const key = `${contentKey}:${hostYoutubeUri}`;
+    if (adoptedHostYoutubeKeyRef.current === key) return;
+    const guestUri =
+      typeof sourceRef.current?.uri === 'string'
+        ? sourceRef.current.uri
+        : null;
+    // A native direct file is device-bound and already plays this episode —
+    // keep it. Only an absent source or a DIFFERENT YouTube upload is
+    // replaced with the host's exact videoId.
+    if (guestUri && !isYoutubeEmbedUri(guestUri)) return;
+    const link = youtubeEmbedLinkFromUri(hostYoutubeUri);
+    if (!link) return;
+    const id = engineLinkIdOf(link);
+    adoptedHostYoutubeKeyRef.current = key;
+    if (activeLinkId === id) return;
+    const clock = getRoomClock();
+    resumeRef.current = clock
+      ? Math.max(0, predictedHostTime(clock))
+      : resumeRef.current;
+    triedLinkIdsRef.current.delete(id);
+    setEngineLinks((prev) =>
+      prev.some((candidate) => engineLinkIdOf(candidate) === id)
+        ? prev
+        : [...prev, link],
+    );
+    playEngineLink(link);
+  }, [
+    hostYoutubeUri,
+    contentKey,
+    activeLinkId,
+    getRoomClock,
+    playEngineLink,
+  ]);
+
+  // v4.2.0 — YouTube rescue (parity with the solo player): when the walk
+  // exhausts every engine link, one search/match pass emits official-embed
+  // identities before the room despairs. Rescued links join the walk as
+  // first-class candidates; no /player or PO-token lane is involved.
   const rescuedLinksRef = useRef<ExtractorLink[]>([]);
   const youtubeRescueDoneRef = useRef(false);
   // While the rescue runs, `source` is null and `noSource` false — the
@@ -480,6 +537,14 @@ export const RoomScreen = ({
         link: auto,
       });
     }
+    for (const link of engineLinks) {
+      if (link.type !== 'youtube') continue;
+      out.push({
+        id: engineLinkIdOf(link),
+        label: link.name || tt('src.youtubeEmbed'),
+        link,
+      });
+    }
     return out;
   }, [engineLinks, tt]);
 
@@ -491,7 +556,12 @@ export const RoomScreen = ({
       const options = byServer.get(link.source) ?? [];
       options.push({
         id: engineLinkIdOf(link),
-        label: link.quality > 0 ? qualityLabel(link.quality) : tt('src.autoHls'),
+        label:
+          link.type === 'youtube'
+            ? tt('src.youtubeEmbed')
+            : link.quality > 0
+              ? qualityLabel(link.quality)
+              : tt('src.autoHls'),
         link,
       });
       byServer.set(link.source, options);
@@ -557,9 +627,9 @@ export const RoomScreen = ({
     })
       .then((result) => {
         if (cancelled) return;
-        // v2.7.4 — native-only playback fleet-wide: every emitted link is
-        // already a direct media URL (the `youtube` embed type is gone),
-        // so rooms consume the engine list as-is.
+        // v4.2.0 — rooms consume the engine list as-is: direct media
+        // URLs for waves 1–2, or a tiny controlled YouTube video
+        // identity for wave 3 (played by the official IFrame surface).
         setEngineLinks(result.links);
         if (resolvedRef.current || sourceRef.current) return;
         const candidates = result.links.filter(
@@ -1326,6 +1396,14 @@ export const RoomScreen = ({
         >
           {source && item ? (
             <PlayerCore
+              // PlayerCore freezes its media source at mount (native sidecar
+              // swaps go through setSource). A room source switch — including
+              // adopting the host's YouTube videoId — MUST remount it.
+              key={`${contentKey}-${activeLinkId ?? 'auto'}-${
+                typeof source === 'object' && typeof source.uri === 'string'
+                  ? source.uri
+                  : ''
+              }`}
               source={source}
               title={displayTitle || getTitle(item)}
               {...(season != null && episode != null

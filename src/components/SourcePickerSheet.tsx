@@ -126,6 +126,18 @@ export const SourcePickerSheet = ({
   const { links, progress, loading, error, reload } = useProviderLinks(
     visible ? meta : null,
   );
+  /**
+   * v4.2.0 — official YouTube identities are PLAY links, never files to
+   * download. Hiding them in download mode also keeps the download queue
+   * from receiving a non-HTTP URI through any manual path.
+   */
+  const visibleLinks = useMemo(
+    () =>
+      mode === 'download'
+        ? links.filter((link) => link.type !== 'youtube')
+        : links,
+    [links, mode],
+  );
   /** Fetched ladders for download mode: master URL -> variants. */
   const [ladders, setLadders] = useState<Record<string, Variant[]>>({});
   const [expanding, setExpanding] = useState(false);
@@ -142,7 +154,7 @@ export const SourcePickerSheet = ({
   // user sees real qualities instead of "Auto" rows.
   useEffect(() => {
     if (mode !== 'download' || !visible) return;
-    const masters = links.filter((l) => l.type === 'hls' && l.quality === 0);
+    const masters = visibleLinks.filter((l) => l.type === 'hls' && l.quality === 0);
     // One master per provider (the best one), capped.
     const picked: ExtractorLink[] = [];
     const seenProviders = new Set<string>();
@@ -184,11 +196,11 @@ export const SourcePickerSheet = ({
       cancelled = true;
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [mode, visible, links]);
+  }, [mode, visible, visibleLinks]);
 
   /** One row per DISTINCT quality (best link wins), Auto ladder last.
-   * v2.7.4 — the v2.7.3 youtube-embed trailing rows are gone with the
-   * embed lane itself (native-only playback — types.ts). */
+   * v4.2.0 — the ONLY embedded rows are controlled official YouTube
+   * identities, appended in play mode and hidden from downloads. */
   const rows = useMemo<QualityRow[]>(() => {
     const byQuality = new Map<number, QualityRow>();
     const addIfAbsent = (row: QualityRow) => {
@@ -196,7 +208,7 @@ export const SourcePickerSheet = ({
     };
 
     // 1. Explicit-quality links (already sorted best first).
-    for (const link of links) {
+    for (const link of visibleLinks) {
       if (link.quality <= 0) continue;
       addIfAbsent({
         key: `q${link.quality}-${link.source}`,
@@ -210,7 +222,7 @@ export const SourcePickerSheet = ({
 
     // 2. Download mode: expanded HLS ladders fill missing qualities.
     if (mode === 'download') {
-      for (const link of links) {
+      for (const link of visibleLinks) {
         if (link.type !== 'hls') continue;
         const variants = ladders[link.url];
         if (!variants?.length) continue;
@@ -233,7 +245,7 @@ export const SourcePickerSheet = ({
 
     // 3. One Auto row per mode (play: the master's ladder lives in-player;
     //    download: fallback when a ladder couldn't be fetched).
-    const auto = links.find((l) => l.type === 'hls');
+    const auto = visibleLinks.find((l) => l.type === 'hls');
     if (auto) {
       out.push({
         key: `auto-${auto.source}`,
@@ -245,11 +257,24 @@ export const SourcePickerSheet = ({
       });
     }
 
-    // 4. v2.7.4 — the v2.7.3 embedded-player trailing rows are REMOVED
-    // with the embed lane itself (native-only playback — types.ts).
+    // 4. v4.2.0 — controlled official-player rows (PLAY only). These are
+    // video identities, not qualities or downloadable files.
+    if (mode === 'play') {
+      for (const link of visibleLinks) {
+        if (link.type !== 'youtube') continue;
+        out.push({
+          key: `youtube-${link.url}`,
+          quality: 0,
+          label: link.name || tt('src.youtubeEmbed'),
+          serverName: providerDisplayName(link.source, link.sourceName),
+          isArabic: (link.language ?? '').startsWith('ar'),
+          link,
+        });
+      }
+    }
     return out;
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [links, ladders, mode, tt]);
+  }, [visibleLinks, ladders, mode, tt]);
 
   /** v2.7.0 — one chip per server: one tap picks that server's best link
    *  directly (the requested server navigation, also available inside the
@@ -261,7 +286,7 @@ export const SourcePickerSheet = ({
       count: number;
       best: ExtractorLink;
     }> = [];
-    for (const link of links) {
+    for (const link of visibleLinks) {
       const existing = groups.find((g) => g.key === link.source);
       if (existing) {
         existing.count += 1;
@@ -275,7 +300,7 @@ export const SourcePickerSheet = ({
       });
     }
     return groups;
-  }, [links]);
+  }, [visibleLinks]);
 
   const doneCount = progress.filter(
     (p) => p.status === 'done' || p.status === 'error',

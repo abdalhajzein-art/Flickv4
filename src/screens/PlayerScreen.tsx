@@ -82,6 +82,7 @@ import {
   partyContentFromItem,
 } from '@/src/party/content';
 import { restoreOrientationThen } from '@/src/utils/orientation';
+import { isYoutubeEmbedUri } from '@/src/utils/youtubeVideoId';
 import { useFullscreenOrientation } from '@/src/hooks/useFullscreenOrientation';
 
 export const PlayerScreen = ({
@@ -227,8 +228,9 @@ export const PlayerScreen = ({
   const publishHostSource = useCallback(
     (url: string, kind?: 'hls' | 'file', sourceId?: string) => {
       if (role !== 'host') return;
-      // Only direct media URLs from the provider engine — never embed pages.
-      if (!/^https?:\/\//i.test(url)) return;
+      // v4.2.0 — direct media URLs OR the tiny official-YouTube identity.
+      // Never a watch/embed PAGE URL (the room shares the videoId only).
+      if (!/^https?:\/\//i.test(url) && !isYoutubeEmbedUri(url)) return;
       send({
         type: 'source',
         uri: url.slice(0, PARTY_URI_MAX),
@@ -602,12 +604,10 @@ export const PlayerScreen = ({
   // answered 4xx/5xx in ~1s instead of stalling the player for many
   // seconds per hop) and a re-entrancy guard stops overlapping walks.
   //
-  // v2.6.33 — YouTube rescue: when the walk exhausts every site link, the
-  // screen does NOT despair yet. The golden-age classics often resolve a
-  // dead site link (site up, CDN down), and the fallback pass at resolve
-  // time never fires because links DID exist. One direct YouTube attempt
-  // here — rescued links join the walk as first-class candidates, so a
-  // failed rescue link also walks to its siblings.
+  // v4.2.0 — YouTube rescue: when the walk exhausts every site link, the
+  // screen does NOT despair yet. One search/match pass emits official-embed
+  // identities; rescued links join the walk as first-class candidates, so
+  // a refused upload also walks to its matched sibling. No /player call.
   //
   // v2.6.45 — the rescue ordering: (a) if the resolve cycle never ran a
   // YouTube pass (tier-1 arabseed yielded, so tier 2 never fired), run
@@ -693,9 +693,17 @@ export const PlayerScreen = ({
       if (failingOverRef.current) return;
 
       // LAW 1 — the same-link reconnect, before any server flip.
+      // v4.2.0: an official-embed error is DEFINITIVE (the IFrame API
+      // itself refused the upload). A health probe of a video identity
+      // always answers "ok", so reconnecting it would burn one retry on
+      // the same refused upload — walk to the next candidate instead.
       const link = activeLinkRef.current;
       const uri =
         source && typeof source.uri === 'string' ? source.uri : null;
+      if (link?.type === 'youtube') {
+        walkAfterFailureRef.current(resumeFromSeconds, link);
+        return;
+      }
       if (link && uri) {
         const id = providerLinkId(link);
         const retries = sameLinkRetriesRef.current.get(id) ?? 0;
@@ -867,6 +875,16 @@ export const PlayerScreen = ({
         link: auto,
       });
     }
+    // v4.2.0 — every official YouTube upload is its own row (same video,
+    // different channel/copy). YouTube owns the quality ladder internally.
+    for (const link of providerLinksState.links) {
+      if (link.type !== 'youtube') continue;
+      out.push({
+        id: providerLinkId(link),
+        label: link.name || tt('src.youtubeEmbed'),
+        link,
+      });
+    }
     return out;
   }, [providerLinksState.links, tt]);
 
@@ -882,9 +900,11 @@ export const PlayerScreen = ({
       options.push({
         id: providerLinkId(link),
         label:
-          link.quality > 0
-            ? qualityLabel(link.quality)
-            : tt('src.autoHls'),
+          link.type === 'youtube'
+            ? tt('src.youtubeEmbed')
+            : link.quality > 0
+              ? qualityLabel(link.quality)
+              : tt('src.autoHls'),
         link,
       });
       byServer.set(link.source, options);

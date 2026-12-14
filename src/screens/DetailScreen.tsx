@@ -515,7 +515,10 @@ export const DetailScreen = ({
       const target = providerDownloadTarget;
       if (!target) return;
       const uri = pick.variant?.uri ?? pick.link.url;
-      if (!uri) return;
+      // v4.2.0 — the official YouTube player is stream-only. The source
+      // sheet already hides it in download mode; this guard keeps any
+      // future caller from enqueueing a non-media URI by accident.
+      if (!uri || pick.link.type === 'youtube' || !/^https?:\/\//i.test(uri)) return;
       const qualityHeight = pick.variant
         ? pick.variant.height
         : pick.link.quality;

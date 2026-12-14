@@ -66,7 +66,7 @@
     "android:apk": "expo run:android --variant release",
     "typecheck": "tsc --noEmit",
     "postinstall": "patch-package",
-    "test": "tsx scripts/test-v340.ts && tsx scripts/simulate-syrian.ts",
+    "test": "tsx scripts/test-v340.ts && tsx scripts/simulate-syrian.ts && tsx scripts/test-youtube-embed-v420.ts",
     "verify": "npm run typecheck && npm test",
     "simulate:syrian": "tsx scripts/simulate-syrian.ts"
   },
