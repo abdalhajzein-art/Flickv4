@@ -207,6 +207,13 @@ export const sortLinks = (
   userLang: 'ar' | 'en',
 ): ExtractorLink[] =>
   [...links].sort((a, b) => {
+    // v4.2.0 — the official YouTube embed is always the LAST surface,
+    // independent of quality/volatility ties. Waves 1–2 already own the
+    // direct-file lanes; this keeps any late YouTube candidate behind
+    // every native MP4/HLS candidate in the sheet too.
+    const aYoutube = a.type === 'youtube';
+    const bYoutube = b.type === 'youtube';
+    if (aYoutube !== bYoutube) return aYoutube ? 1 : -1;
     const aVolatile = isVolatileLink(a);
     const bVolatile = isVolatileLink(b);
     // v3.8.1 — no quality exception (see the doc above): the volatile
@@ -258,6 +265,10 @@ export const orderForStart = (
   userLang: 'ar' | 'en',
 ): ExtractorLink[] =>
   [...links].sort((a, b) => {
+    // v4.2.0 — official embed last, after every native direct-file rung.
+    const aYoutube = a.type === 'youtube';
+    const bYoutube = b.type === 'youtube';
+    if (aYoutube !== bYoutube) return aYoutube ? 1 : -1;
     const aVolatile = isVolatileLink(a);
     const bVolatile = isVolatileLink(b);
     if (aVolatile !== bVolatile) return aVolatile ? 1 : -1;
@@ -286,9 +297,9 @@ export const orderForStart = (
  * v2.8.0: the budget is PER PROVIDER (strategy.ts → providerTimeoutMs):
  * 45s fleet default (v2.6.25's tuning — CF solves run parallel per host,
  * slow embed pages and multi-page season walks land well under it),
- * 60s Dailymotion (episode queries + the channel sweep), 120s YouTube
- * (the BotGuard mint's honest budget — see strategy.ts). 75s-everything
- * kept whole cycles hostage to a single dead site; the per-link probe
+ * 60s Dailymotion (episode queries + the channel sweep), 20s YouTube
+ * (v4.2.0 SEARCH ONLY — no /player call or BotGuard mint). A single
+ * dead site must never hold a whole cycle hostage; the per-link probe
  * and the player watchdog catch the rest.
  */
 
@@ -504,9 +515,8 @@ export const resolveAllLinks = async (
     };
     try {
       // v2.8.0 — the budget is per-provider (strategy.ts): the fleet
-      // default 45s, YouTube 120s (the BotGuard mint's honest budget —
-      // under the fleet cap the mint was killed mid-flight whenever it
-      // was slow, the live-audited root of the flaky YouTube lane),
+      // default 45s, YouTube 20s (v4.2.0 search + match + official
+      // embed identities only; the 120s BotGuard mint is dormant),
       // Dailymotion 60s (per-episode queries + the channel sweep),
       // arabseed 60s (the CF solve's headroom, v3.8.0).
       await withTimeout(run(), providerTimeoutMs(provider));

@@ -1,6 +1,7 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import type { ReactVideoSource } from 'react-native-video';
 import type { PartyContent } from '@/src/party/protocol';
+import { isYoutubeEmbedUri } from '@/src/utils/youtubeVideoId';
 
 /**
  * Resolved-source cache for the watch-party room.
@@ -72,7 +73,14 @@ const TOKENIZED_URI_RE =
   /[?&](sec|pot|sig|signature|token|exp|expires)=|(?:^|\/)pot\/|googlevideo\.com|dailymotion\.com\/cdn|link\.cddn\.space/i;
 
 const ttlForUri = (uri: string): number =>
-  TOKENIZED_URI_RE.test(uri) ? TOKENIZED_SOURCE_TTL_MS : RESOLVED_SOURCE_TTL_MS;
+  // v4.2.0 — a video identity carries NO signed CDN token. Even if an
+  // encoded title happens to contain `&exp=`, it is not IP-bound and
+  // must keep the long room cache lifetime.
+  isYoutubeEmbedUri(uri)
+    ? RESOLVED_SOURCE_TTL_MS
+    : TOKENIZED_URI_RE.test(uri)
+      ? TOKENIZED_SOURCE_TTL_MS
+      : RESOLVED_SOURCE_TTL_MS;
 
 const isValidCache = (
   entry: Partial<CachedResolvedSource> | null,

@@ -8,46 +8,45 @@
  * breadth-first enumeration, bet on the PROVEN-STABLE lanes only, run
  * them to their maximum, and gather clean observations.
  *
- *  ARABIC-ORIGINAL content — exactly THREE lanes, the three the user's
- *  field experience crowned most stable:
- *    WAVE 1 (parallel): arabseed (عرب سيد وتفريعاته — its whole
- *      extractor family: cdn.makeup native + byse + vidara + vidmoly +
- *      the Dailymotion/YouTube embeds its watch pages carry) and
- *      Dailymotion (the official-upload API lane).
- *    WAVE 2 (only when wave 1 ends with zero HEALTHY links): the
- *      YouTube bridge (جسر يوتيوب) — the PO-token mint lane, both as
- *      the standalone provider and for the embeds the sites carry.
+ *  ARABIC-ORIGINAL content — exactly THREE lanes, in the user's order,
+ *  each in its OWN sequential wave (v3.7.8):
+ *    WAVE 1 — عرب سيد / arabseed (native direct files).
+ *    WAVE 2 — Dailymotion (official-upload API, native HLS).
+ *    WAVE 3 — YouTube (SEARCH + MATCH ONLY → official IFrame identity).
  *    Everything else — mycima, the external/embed servers, custom
  *      servers, FlixQuest, vidrock — is SKIPPED for Arabic originals.
  *
- *  FOREIGN content — vidrock ONLY (wave 1). The embed-server swarm
- *  (Rive, VidLink, VidSrc, VidFast, CineJoy, CineSrc, Videasy,
- *  ScreenScape), FlixQuest, the Arabic sites and YouTube are ALL
- *  skipped: one lane, one quality ladder (vidrock's Atlas rungs),
- *  zero flip-flop. If vidrock lacks a title the walk says so plainly —
- *  that IS the observation the user wants.
+ *  FOREIGN content — vidrock → TMDB-keyed embed fleet → open hosts, in
+ *  waves 1/2/3 respectively. The Arabic sites and YouTube are skipped.
  *
- *  THE GATE LAW (unchanged): a wave ends the walk ONLY with a link that
- *  answers actual media bytes (the shared health-probe verdict cache —
- *  registry.ts / linkHealth.ts). A wave whose every link is a corpse
- *  does NOT gate the next wave away; a worse-but-ALIVE source beats a
- *  dead best-tier corpse.
+ *  THE GATE LAW (unchanged for direct files): a wave ends the walk ONLY
+ *  with a link that answers actual media bytes (the shared health-probe
+ *  verdict cache — registry.ts / linkHealth.ts). A wave whose every link
+ *  is a corpse does NOT gate the next wave away; a worse-but-ALIVE
+ *  source beats a dead best-tier corpse. The v4.2.0 official YouTube
+ *  identity has no bytes to range-probe, so its gate is the IFrame
+ *  API's onReady/onError inside PlayerCore; probeLinkDetailed answers
+ *  "healthy" immediately for it.
  *
  *  THE PLAYER-RESCUE EXCEPTION (kept, deliberately): when the focused
  *  fleet exhausts with nothing playable, the screens' direct YouTube
- *  rescue (runYoutubeRescue) may still fire as the absolute last
- *  resort — it never joins the normal walk, so the focused lanes stay
- *  clean data, and its links carry the `youtube` source label so the
- *  observation stays separable.
+ *  search/match pass (runYoutubeRescue) may still emit official-embed
+ *  identities as the absolute last resort — it never joins the normal
+ *  walk, so the focused lanes stay clean data, and its links carry the
+ *  `youtube` source label so the observation stays separable.
  *
- *  NATIVE-ONLY PLAYBACK (the v2.7.4 field law, kept): every link any
- *  provider emits is a direct media URL the app's OWN player plays —
- *  never a WebView surface (it desyncs watch-party rooms).
+ *  v4.2.0 — ONE CONTROLLED PLAYBACK EXCEPTION: waves 1–2 stay native
+ *  direct files. YouTube (wave 3) emits a video identity played by the
+ *  OFFICIAL IFrame player, integrated into PlayerCore's play/pause/seek
+ *  and room-clock contract. This replaces the failed PO-token extraction
+ *  chain; it is not the uncontrolled v2.7.3 WebView surface that desynced
+ *  rooms. Quality/PiP stay native for every non-YouTube source.
  *
  *  WATCH-PARTY LAW (kept): every participating device resolves its OWN
  *  links (RoomScreen runs the same engine for host and guests alike),
- *  so IP-bound tokens (Dailymotion's sec, googlevideo's pot) are
- *  minted per-device and rooms stay in sync.
+ *  so IP-bound Dailymotion manifests are minted per-device. The room also
+ *  publishes the host's tiny YouTube videoId, guaranteeing the same
+ *  upload on every screen while the CLOCK remains the only synced state.
  *
  *  `null` return = the provider is skipped for this content.
  */
@@ -55,13 +54,10 @@
 import type { Provider, TmdbMeta } from './types';
 
 /**
- * Resolution waves.
- *   1 = the proven site lanes (Arabic) / vidrock (foreign)
- *   2 = the OPEN HOSTS (v3.6.0) — Archive.org, Rutube, OK.ru: public
- *       search + a direct media URL, no attestation of any kind
- *   3 = the TMDB-keyed embed fleet (v3.5.0) — keyed, but `error`/0 in
- *       every field report, so it sits behind the open hosts now
- *   4 = YouTube (only when its extraction lane is actually healthy)
+ * Resolution waves. The same three numbers route BOTH content families:
+ *   Arabic:  1 = عرب سيد, 2 = Dailymotion, 3 = YouTube official embed
+ *   Foreign: 1 = vidrock, 2 = TMDB-keyed embed fleet, 3 = open hosts
+ * There is NO wave 4. YouTube no longer has an "extraction lane".
  */
 export type StrategyWave = 1 | 2 | 3;
 
@@ -83,40 +79,20 @@ export const isExternalServerProvider = (provider: Provider): boolean =>
  * The wave a provider runs in for this content — or `null` to skip it.
  * One table, the whole strategy, nothing hidden in provider files.
  *
- * v3.3.0 — the FOCUS strategy: Arabic = the three proven-stable lanes
- * (arabseed + dailymotion, youtube last); foreign = vidrock alone.
- * Unknown/future providers join NOTHING by default — the fleet stays
- * exactly what the user directed until the strategy table says
- * otherwise.
+ * v4.2.0 — the FOCUS strategy: Arabic = exactly عرب سيد → Dailymotion →
+ * YouTube, in three sequential waves; foreign = vidrock → embed fleet →
+ * open hosts. Unknown/future providers join NOTHING by default — the
+ * fleet stays exactly what the user directed until the strategy table
+ * says otherwise.
  */
 /**
- * v3.5.0 — THE EVIDENCE-DRIVEN TABLE.
+ * Historical note: v3.5–v4.1 tried to make YouTube's `/player` response
+ * into direct googlevideo/HLS links. The 2026-12 field reports for
+ * «ورود في تربة مالحة» and «أهل الراية» settled it: search matched
+ * 99/32 uploads while `extracted=0`, with `LOGIN_REQUIRED` on every
+ * tokenless client. v4.2.0 deletes that extraction chain from the
+ * runtime path; only search, strict gates and the official embed remain.
  *
- * The 3.4.x field traces settled the YouTube question: searching works
- * (115 uploads matched one episode), but EXTRACTION fails on the user's
- * device/network (0 extracted of 14 attempts, mint diagnostic captured
- * from 3.5.0 onward). A bridge that can find but never open a stream
- * cannot be the only net for classic Syrian drama — which is exactly the
- * catalogue the sites do not carry.
- *
- * So the walk is re-ordered around what actually PLAYS:
- *
- *   WAVE 1 — the Arabic site lanes (arabseed + Dailymotion). Unchanged:
- *     they are the fastest, and the probe gate ends the walk here the
- *     moment one link answers real bytes.
- *   WAVE 2 — mycima + the TMDB-KEYED EMBED FLEET (VidLink, VidSrc, Videasy, Rive,
- *     CineJoy, VidFast, CineSrc, ScreenScape). These are the
- *     "encyclopedia" lanes: they take a TMDB id and return a stream with
- *     NO bot attestation, so they cannot fail the way the PO-token mint
- *     does, and their catalogues include Arabic drama. Previously they
- *     were skipped entirely for Arabic content — the reason a YouTube
- *     failure meant total failure.
- *   WAVE 3 — YouTube, kept because it is the only source for many
- *     rights-holder uploads, but now the LAST resort and auto-skipped
- *     while its mint is in cooldown (see isYouTubeWorthTrying).
- *
- * Foreign content keeps vidrock first and gains the same embed wave as a
- * fallback instead of ending with "no sources".
  */
 /**
  * v3.7.8 — THE USER'S ORDER, VERBATIM (2026-12-13):
@@ -168,22 +144,18 @@ export const strategyWaveFor = (
  * v2.8.0 — per-provider wall-clock budget. The fleet default (45s) was
  * tuned for site scrapes; two legs need their own, measured live:
  *
- *  • youtube: the extraction chain is tokenless battery (≤12s) →
- *    on-device BotGuard mint (WebView solve + eval + one fresh-page
- *    retry) → optional pot server. The mint ALONE needs up to ~80s;
- *    under the fleet's 45s cap the provider timed out BEFORE the mint
- *    could ever answer — the live-audited root of "YouTube sometimes
- *    plays, mostly fails": whenever the mint was slow it was killed
- *    mid-flight, and when it was fast it worked. 120s gives the whole
- *    chain (tokenless battery + mint + the one fresh-page retry) its
- *    honest budget on the last-resort wave only.
+ *  • youtube: v4.2.0 SEARCH-ONLY. No /player call, no PO-token mint,
+ *    no cipher solver, no pot server. One Innertube search (7s) + one
+ *    HTML fallback (7s) per query, a 16s total search budget and the
+ *    same strict title/episode gates. 20s is an honest ceiling for the
+ *    whole last-resort wave — down from the 120s extraction mint.
  *  • dailymotion: up to 3 episode queries (50-result windows) + the
  *    channel-catalog sweep + per-candidate manifest mints. 60s.
  */
 export const providerTimeoutMs = (provider: Provider): number => {
   switch (provider.id) {
     case 'youtube':
-      return 120_000;
+      return 20_000;
     case 'dailymotion':
       return 60_000;
     case 'arabseed':

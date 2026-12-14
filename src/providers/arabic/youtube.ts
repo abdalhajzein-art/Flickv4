@@ -1,80 +1,36 @@
 /**
- * YouTube classics provider — TMDB-direct, NATIVE playback.
+ * YouTube provider — SEARCH + MATCH + OFFICIAL EMBED (v4.2.0).
  *
- * Why this exists: the Arab pirate sites (mycima/akwam/shahid4u/myseed…)
- * only carry RECENT Arabic drama plus a handful of evergreen classics
- * (باب الحارة). The golden-age Syrian series the user browses on TMDB —
- * عائلتي وأنا، بطل من هذا الزمان، عصي الدمع، ليالي الصالحية، خان الحرير… —
- * are simply absent from every one of them (verified with a 25-title
- * batch scan). The content DOES exist, officially uploaded by the
- * production companies themselves to YouTube ("المستقبل للإنتاج" etc.),
- * full episodes in HD with millions of views.
+ * THE ROOT CAUSE, from the user's own field reports:
  *
- * v2.6.35 played those through a WebView iframe player; the user rejected
- * the split experience, so the native path extracts DIRECT stream URLs
- * instead.
+ *   results=180 matched=99 extracted=0/12
+ *   watch: no-muxed-formats · mint: eval-null/timeout
+ *   tokenless: ok-no-streams@ANDROID | ... | LOGIN_REQUIRED@ANDROID_VR
+ *   verdict: youtube demands sign-in for this video (bot check)
  *
- * v2.6.36 — the extraction is reborn on the PO-Token architecture: the
- * tokenless innertube clients died in late 2026 (every /player call
- * answers LOGIN_REQUIRED / "Precondition check failed" — see
- * ./youtubePot.ts). The engine now mints real BotGuard PO tokens on-device
- * (inside the same hidden WebView cluster that solves Cloudflare — never
- * rendered, never a playback surface) and issues the player call through
- * that page, so the request carries the page's own cookies, TLS stack and
- * IP. Links stay ordinary googlevideo m3u8/mp4 URLs and the app's OWN
- * native player (ExoPlayer) plays them — same chrome, same quality
- * drawer, same rooms, same PiP as every other source. No WebView
- * playback anywhere; the WebView is only used, invisibly, to compute the
- * attestation — exactly how it is already used for Cloudflare.
+ * Searching and matching were ALWAYS healthy. The failure was the attempt
+ * to turn a YouTube watch page into a private `googlevideo.com` media URL:
+ * Innertube player calls, cipher/n solvers, BotGuard PO-token mints and a
+ * pot server. YouTube answers that entire family of calls with
+ * `LOGIN_REQUIRED` on a device/network it considers automated. No amount of
+ * client-ladder tuning can make a third-party /player extraction reliable.
  *
- * v2.7.4 — NATIVE-ONLY PLAYBACK (the field verdict on v2.7.3's embed
- * lane: a WebView playback surface breaks watch-party sync and splits
- * the experience — rejected). When the stream mint is refused the
- * candidate is skipped EXACTLY like a dead site link: the next candidate
- * gets its chance, and if none mints the engine behaves like any dead
- * site — failover, then the honest no-source screen. Robustness now
- * comes from the MINT itself (youtubePot.ts retries once on a fresh
- * page), never from a different playback surface. The engine's
- * playable-tier gate (registry.ts) keeps the walk alive past tiers
- * whose only links are dead (the under-سابع أرض root), so a healthy
- * YouTube upload is no longer gated behind a corpse tier.
+ * THE RADICAL SIMPLIFICATION: stop extracting YouTube. A matched upload is
+ * emitted as a stable `flick-youtube://watch/<videoId>` identity, played by
+ * YouTube's OWN IFrame API (`src/components/player/YoutubeEmbedSurface.tsx`).
+ * There is no player API call to wall, no PO token, no signed CDN URL and no
+ * cipher. The same `ExtractorLink` pipeline, source picker, play/pause/seek
+ * controls and watch-party clock drive it; PlayerCore swaps ONLY the video
+ * surface, not the player experience. Rooms publish the tiny video identity,
+ * so every member is guaranteed to be on the same upload while still
+ * following the host's clock on their own device.
  *
- * v4.1.0 — THE FIELD DIRECTIVE «القضية أبسط من ذلك»: the wave-3 reports
- * (ورود في تربة مالحة / أهل الراية: results=180 matched=110-147
- * extracted=0) were re-audited live against every lane, and the fix is
- * three-fold (all sandbox-proven 2026-12-14):
- *
- *  1. THE CLIENT LADDER WAS HALF DEAD: WEB/MWEB/TVHTML5 answer UNPLAYABLE
- *     «يجب إعادة تحميل الصفحة» and the embedded family answers ERROR —
- *     while ANDROID answers a PLAIN muxed mp4, IOS answers the HLS
- *     master, and ANDROID_VR answers a plain muxed mp4, all playable
- *     (HTTP 206) with no token at all. The battery now leads with the
- *     living three.
- *  2. THE MINT HAD NOWHERE TO GO: the v2.6.36 BotGuard port mints a
- *     healthy PO token (proven again in a real Chromium — desktop AND
- *     m.youtube.com) but replayed it in-page through the dead WEB-family
- *     clients and discarded ciphered answers. It is revived mint-ONLY,
- *     with the token replayed NATIVELY through IOS → ANDROID → ANDROID_VR
- *     (youtubePot.ts) — the exact yt-dlp/bgutil contract, which the
- *     sandbox proved unlocks streams even where tokenless calls wall.
- *  3. THE ORDER IS CHEAP-FIRST: native battery (~2s) → watch page
- *     (cipher solved natively) → on-device mint → pot server. An
- *     unflagged upload resolves in the first lane; the GVS-flagged
- *     official-episode class (OK-but-no-streams tokenless) resolves in
- *     the mint lane; neither ever pays for the other.
+ * The old extraction chain is preserved, DORMANT, in `ytLegacy.ts` for
+ * historical diagnostics only. It is not imported here and is not bundled
+ * into the app's runtime path.
  */
 
 import { http, httpGet } from '../http';
-import {
-  getNsigDiagnostic,
-  solveStreamNChallenges,
-} from './ytNsig';
-import {
-  getYouTubeMintDiagnostic,
-  resolveYouTubeStreamOnDevice,
-  resolveYouTubeStreamViaPotServer,
-} from './youtubePot';
-import { getWatchDiagnostic, resolveYouTubeViaWatchPage } from './ytWatch';
 import {
   episodeOrdinalAr,
   fallbackTitleMatches,
@@ -86,24 +42,34 @@ import {
 } from '../tmdbBridge';
 import type {
   ExtractorLink,
-  TmdbMeta,
   TmdbDirectProvider,
+  TmdbMeta,
 } from '../types';
+import {
+  isYoutubeEmbedUri,
+  youtubeEmbedField,
+  youtubeEmbedUri,
+  youtubeVideoIdOf,
+} from '../../utils/youtubeVideoId';
 import { yearConflicts } from './gates';
 
+const SEARCH_ENDPOINT = 'https://www.youtube.com/youtubei/v1/search';
+/** YouTube's own web-app public API key (hardcoded in every page load). */
+const SEARCH_API_KEY = 'AIzaSyAO_FJ2SlqU8Q4STEHLGCilw_Y9_11qcW8';
+/** One upload is normally enough; a second is a same-episode fallback. */
 const MAX_EMITTED = 2;
-/** v4.0.1 — Arabic-Indic digits (٠١٢…): the numeral script the official
- * rights channels actually title uploads with («الحلقة ١”). */
+/** Search-only lane: a whole resolution must fit in the provider's 20s. */
+const SEARCH_TIMEOUT_MS = 7_000;
+const SEARCH_BUDGET_MS = 16_000;
 const ARABIC_INDIC_DIGITS = '٠١٢٣٤٥٦٧٨٩';
 const toArabicIndicDigits = (n: number): string =>
   String(n)
     .split('')
     .map((d) => ARABIC_INDIC_DIGITS[Number(d)] ?? d)
     .join('');
-/** A real episode of a classic drama: ≥10 min, ≤2 h. */
+
 const MIN_EPISODE_SEC = 600;
 const MAX_EPISODE_SEC = 7200;
-/** A real (old) movie: ≥40 min, ≤3.5 h. */
 const MIN_MOVIE_SEC = 2400;
 const MAX_MOVIE_SEC = 12600;
 
@@ -114,10 +80,7 @@ interface YtVideo {
   durationSec: number;
 }
 
-/**
- * Walk the parsed ytInitialData JSON and collect videoRenderer entries.
- * Recursion (not a fixed path) because YouTube shuffles renderer layouts.
- */
+/** Collect videoRenderer rows from either Innertube JSON or ytInitialData. */
 const collectVideos = (node: unknown, out: YtVideo[]): void => {
   if (!node || typeof node !== 'object' || out.length >= 40) return;
   if (Array.isArray(node)) {
@@ -130,15 +93,14 @@ const collectVideos = (node: unknown, out: YtVideo[]): void => {
     const videoId = typeof v.videoId === 'string' ? v.videoId : null;
     const titleNode =
       (v.title as Record<string, unknown> | undefined)?.simpleText ??
-      (
-        (v.title as { runs?: { text?: string }[] } | undefined)?.runs ?? []
-      ).map((r) => r.text ?? '').join('');
+      ((v.title as { runs?: { text?: string }[] } | undefined)?.runs ?? [])
+        .map((r) => r.text ?? '')
+        .join('');
     const channelNode =
       (v.ownerText as { runs?: { text?: string }[] } | undefined)?.runs?.[0]
         ?.text ??
-      (
-        v.longBylineText as { runs?: { text?: string }[] } | undefined
-      )?.runs?.[0]?.text ??
+      (v.longBylineText as { runs?: { text?: string }[] } | undefined)?.runs?.[0]
+        ?.text ??
       '';
     const lengthNode = (v.lengthText as Record<string, unknown> | undefined)
       ?.simpleText as string | undefined;
@@ -146,7 +108,6 @@ const collectVideos = (node: unknown, out: YtVideo[]): void => {
       const parts = String(lengthNode)
         .split(':')
         .map((n) => Number(n) || 0);
-      // h:m:s / m:s
       const durationSec =
         parts.length === 3
           ? parts[0] * 3600 + parts[1] * 60 + parts[2]
@@ -164,7 +125,7 @@ const collectVideos = (node: unknown, out: YtVideo[]): void => {
   for (const value of Object.values(obj)) collectVideos(value, out);
 };
 
-/** Extract and parse the ytInitialData JSON blob from a results page. */
+/** Extract and parse a balanced ytInitialData JSON blob. */
 const parseInitialData = (html: string): unknown => {
   const marker = 'ytInitialData';
   let idx = html.indexOf(marker);
@@ -213,670 +174,158 @@ const ytHeaders = {
 };
 
 /**
- * v2.6.44 — search runs through the STRUCTURED innertube /search API
- * first (the NewPipe lane): the HTML results scrape the provider shipped
- * returns ZERO results intermittently and randomly (field-diagnosed:
- * the same query answered 20 videos on one attempt and an empty page on
- * the next — the reported "أحياناً الحلقة بتشتغل وأحياناً لا" for زوج
- * الست / أهل الغرام / ليل, all shows whose uploads provably exist). The
- * innertube JSON endpoint answered 20/20 in three consecutive rounds for
- * every one of those queries. The HTML scrape stays as the fallback lane
- * for the rare case innertube is the one that refuses.
- *
- * Both lanes parse into the same videoRenderer shape, so the matching
- * gates downstream are unchanged.
- *
- * v4.0.1 — DE-WEBVIEW: the in-page search lane is retired (the user's
- * directive «جلب طبيعي تقليدي بدون ويب فيو» removes the hidden youtube.com
- * page from the whole wave). Two native lanes remain: innertube JSON,
- * then the plain results-page HTML.
+ * A search lane can still outlive its `http` timeout when the shared
+ * client takes a Cloudflare/WebView detour. Cap the WHOLE lane so the
+ * 20s provider budget is a real ceiling, not just a rejected promise
+ * whose underlying work keeps running.
  */
-export const searchYouTube = async (query: string): Promise<YtVideo[]> => {
-  const viaInnertube = await searchYouTubeInnertube(query);
-  if (viaInnertube.length) return viaInnertube;
-  return searchYouTubeHtml(query);
-};
-
-/** The innertube /search lane. Public API key + WEB client constants
- * are the values hardcoded in YouTube's own web app.
- * (Exported for the sandbox diagnostic scripts, so field reports can be
- * traced lane-by-lane — the same precedent as extractYouTubeStream.) */
-export const searchYouTubeInnertube = async (query: string): Promise<YtVideo[]> => {
-  for (let attempt = 0; attempt < 2; attempt++) {
-    if (attempt > 0) {
-      await new Promise((r) => setTimeout(r, 600 * attempt));
-    }
-    const res = await http(
-      `${SEARCH_ENDPOINT}?key=${SEARCH_API_KEY}&prettyPrint=false`,
-      {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          'User-Agent':
-            'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0 Safari/537.36',
-          'Accept-Language': 'ar,en;q=0.8',
-        },
-        body: JSON.stringify({
-          query,
-          params: 'EgIQAQ==', // videos-only filter (the sp= param, base64)
-          context: {
-            client: {
-              clientName: 'WEB',
-              clientVersion: '2.20260817.01.00',
-              hl: 'ar',
-              gl: 'US',
-            },
-          },
-        }),
-        timeoutMs: 15_000,
-      },
-    ).catch(() => null);
-    if (!res?.ok) continue;
-    let data: unknown;
-    try {
-      data = JSON.parse(res.text);
-    } catch {
-      continue;
-    }
-    const out: YtVideo[] = [];
-    collectVideos(data, out);
-    if (out.length) return out;
+const withSearchTimeout = async <T,>(
+  work: () => Promise<T>,
+  ms: number,
+  fallback: T,
+): Promise<T> => {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const timeout = new Promise<T>((resolve) => {
+    timer = setTimeout(() => resolve(fallback), ms);
+  });
+  try {
+    return await Promise.race([
+      Promise.resolve().then(work).catch(() => fallback),
+      timeout,
+    ]);
+  } finally {
+    if (timer) clearTimeout(timer);
   }
-  return [];
 };
 
-/** The legacy HTML results-page scrape (now the fallback lane). Exported
- * for the sandbox diagnostic scripts (see searchYouTubeInnertube). */
-export const searchYouTubeHtml = async (query: string): Promise<YtVideo[]> => {
+/**
+ * Two NATIVE search lanes, one attempt each. These are public search
+ * endpoints — NOT `/player` — and are the only network calls this provider
+ * makes. `budgetMs` is the time left in the whole wave: a walled search
+ * falls through to the next query/HTML lane instead of consuming the
+ * whole 20s provider budget (or overrunning it with late `onLink`s).
+ */
+export const searchYouTube = async (
+  query: string,
+  budgetMs: number = SEARCH_BUDGET_MS,
+): Promise<YtVideo[]> => {
+  const startedAt = Date.now();
+  const firstMs = Math.max(
+    1_500,
+    Math.min(SEARCH_TIMEOUT_MS, Math.floor(budgetMs / 2)),
+  );
+  const viaInnertube = await withSearchTimeout(
+    () => searchYouTubeInnertube(query, firstMs),
+    firstMs,
+    [] as YtVideo[],
+  );
+  if (viaInnertube.length) return viaInnertube;
+  const remaining = budgetMs - (Date.now() - startedAt);
+  if (remaining < 1_000) return [];
+  const secondMs = Math.min(SEARCH_TIMEOUT_MS, remaining);
+  return withSearchTimeout(
+    () => searchYouTubeHtml(query, secondMs),
+    secondMs,
+    [] as YtVideo[],
+  );
+};
+
+export const searchYouTubeInnertube = async (
+  query: string,
+  timeoutMs: number = SEARCH_TIMEOUT_MS,
+): Promise<YtVideo[]> => {
+  const res = await http(
+    `${SEARCH_ENDPOINT}?key=${SEARCH_API_KEY}&prettyPrint=false`,
+    {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'User-Agent':
+          'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0 Safari/537.36',
+        'Accept-Language': 'ar,en;q=0.8',
+      },
+      body: JSON.stringify({
+        query,
+        params: 'EgIQAQ==', // videos-only filter
+        context: {
+          client: {
+            clientName: 'WEB',
+            clientVersion: '2.20260817.01.00',
+            hl: 'ar',
+            gl: 'US',
+          },
+        },
+      }),
+      timeoutMs,
+    },
+  ).catch(() => null);
+  if (!res?.ok) return [];
+  let data: unknown;
+  try {
+    data = JSON.parse(res.text);
+  } catch {
+    return [];
+  }
+  const out: YtVideo[] = [];
+  collectVideos(data, out);
+  return out;
+};
+
+export const searchYouTubeHtml = async (
+  query: string,
+  timeoutMs: number = SEARCH_TIMEOUT_MS,
+): Promise<YtVideo[]> => {
   const url = `https://www.youtube.com/results?search_query=${encodeURIComponent(
     query,
   )}&hl=ar&sp=EgIQAQ%3D%3D`;
-  for (let attempt = 0; attempt < 3; attempt++) {
-    if (attempt > 0) {
-      await new Promise((r) => setTimeout(r, 700 * attempt));
-    }
-    const res = await httpGet(url, {
-      headers: ytHeaders,
-      timeoutMs: 15_000,
-    });
-    if (res.ok) {
-      const data = parseInitialData(res.text);
-      if (data) {
-        const out: YtVideo[] = [];
-        collectVideos(data, out);
-        if (out.length) return out;
-      }
-    }
-  }
-  return [];
+  const res = await httpGet(url, {
+    headers: ytHeaders,
+    timeoutMs,
+  }).catch(() => null);
+  if (!res?.ok) return [];
+  const data = parseInitialData(res.text);
+  if (!data) return [];
+  const out: YtVideo[] = [];
+  collectVideos(data, out);
+  return out;
 };
 
-
-// ------------------------------------------------------ innertube (NewPipe)
-
-const PLAYER_ENDPOINT = 'https://www.youtube.com/youtubei/v1/player';
-const SEARCH_ENDPOINT = 'https://www.youtube.com/youtubei/v1/search';
-/** YouTube's own web-app public API key (hardcoded in every page load). */
-const SEARCH_API_KEY = 'AIzaSyAO_FJ2SlqU8Q4STEHLGCilw_Y9_11qcW8';
-
-/**
- * v4.1.0 — THE CLIENT LADDER, RE-AUDITED LIVE (2026-12-14, sandbox probe
- * against /youtubei/v1/player on an unrestricted video):
- *
- *   • ANDROID  — OK + a PLAIN muxed itag-18 mp4 (no cipher, no PO token;
- *     Range-probe HTTP 206). Current-era version 21.38.35 accepted.
- *   • IOS      — OK + the hlsManifestUrl master (the whole adaptive
- *     ladder; manifest 200 #EXTM3U, segments 206).
- *   • ANDROID_VR — OK + a plain muxed itag-18 mp4 (206).
- *   • WEB / MWEB / TVHTML5 — UNPLAYABLE «يجب إعادة تحميل الصفحة»: dead for
- *     tokenless player calls.
- *   • TVHTML5_SIMPLY_EMBEDDED_PLAYER / WEB_EMBEDDED_PLAYER — ERROR «لم
- *     يعُد YouTube متاحًا في هذا التطبيق»: dead entirely.
- *
- * The old ladder spent its first eight seconds on WEB (login wall) and its
- * last on dead embedded clients — the «فيها تعقيد غير ضروري» the user
- * felt. The battery below is the three clients that still answer, in
- * one pass, collecting the HLS master AND the muxed rungs together.
- */
-
-/**
- * v4.1.0 — THE LIVE BATTERY. Three clients, each ~1s, no priming needed
- * (the WEB-family session dance served the now-dead WEB client only):
- *
- *   ANDROID first — the plainest answer: a muxed itag-18 mp4 URL with no
- *   cipher and no PO token, playable by the app's player as-is.
- *   IOS second — the hlsManifestUrl master carrying the whole adaptive
- *   ladder (the best single link: every quality in one manifest).
- *   ANDROID_VR third — a second plain-muxed chance.
- *
- * The battery walks all of them (stopping early only once BOTH an HLS
- * master and a muxed rung are in hand) so one lane's refusal never costs
- * the other's streams.
- */
-const INNERTUBE_CLIENTS: {
-  name: string;
-  key: string;
-  headers: Record<string, string>;
-  client: Record<string, unknown>;
-}[] = [
-  {
-    name: 'ANDROID',
-    key: 'AIzaSyA8eiZmM1FaDVjRy-df2KTyQ_vz_yYM39w',
-    headers: {
-      'User-Agent':
-        'com.google.android.youtube/21.38.35 (Linux; U; Android 16) gzip',
-      'Content-Type': 'application/json',
-    },
-    client: {
-      clientName: 'ANDROID',
-      clientVersion: '21.38.35',
-      androidSdkVersion: 36,
-      osName: 'Android',
-      osVersion: '16',
-      hl: 'ar',
-    },
-  },
-  {
-    name: 'IOS',
-    key: 'AIzaSyB-63vPrdThhKuerbB2N_l7Kwwcxj6yUAc',
-    headers: {
-      'User-Agent':
-        'com.google.ios.youtube/21.38.3 (iPhone17,3; U; CPU iOS 26_2 like Mac OS X)',
-      'Content-Type': 'application/json',
-    },
-    client: {
-      clientName: 'IOS',
-      clientVersion: '21.38.3',
-      deviceMake: 'APPLE',
-      deviceModel: 'iPhone17,3',
-      osName: 'iPhone',
-      osVersion: '26.2.23C64',
-      hl: 'ar',
-    },
-  },
-  {
-    name: 'ANDROID_VR',
-    key: 'AIzaSyA8eiZmM1FaDVjRy-df2KTyQ_vz_yYM39w',
-    headers: {
-      'User-Agent':
-        'com.google.android.apps.youtube.vr.oculus/1.62.64 (Linux; U; Android 14; eureka-user) gzip',
-      'Content-Type': 'application/json',
-    },
-    client: {
-      clientName: 'ANDROID_VR',
-      clientVersion: '1.62.64',
-      deviceMake: 'META',
-      deviceModel: 'Quest 3',
-      androidSdkVersion: 34,
-      osName: 'Android',
-      osVersion: '14',
-      hl: 'ar',
-    },
-  },
-];
-
-interface YtFormat {
-  itag?: number;
-  url?: string;
-  mimeType?: string;
-  qualityLabel?: string;
-}
-
-/** One extracted playable source for a videoId. */
-export interface YtStream {
-  /** Adaptive master manifest — plays with every quality, best fit. */
-  hlsUrl?: string;
-  /** Best muxed progressive mp4 fallback. */
-  mp4Url?: string;
-  /** Vertical resolution of the mp4 (drives sorting + the drawer). */
-  mp4Quality: number;
-  /**
-   * v4.0.0 — EVERY muxed rung the lane answered, quality ascending.
-   * Each becomes its own engine link downstream, so the start-low law,
-   * the drawer's per-quality rows and the position-preserving quality
-   * swap all work on YouTube MP4s exactly like the Arab sites' separate
-   * 480/720/1080 files (the «يجب البدء بالمنخفضة» directive end-to-end).
-   */
-  formats?: YtFormatRung[];
-}
-
-/** One muxed mp4 rung, labeled by its own vertical resolution. */
-export interface YtFormatRung {
-  url: string;
-  itag?: number;
-  mimeType?: string;
-  qualityLabel?: string;
-  /** Parsed height («720p» → 720; 360 when the label is missing). */
-  quality: number;
-}
-
-/** Parse a rung's height from its label («720p» → 720). */
-const labelQuality = (label?: string): number => {
-  const m = /(\d{3,4})/.exec(label ?? '');
-  return m ? Number(m[1]) : 0;
-};
-
-/**
- * v4.0.0 — build the stream from a streamingData answer: the HLS master
- * when present, plus EVERY muxed mp4 as its own rung (quality ascending,
- * the best rung kept as the classic mp4Url/mp4Quality pair for callers
- * that still read those). Exported for the sandbox test suite
- * (test-v340.ts) — the same export precedent as attachPotToStream.
- */
-export const formatsToYtStream = (
-  hlsUrl: string | undefined,
-  muxed: { url: string; itag?: number; mimeType?: string; qualityLabel?: string }[],
-): YtStream => {
-  const formats: YtFormatRung[] = muxed
-    .filter((f) => f.url)
-    .map((f) => ({
-      url: f.url as string,
-      itag: f.itag,
-      mimeType: f.mimeType,
-      qualityLabel: f.qualityLabel,
-      quality: labelQuality(f.qualityLabel) || 360,
-    }))
-    .sort((a, b) => a.quality - b.quality);
-  const best = formats[formats.length - 1];
-  return {
-    hlsUrl,
-    mp4Url: best?.url,
-    mp4Quality: best?.quality ?? 360,
-    formats,
-  };
-};
-
-/**
- * v2.6.44 — attach the minted PO token to the googlevideo URLs.
- *
- * The player call is made with `serviceIntegrityDimensions.poToken`
- * (WEB client), and YouTube's GVS enforcement expects that SAME token
- * presented on every googlevideo request: progressive formats as the
- * `pot` QUERY param, the HLS manifest as a `/pot/<token>` PATH segment
- * inserted before the trailing `/file/index.m3u8` (or
- * `/playlist/index.m3u8`) suffix. This is the exact contract yt-dlp
- * implements (`update_url_query(fmt_url, {'pot': po_token})` and
- * `manifest_path + f'/pot/{po_token}'`); without it the URLs answer
- * 403 — the field-reported "الرابط موجود على المشغل لكن لا يمشي".
- */
-export const attachPotToStream = (
-  pot: { hls: string | null; formats: { url: string; itag?: number; mimeType?: string; qualityLabel?: string }[] },
-  poToken: string,
-): { hls: string | null; formats: { url: string; itag?: number; mimeType?: string; qualityLabel?: string }[] } => {
-  const formats = pot.formats.map((f) => {
-    try {
-      const u = new URL(f.url);
-      if (!u.searchParams.has('pot')) u.searchParams.set('pot', poToken);
-      return { ...f, url: u.toString() };
-    } catch {
-      return f;
-    }
-  });
-  let hls: string | null = null;
-  if (pot.hls) {
-    // Insert /pot/<token> into the PATH right before the manifest suffix
-    // (exactly yt-dlp's `update_url(hls_manifest_url, path=…)`: the query
-    // string stays untouched, and every relative segment URI inside the
-    // manifest inherits the /pot/ segment on resolution). When the path
-    // doesn't carry the known suffix (layout drift), fall back to the
-    // `pot` query param.
-    try {
-      const u = new URL(pot.hls);
-      const m = /^(.*?)(\/(?:file|playlist)\/index\.m3u8)$/.exec(u.pathname);
-      if (m) {
-        u.pathname = `${m[1].replace(/\/+$/, '')}/pot/${poToken}${m[2]}`;
-      } else if (!u.searchParams.has('pot')) {
-        u.searchParams.set('pot', poToken);
-      }
-      hls = u.toString();
-    } catch {
-      hls = pot.hls;
-    }
-  }
-  return { hls, formats };
-};
-
-/** Map a PO-token streamingData onto the provider's YtStream shape. */
-const potToYtStream = (
-  pot: {
-    hls: string | null;
-    formats: { url: string; itag?: number; mimeType?: string; qualityLabel?: string }[];
-  },
-  poToken?: string | null,
-): YtStream | null => {
-  const armed = poToken ? attachPotToStream(pot, poToken) : pot;
-  const muxed = armed.formats.filter((f) => (f.mimeType ?? '').startsWith('video/mp4'));
-  if (armed.hls || muxed.length) {
-    // v4.0.0 — every muxed rung becomes an engine link (see YtStream).
-    return formatsToYtStream(armed.hls ?? undefined, muxed);
-  }
-  return null;
-};
-
-/**
- * v2.8.0 — the per-resolution LANE BUDGET. YouTube's extraction lanes
- * have wildly different costs, and a failed lane re-burning its budget
- * for every candidate video is pure waste: the budget object is created
- * ONCE per resolveTmdb call and shared by every candidate, and a lane
- * that failed flips its flag and is never re-burned within the same
- * resolution.
- *
- * v4.1.0 — FOUR lanes, CHEAP-FIRST (the re-audited order):
- *   1. the NATIVE BATTERY (ANDROID → IOS → ANDROID_VR, ~1s per client,
- *      plain URLs, no cipher, no token) — the happy path for every
- *      unflagged upload;
- *   2. the TRADITIONAL WATCH PAGE (cipher + n solved natively —
- *      ./ytWatch.ts, proven end-to-end with HTTP 206 googlevideo bytes);
- *   3. the ON-DEVICE PO-TOKEN MINT (revived + fixed — ./youtubePot.ts:
- *      mint in the hidden WebView, replay natively through the live
- *      clients). This is the lane for the GVS-flagged class — official
- *      full-episode uploads that answer OK-but-no-streams to every
- *      tokenless call (the ورود/أهل الراية field reports);
- *   4. the self-hosted pot server (instant null when unconfigured).
- */
-export interface YtLaneBudget {
-  /** v4.1.0 — the fast native ANDROID/IOS/ANDROID_VR battery. */
-  allowNative: boolean;
-  /** v4.0.1 — the traditional watch-page lane. */
-  allowWatch: boolean;
-  /** v4.1.0 — the revived on-device BotGuard mint + native replay. */
-  allowMint: boolean;
-  allowPotServer: boolean;
-}
-export const newYtLaneBudget = (): YtLaneBudget => ({
-  allowNative: true,
-  allowWatch: true,
-  allowMint: true,
-  allowPotServer: true,
-});
-
-/**
- * Fetch direct stream URLs for one videoId through the lane chain.
- * `lanes` is the shared per-resolution budget (see YtLaneBudget) —
- * pass the object returned by newYtLaneBudget() and keep the reference
- * across the candidate loop; failed lanes disable themselves inside it.
- */
-export const extractYouTubeStream = async (
-  videoId: string,
-  lanes: YtLaneBudget = newYtLaneBudget(),
-): Promise<YtStream | null> => {
-  // Lane 1 (v4.1.0) — THE NATIVE BATTERY: ANDROID → IOS → ANDROID_VR,
-  // one fast pass that collects the HLS master AND the muxed rungs. On
-  // a clean network this is the whole story (~2s, no cipher, no token).
-  if (lanes.allowNative) {
-    const native = await extractYouTubeStreamNativeBattery(videoId);
-    if (native) {
-      // v3.9.1 — solve any n-challenges the answered URLs carry (the
-      // android-family URLs usually carry none; the solver no-ops).
-      return await solveStreamNChallenges(native);
-    }
-    lanes.allowNative = false;
-  }
-  // Lane 2 (v4.0.1) — THE TRADITIONAL WATCH PAGE: one browser-shaped
-  // GET, the page's own ytInitialPlayerResponse, cipher + n solved
-  // natively (./ytWatch.ts).
-  if (lanes.allowWatch) {
-    const watchStreams = await resolveYouTubeViaWatchPage(videoId);
-    if (watchStreams?.length) {
-      return formatsToYtStream(
-        undefined,
-        watchStreams.map((s) => ({
-          url: s.url,
-          itag: s.itag,
-          qualityLabel: `${s.quality}p`,
-        })),
-      );
-    }
-    lanes.allowWatch = false;
-  }
-  // Lane 3 (v4.1.0) — THE ON-DEVICE MINT: BotGuard attestation in the
-  // hidden youtube.com WebView, then the token replayed NATIVALLY
-  // through the live clients (IOS → ANDROID → ANDROID_VR). This is the
-  // lane that answers the GVS-flagged official uploads — the exact
-  // content class the user's field reports are about.
-  if (lanes.allowMint) {
-    const minted = await resolveYouTubeStreamOnDevice(videoId);
-    if (minted) {
-      const mapped = potToYtStream(minted);
-      if (mapped) return mapped;
-    }
-    lanes.allowMint = false;
-  }
-  // Lane 4 — the self-hosted bgutil pot server (instant null when
-  // unconfigured; fast + reliable when the user runs one).
-  if (lanes.allowPotServer) {
-    // v3.7.1 — the pot server is the ONE lane that fixes YouTube natively
-    // (same media URL, same player, same room sync) and it is a server the
-    // user can run in one Docker command. Reporting `unconfigured` turns a
-    // silent null into an actionable sentence in the field report.
-    potServerDiagnostic = 'unconfigured';
-    try {
-      const pot = await resolveYouTubeStreamViaPotServer(videoId);
-      const mapped = pot ? potToYtStream(pot) : null;
-      if (mapped) {
-        potServerDiagnostic = 'ok';
-        return await solveStreamNChallenges(mapped);
-      }
-      potServerDiagnostic = pot ? 'no-stream' : 'unconfigured';
-    } catch {
-      potServerDiagnostic = 'net';
-    }
-    lanes.allowPotServer = false;
-  }
-  return null;
-};
-
-/**
- * v4.1.0 — THE NATIVE BATTERY (the old tokenless ladder, rebuilt on the
- * live clients). Each client's verdict is APPENDED to a list so a field
- * report sees every refusal, never just the last one. The battery
- * COLLECTS across clients instead of returning the first answer: ANDROID
- * hands the muxed rungs, IOS hands the HLS master, and the stream the
- * caller receives carries both (the quality drawer lists the rungs, the
- * player auto-ladders the HLS). It stops early only once BOTH shapes are
- * in hand.
- */
-let tokenlessDiagnostic: string | null = null;
-const tokenlessVerdicts: string[] = [];
-/** v3.7.1 — `unconfigured` | `ok` | `no-stream` | `net`. */
-let potServerDiagnostic: string | null = null;
-
-export const getPotServerDiagnostic = (): string | null => potServerDiagnostic;
-
-/**
- * v4.1.0 — every lane's latest verdict in one object, for the sandbox
- * regression scripts (scripts/test-youtube-v401.ts) and any future field
- * report: the trace object proper is only written by resolveTmdb, so a
- * direct extractYouTubeStream call needs this reader.
- */
-export const getYoutubeLaneDiagnostics = (): {
-  battery: string | null;
-  watch: string | null;
-  mint: string | null;
-  potServer: string | null;
-} => ({
-  battery: tokenlessDiagnostic,
-  watch: getWatchDiagnostic(),
-  mint: getYouTubeMintDiagnostic(),
-  potServer: potServerDiagnostic,
-});
-
-const extractYouTubeStreamNativeBattery = async (
-  videoId: string,
-): Promise<YtStream | null> => {
-  tokenlessVerdicts.length = 0;
-  tokenlessDiagnostic = null;
-  let hlsUrl: string | undefined;
-  const muxed: { url: string; itag?: number; mimeType?: string; qualityLabel?: string }[] = [];
-  for (const c of INNERTUBE_CLIENTS) {
-    try {
-      const res = await http(
-        `${PLAYER_ENDPOINT}?key=${c.key}&prettyPrint=false`,
-        {
-          method: 'POST',
-          headers: { ...c.headers },
-          referer: `https://www.youtube.com/watch?v=${videoId}`,
-          body: JSON.stringify({
-            videoId,
-            contentCheckOk: true,
-            racyCheckOk: true,
-            context: { client: { ...c.client } },
-          }),
-          // v2.8.0 — 8s per client: the lane's job is to be CHEAP; a hard
-          // answer (LOGIN_REQUIRED/ERROR) arrives in ~1s, and a hung
-          // client must not eat the mint lane's budget.
-          timeoutMs: 8_000,
-        },
-      );
-      if (!res.ok) {
-        tokenlessVerdicts.push(`http=${res.status}@${c.name}`);
-        continue;
-      }
-      const data = JSON.parse(res.text) as {
-        playabilityStatus?: { status?: string };
-        streamingData?: {
-          hlsManifestUrl?: string;
-          formats?: YtFormat[];
-        };
-      };
-      if (data.playabilityStatus?.status !== 'OK') {
-        tokenlessVerdicts.push(
-          `playability=${data.playabilityStatus?.status ?? 'none'}@${c.name}`,
-        );
-        continue;
-      }
-      if (!hlsUrl && data.streamingData?.hlsManifestUrl) {
-        hlsUrl = data.streamingData.hlsManifestUrl;
-        tokenlessVerdicts.push(`hls@${c.name}`);
-      }
-      // Muxed (audio+video) progressive formats only — adaptiveFormats
-      // are video-only streams react-native-video cannot play alone.
-      for (const f of data.streamingData?.formats ?? []) {
-        if (
-          f.url &&
-          (f.mimeType ?? '').startsWith('video/mp4') &&
-          !muxed.some((m) => m.itag === f.itag)
-        ) {
-          muxed.push({
-            url: f.url,
-            itag: f.itag,
-            mimeType: f.mimeType,
-            qualityLabel: f.qualityLabel,
-          });
-        }
-      }
-      if (hlsUrl && muxed.length) break; // both shapes in hand — done
-      if (!hlsUrl && !muxed.length) {
-        tokenlessVerdicts.push(`ok-no-streams@${c.name}`);
-      }
-    } catch {
-      tokenlessVerdicts.push(`net@${c.name}`);
-    }
-  }
-  if (hlsUrl || muxed.length) {
-    tokenlessDiagnostic = `ok@${
-      hlsUrl && muxed.length ? 'hls+muxed' : hlsUrl ? 'hls' : 'muxed'
-    }`;
-    return formatsToYtStream(hlsUrl, muxed);
-  }
-  tokenlessDiagnostic =
-    tokenlessVerdicts.join('|').slice(0, 240) || 'no-client-answered';
-  return null;
-};
-
-// ------------------------------------------------------------ link emission
-/** Titles that mean "this is a clip/song/promo", not a full episode. */
+/** Titles that mean "clip/song/promo", not a full episode. */
 const CLIP_NOISE =
   /شارة|أغنيه|اغنيه|أغنية|استعراض|مقتطف|لقطات|تقرير|مقابلة|بودكاست|رأي|تحليل/i;
-/**
- * v2.6.44 — engagement-bait spam titles. Personal channels re-upload
- * episodes padded with hashtag soup ("#viral#shortvideo#اشتراك") to game
- * search ranking; the duration+episode gates let one through (Mr Bob's
- * الخروج إلى البئر E1 reupload). v2.6.48: only BAIT hashtags count —
- * topic hashtags ("#مسلسل #أهل_الراية") decorate legitimate production
- * uploads, and the old any-two-hashtags rule killed ALL of FLARE's
- * أهل الراية full-episode uploads (the أهل الراية zero-link report).
- */
+/** Engagement-bait hashtag soup — real topical hashtags stay allowed. */
 const BAIT_HASHTAG =
   /^#(?:viral|shorts|shortvideo|short|fyp|foryou|trending|explore|vlog|اشتراك|اشترك|متابعة|متابعه|يوتيوب|ريلز)/i;
-const SPAM_HASHTAGS = (title: string): boolean => {
-  const tags = title.match(/#[^\s#]+/g) ?? [];
-  return tags.filter((h) => BAIT_HASHTAG.test(h)).length >= 2;
-};
+const SPAM_HASHTAGS = (title: string): boolean =>
+  (title.match(/#[^\s#]+/g) ?? []).filter((h) => BAIT_HASHTAG.test(h)).length >= 2;
 
-/**
- * v3.4.1 — the LAST resolution's trace, for the no-source screen.
- *
- * Twice now a field report ("this show is on YouTube, the app says no
- * qualities") could not be acted on without knowing WHICH gate refused:
- * a blocked search, an unmatched title, or a refused PO-token mint all
- * end in the same empty list. The counters below are cheap (no I/O) and
- * the player renders them as one muted line, so the next report carries
- * the answer with it.
- */
 export interface YoutubeTrace {
   at: number;
+  /** v4.2.0 — the lane is always the official player, never extraction. */
+  mode: 'official-embed';
   names: string[];
   queries: string[];
-  /** Videos returned by the search lanes for all queries combined. */
   results: number;
-  /** Candidates that passed the title/episode/season gates. */
+  /** Candidates that passed ALL identity/duration/episode/season gates. */
   matched: number;
-  /** Stream extractions attempted (candidates that passed the gates). */
+  /** Embed identities handed to the player engine. */
+  embeds: number;
+  /** Legacy counters kept for report compatibility; mirror `embeds`. */
   extractTried: number;
-  /** Extractions that produced a playable URL. */
   extractOk: number;
-  /**
-   * v4.0.1 — the TRADITIONAL watch-page lane's verdict (`ok:360p`,
-   * `login-required`, `playability=…`, `net`, `no-player-response`…).
-   * The primary lane's verdict leads the report.
-   */
   watch: string | null;
-  /** v4.1.0 — the native battery's per-client verdict list (ANDROID/IOS/
-   * ANDROID_VR — the live clients; the tokenless ladder of record). */
   tokenless: string | null;
-  /** v4.1.0 — the revived on-device mint lane's verdict (`ok:IOS+hls`,
-   * `webview-not-live`, `cooldown`, `minted replay:…`). */
   mint?: string | null;
-  /** v3.7.1 — the self-hosted PO-token server verdict. */
   potServer?: string | null;
-  /**
-   * v3.9.1 — the N-CHALLENGE solver verdict (`ok:n=2`, `no-page`,
-   * `no-player-url`, `error:…`). An unsolved n on a googlevideo URL is
-   * the «المشغل يحاول تشغيله لكنه يفشل» class: the link exists, the
-   * player opens it, and YouTube throttles/403s the transfer because the
-   * n-transform was never computed. Without this line a field report
-   * cannot tell a solved-and-playing URL from a throttled one.
-   */
   nsig?: string | null;
 }
 
 let lastYoutubeTrace: YoutubeTrace | null = null;
-
-/** Read the last resolution's trace (debug UI). Never null mid-session. */
 export const getYoutubeTrace = (): YoutubeTrace | null => lastYoutubeTrace;
 
-/** Arabic-script present in the string (a real Arabic name). */
 const isArabicName = (value: string): boolean => /[\u0600-\u06FF]/.test(value);
 
-/**
- * v3.7.7 — HEAL the Latin-only name list before the ladder runs.
- *
- * The «Roses in salty soil» report: the YouTube lane searched and
- * matched entirely in Latin («results=77 matched=0»), because the meta
- * reached the last-resort wave with NO Arabic-script name at all — the
- * enrichment blipped (or the caller had stuffed the English display
- * title into arabicTitle and the old `??` merge kept it). The uploads
- * ARE on YouTube, titled «ورود في تربة مالحة — الحلقة 1».
- *
- * This is the lane that NEEDS the Arabic name most (Arabic-script
- * uploads are its whole catalogue), so it re-derives the name list
- * itself: one `fetchTmdbTitles` call — session-cached (free when the
- * registry enrichment already landed) and NEVER cached when fully
- * dead, so a wave-2 retry lands on a recovered network. The Arabic
- * name comes from the original title or the translations lane; when
- * nothing Arabic exists the ladder runs exactly as before.
- */
+/** Heal a Latin-only name list with TMDB's Arabic title (v3.7.7 law). */
 const healedNameCandidates = async (meta: TmdbMeta): Promise<string[]> => {
   const names = nameCandidates(meta);
   if (names.some(isArabicName) || !meta.tmdbId) return names;
@@ -886,21 +335,51 @@ const healedNameCandidates = async (meta: TmdbMeta): Promise<string[]> => {
   return healed.length ? healed : names;
 };
 
+/** Build one engine link from a gate-approved YouTube upload. */
+const embedLinkFor = (video: YtVideo): ExtractorLink => ({
+  source: 'youtube',
+  name: `YouTube · ${video.channel}`.slice(0, 60),
+  url: youtubeEmbedUri(video.videoId, {
+    title: video.title,
+    channel: video.channel,
+    durationSec: video.durationSec,
+  }),
+  type: 'youtube',
+  // YouTube owns the adaptive quality ladder; the app shows one "Auto" row.
+  quality: 0,
+  language: 'ar',
+  parentUrl: `https://www.youtube.com/watch?v=${video.videoId}`,
+  sourceName: 'YouTube',
+});
+
+/**
+ * Rebuild a first-class engine link from the tiny URI a room host published.
+ * Guests use it to lock onto the EXACT same upload instead of re-ranking a
+ * fresh search result on a different device/network.
+ */
+export const youtubeEmbedLinkFromUri = (
+  uri: string,
+): ExtractorLink | null => {
+  if (!isYoutubeEmbedUri(uri)) return null;
+  const videoId = youtubeVideoIdOf(uri);
+  if (!videoId) return null;
+  const title = youtubeEmbedField(uri, 'title') ?? `YouTube ${videoId}`;
+  const channel = youtubeEmbedField(uri, 'channel') ?? 'YouTube';
+  const durationSec = Number(youtubeEmbedField(uri, 'duration') ?? 0) || 0;
+  return embedLinkFor({ videoId, title, channel, durationSec });
+};
+
 export const youtubeProvider: TmdbDirectProvider = {
   id: 'youtube',
   name: 'YouTube',
   lang: 'ar',
   mainUrl: 'https://www.youtube.com',
   priority: 1,
-  // v2.8.0 — WAVE 2, the ABSOLUTE last resort: it only runs when the
-  // wall-free wave (arabseed + Dailymotion + mycima / the external
-  // servers) settled with zero HEALTHY links, so a YouTube link is only
-  // ever emitted when NO other source has the item — exactly the
-  // golden-age/official class it exists for. Routing + its dedicated
-  // 105s budget live in strategy.ts.
+  // Wave 3 / absolute last resort behind عرب سيد and Dailymotion. Its
+  // budget is now 20s because it SEARCHES ONLY (strategy.ts).
 
   async search() {
-    return []; // TMDB-keyed — no catalog search.
+    return [];
   },
   async load() {
     return null;
@@ -910,48 +389,31 @@ export const youtubeProvider: TmdbDirectProvider = {
   },
 
   async resolveTmdb(meta: TmdbMeta, onLink) {
-    // v3.4.1 — the NAMES the show is actually uploaded under, not one
-    // string. Arabic-script spellings lead (that is what YouTube titles
-    // carry); the display/original title is the last resort. `names[0]`
-    // drives the query ladder, the rest are tried as extra queries and
-    // accepted by the matcher.
-    // v3.7.7 — the list is HEALED first (see healedNameCandidates): a
-    // Latin-only list is the «77 results, 0 matched» failure mode.
     const names = await healedNameCandidates(meta);
     if (!names.length) return;
     const showName = names[0];
     const trace: YoutubeTrace = {
       at: Date.now(),
+      mode: 'official-embed',
       names,
       queries: [],
       results: 0,
       matched: 0,
+      embeds: 0,
       extractTried: 0,
       extractOk: 0,
       watch: null,
       tokenless: null,
       mint: null,
+      potServer: null,
+      nsig: null,
     };
     lastYoutubeTrace = trace;
+
     const isTv =
       meta.mediaType === 'tv' &&
       meta.season != null &&
       meta.episode != null;
-
-    // v2.8.0 — ONE lane budget for the whole resolution: a failed lane
-    // disables itself for every later candidate, so the walk's cost after
-    // the first candidate's burnout is near-zero.
-    const lanes = newYtLaneBudget();
-
-    // Queries: most specific first; old Syrian classics are uploaded as
-    // "مسلسل X الحلقة N كاملة" by the production channels.
-    //
-    // v3.4.0 — the variant ladder, field-driven: the old list only ever
-    // asked «مسلسل X الحلقة N», so an upload titled «X | حلقة 1 | كاملة»
-    // (no «مسلسل», no «الحلقة») never entered the result window — and
-    // YouTube ranks queries by the exact words they carry. The list now
-    // walks from most-specific to most-plain, and each entry costs a
-    // search ONLY while every earlier one produced nothing.
     const queries: string[] = [];
     if (isTv) {
       const { season, episode } = meta;
@@ -959,41 +421,22 @@ export const youtubeProvider: TmdbDirectProvider = {
         queries.push(`مسلسل ${showName} الموسم ${season} الحلقة ${episode}`);
       }
       queries.push(`مسلسل ${showName} الحلقة ${episode}`);
-      // The show name alone (no «مسلسل»): some rights channels title
-      // uploads bare ("ورود في تربة مالحة الحلقة 1").
       queries.push(`${showName} الحلقة ${episode}`);
-      // The «حلقة N» wording without the article.
       queries.push(`${showName} حلقة ${episode}`);
-      // v4.0.1 — the ARABIC-INDIC numeral queries («مسلسل X الحلقة ١»):
-      // the official rights channels title their uploads with Arabic-Indic
-      // digits, and YouTube ranks exact-script queries higher — the «ضبط
-      // مطابقة ارسال الاسماء» tuning the user named as the remaining
-      // matter. Two extra variants, paid only when every earlier query
-      // emitted nothing.
       if (episode != null) {
         const indic = toArabicIndicDigits(episode);
         queries.push(`مسلسل ${showName} الحلقة ${indic}`);
         queries.push(`${showName} الحلقة ${indic}`);
       }
-      // Some channels title uploads with the English name.
+      // Only a genuinely Latin English title gets an English query; an
+      // Arabic original must never be searched through a Latin translation.
       if (meta.englishTitle && !/[\u0600-\u06FF]/.test(meta.englishTitle)) {
         queries.push(`${meta.englishTitle} episode ${episode}`);
       }
-      // v2.6.37 — the ordinal-word safety net ("مسلسل X الحلقة الأولى")
-      // for uploads whose titles carry only the ordinal word, or whose
-      // digit query ranks them poorly. Costs one extra search ONLY when
-      // every earlier query emitted nothing (the loop returns at the
-      // first emitting query).
       const ordinal = episode != null ? episodeOrdinalAr(episode) : null;
-      if (ordinal) {
-        queries.push(`مسلسل ${showName} الحلقة ${ordinal}`);
-      }
-      // v3.4.1 — the ALIAS ladder: a second Arabic spelling of the show
-      // (TMDB alternative titles) is a different query on YouTube, and
-      // uploads often use that older/regional spelling.
-      for (const alias of names.slice(1, 4)) {
+      if (ordinal) queries.push(`مسلسل ${showName} الحلقة ${ordinal}`);
+      for (const alias of names.slice(1, 3)) {
         queries.push(`مسلسل ${alias} الحلقة ${episode}`);
-        queries.push(`${alias} الحلقة ${episode}`);
       }
     } else if (meta.mediaType === 'movie') {
       queries.push(`فيلم ${showName} كامل`);
@@ -1001,7 +444,7 @@ export const youtubeProvider: TmdbDirectProvider = {
       if (meta.englishTitle && !/[\u0600-\u06FF]/.test(meta.englishTitle)) {
         queries.push(`${meta.englishTitle} full movie`);
       }
-      for (const alias of names.slice(1, 4)) {
+      for (const alias of names.slice(1, 3)) {
         queries.push(`فيلم ${alias} كامل`);
       }
     } else {
@@ -1011,22 +454,17 @@ export const youtubeProvider: TmdbDirectProvider = {
     trace.queries = [...queries];
     const minSec = isTv ? MIN_EPISODE_SEC : MIN_MOVIE_SEC;
     const maxSec = isTv ? MAX_EPISODE_SEC : MAX_MOVIE_SEC;
-
-    // The resolution's honest wall clock: the provider is capped at 120s
-    // (strategy.ts). Searching is cheap in the happy path but a walled
-    // network can burn 15s per search attempt — the ladder must yield to
-    // the extraction/mint lane instead of starving it.
     const searchStartedAt = Date.now();
-    const SEARCH_BUDGET_MS = 45_000;
 
     for (let qi = 0; qi < queries.length; qi++) {
-      // A walled network must not spend the whole lane on searches: after
-      // the budget the walk stops even though variants remain.
-      if (qi > 0 && Date.now() - searchStartedAt > SEARCH_BUDGET_MS) break;
-      const query = queries[qi];
+      // Every query shares ONE wall-clock budget. Late queries can never
+      // emit an embed after the 20s provider wave has already timed out.
+      const remainingMs =
+        SEARCH_BUDGET_MS - (Date.now() - searchStartedAt);
+      if (remainingMs < 1_000) break;
       let videos: YtVideo[];
       try {
-        videos = await searchYouTube(query);
+        videos = await searchYouTube(queries[qi], remainingMs);
       } catch {
         continue;
       }
@@ -1034,20 +472,15 @@ export const youtubeProvider: TmdbDirectProvider = {
       if (!videos.length) continue;
 
       const emitted: ExtractorLink[] = [];
-      // v4.0.1 — MAX_EMITTED counts VIDEOS: one video now carries every
-      // quality rung the lanes exposed, not one link.
-      let videosEmitted = 0;
+      const seen = new Set<string>();
       for (const video of videos) {
-        if (videosEmitted >= MAX_EMITTED) break;
+        if (emitted.length >= MAX_EMITTED) break;
+        if (seen.has(video.videoId)) continue;
+        seen.add(video.videoId);
         if (video.durationSec < minSec || video.durationSec > maxSec) continue;
         if (CLIP_NOISE.test(video.title)) continue;
         if (SPAM_HASHTAGS(video.title)) continue;
-        // v2.6.38 — STRICT containment (fallbackTitleMatches): a
-        // DIFFERENT show whose name merely CONTAINS ours must never
-        // match (the "ليل البنفسج" class of wrong content).
-        // v3.4.1 — accept the candidate when it matches ANY known
-        // spelling; the matched spelling is the one the season gate must
-        // reason about (a sequel digit sits after THAT name).
+
         const matchedName = names.find((candidateName) =>
           fallbackTitleMatches(video.title, candidateName, {
             mediaType: isTv ? 'tv' : 'movie',
@@ -1055,28 +488,11 @@ export const youtubeProvider: TmdbDirectProvider = {
           }),
         );
         if (!matchedName) continue;
-        // v3.8.0 — the YEAR gate, the same law Dailymotion's lane already
-        // runs (gates.ts yearConflicts): a title carrying a 19xx/20xx year
-        // that conflicts with TMDB's year is a different-era upload of a
-        // same-named show — the «يل is actually titled differently» field
-        // correction: the matched pair on the ليل report was another show's
-        // upload, and an era-declaring year in its title is one of the few
-        // tells that can separate same-named works on YouTube.
         if (yearConflicts(video.title, meta)) continue;
-        trace.matched += 1;
+
         if (isTv) {
-          // Episode number must agree ("الحلقة 12" / "Episode 12" /
-          // Arabic ordinals) — promos and reviews never carry it.
           const hints = parseTitleHints(video.title);
           if (hints.episode == null || hints.episode !== meta.episode) continue;
-          // v2.6.49 — the NAME-ADJACENT sequel digit is the stronger
-          // season signal and may OVERRIDE a conflicting word hint:
-          // «مسلسل أهل الغرام 3 ـ خماسية الغرام المستحيل ج1 ـ الحلقة 1»
-          // is the REAL S3E1, but the channel-internal ج1 numbering
-          // parsed as season 1 and the old gate blocked it. The digit
-          // itself was already validated against the wanted season by
-          // fallbackTitleMatches (a mismatching digit rejects the
-          // candidate outright), so agreement here PINS the season.
           const digitSeason = seasonDigitAfterName(video.title, matchedName);
           const digitPinsSeason =
             digitSeason != null &&
@@ -1091,62 +507,18 @@ export const youtubeProvider: TmdbDirectProvider = {
             continue;
           }
         }
-        // NewPipe pass: turn the candidate into DIRECT stream URLs so
-        // the app's own native player plays it. A candidate whose
-        // extraction is refused (attestation/bot wall) is skipped like
-        // any dead site link — the next candidate gets its chance (with
-        // the shared lane budget: only not-yet-failed lanes re-run).
-        trace.extractTried += 1;
-        const stream = await extractYouTubeStream(video.videoId, lanes);
-        // v4.1.0 — the trace keeps the lanes' HONEST verdicts, never
-        // overwritten: the watch lane's own diagnostic, the native
-        // battery's per-client list, the mint lane's verdict and the pot
-        // server's state are what the next report carries.
-        trace.watch = getWatchDiagnostic();
-        trace.tokenless = tokenlessDiagnostic;
-        trace.mint = getYouTubeMintDiagnostic();
-        trace.potServer = potServerDiagnostic;
-        // v3.9.1 — the n-solve verdict rides the trace (the solver no-ops
-        // silently when there is nothing to solve; this is the line that
-        // says so).
-        trace.nsig = getNsigDiagnostic();
-        if (!stream) {
-          continue;
-        }
-        trace.extractOk += 1;
-        // v4.0.0 — ONE LINK PER RUNG: every muxed format the extraction
-        // answered becomes its own engine link (its quality drives the
-        // drawer row AND the start-low probe ladder — «يجب البدء
-        // بالمنخفضة» end-to-end on YouTube too), the HLS master leads when
-        // the lane answered one, and the engine's quality swap preserves
-        // the playhead (v3.9.1), so switching rungs never restarts the
-        // episode.
-        const name = `YouTube · ${video.channel}`.slice(0, 60);
-        const emit = (url: string, type: 'hls' | 'mp4', quality: number) => {
-          emitted.push({
-            source: 'youtube',
-            name,
-            url,
-            type,
-            quality,
-            language: 'ar',
-            parentUrl: 'https://www.youtube.com',
-          });
-        };
-        if (stream.hlsUrl) {
-          emit(stream.hlsUrl, 'hls', stream.mp4Quality);
-        }
-        for (const rung of stream.formats ?? []) {
-          if (rung.url) emit(rung.url, 'mp4', rung.quality);
-        }
-        if (!stream.hlsUrl && !(stream.formats ?? []).length && stream.mp4Url) {
-          emit(stream.mp4Url, 'mp4', stream.mp4Quality);
-        }
-        videosEmitted += 1;
+        emitted.push(embedLinkFor(video));
       }
+
       if (emitted.length) {
+        trace.matched += emitted.length;
+        trace.embeds += emitted.length;
+        // Legacy report fields: an embed is not an "extraction", but these
+        // counters keep old diagnostics/tests from reading undefined.
+        trace.extractTried += emitted.length;
+        trace.extractOk += emitted.length;
         emitted.forEach(onLink);
-        return; // First query variant that yields results wins.
+        return; // first query that yields the right episode wins
       }
     }
   },

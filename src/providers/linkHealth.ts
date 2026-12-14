@@ -149,7 +149,11 @@ export interface ProbeVerdict {
 export const probeLinkDetailed = (link: ExtractorLink): Promise<ProbeVerdict> =>
   new Promise((resolve) => {
     const { url } = link;
-    if (!/^https?:\/\//i.test(url)) {
+    // v4.2.0 — official YouTube embeds are identities, not media files:
+    // there is nothing to range-probe. Their readiness is reported by the
+    // IFrame API (onReady/onError) inside PlayerCore. Local/offline files
+    // keep their existing "already healthy" shortcut.
+    if (link.type === 'youtube' || !/^https?:\/\//i.test(url)) {
       resolve({ ok: true, reason: 'ok' });
       return;
     }

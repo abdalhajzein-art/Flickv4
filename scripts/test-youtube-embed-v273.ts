@@ -18,6 +18,11 @@
  *   5. sortLinks keeps native streams ABOVE the embed (last-resort rule).
  *   6. youtubeVideoIdOf parses the provider's watch URLs.
  *
+ * HISTORICAL (v2.7.3 → v4.1.0): this LIVE suite documents the old
+ * extraction-plus-embed fallback. v4.2.0 deletes extraction from the
+ * runtime path; use `npm test` / `scripts/test-youtube-embed-v420.ts`
+ * for the current official-embed contract. Kept only for archaeology.
+ *
  * Run: npx tsx --env-file=.env scripts/test-youtube-embed-v273.ts
  */
 import { youtubeProvider } from '../src/providers/arabic/youtube';

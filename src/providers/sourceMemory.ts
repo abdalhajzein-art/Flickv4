@@ -122,11 +122,18 @@ export const pinPreferredOrder = (
   if (!pinnedSource) return links;
   const mine: ExtractorLink[] = [];
   const rest: ExtractorLink[] = [];
+  const youtube: ExtractorLink[] = [];
   for (const link of links) {
-    (link.source === pinnedSource ? mine : rest).push(link);
+    // v4.2.0 — the user's Arabic order is absolute: an official YouTube
+    // identity is the LAST surface even when a previous episode pinned
+    // `youtube` as this show's sticky source. Native direct files from
+    // عرب سيد / Dailymotion always get first refusal.
+    if (link.type === 'youtube') youtube.push(link);
+    else if (link.source === pinnedSource) mine.push(link);
+    else rest.push(link);
   }
-  if (!mine.length) return links;
-  return [...mine, ...rest];
+  if (!mine.length && !youtube.length) return links;
+  return [...mine, ...rest, ...youtube];
 };
 
 /**

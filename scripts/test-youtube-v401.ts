@@ -13,6 +13,10 @@
  *      expected chain is ok-no-streams@battery → watch ok-no-formats →
  *      mint ok:IOS+hls.
  *
+ * HISTORICAL (v4.1.0): since v4.2.0 the lane below lives in the DORMANT
+ * `ytLegacy.ts` module; the app never calls it. This live script remains
+ * an archaeology/diagnostic tool only — not part of `npm test`.
+ *
  * Run: npx tsx scripts/test-youtube-v401.ts [videoId]
  */
 
@@ -34,7 +38,7 @@ require.cache[asPath] = {
 import {
   extractYouTubeStream,
   getYoutubeLaneDiagnostics,
-} from '../src/providers/arabic/youtube';
+} from '../src/providers/arabic/ytLegacy';
 
 const probe = async (url: string): Promise<string> => {
   try {
