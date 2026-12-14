@@ -40,6 +40,22 @@ export type RootStackParamList = {
     /** When set, PlayerScreen plays a downloaded local source and skips the
      * WebViewScraper entirely (see DownloadService.getLocalSource). */
     localSourceId?: string;
+    /**
+     * v4.5.0 (the YouTube tab) — a PRE-RESOLVED playback URI, normally the
+     * tiny `flick-youtube://watch/<videoId>` identity. The provider engine
+     * is skipped entirely; PlayerCore's own NewPipe battery resolves the
+     * identity into a real native stream. No WebView anywhere.
+     */
+    directSource?: string;
+    /** v4.5.0 — the YouTube video behind `directSource`, so a room created
+     *  FROM this player carries the video's identity as its content (not a
+     *  tmdbId-0 lobby payload). */
+    youtube?: {
+      videoId: string;
+      title: string;
+      channel?: string | null;
+      durationSec?: number;
+    };
   };
 };
 

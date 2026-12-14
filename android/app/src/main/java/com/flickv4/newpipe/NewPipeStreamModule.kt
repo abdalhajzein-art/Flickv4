@@ -7,11 +7,18 @@ import com.facebook.react.bridge.Promise
 import com.facebook.react.bridge.ReactApplicationContext
 import com.facebook.react.bridge.ReactContextBaseJavaModule
 import com.facebook.react.bridge.ReactMethod
+import com.facebook.react.bridge.WritableArray
+import com.facebook.react.bridge.WritableMap
 
+import org.schabi.newpipe.extractor.InfoItem
 import org.schabi.newpipe.extractor.NewPipe
 import org.schabi.newpipe.extractor.ServiceList
+import org.schabi.newpipe.extractor.kiosk.KioskInfo
 import org.schabi.newpipe.extractor.localization.ContentCountry
 import org.schabi.newpipe.extractor.localization.Localization
+import org.schabi.newpipe.extractor.search.SearchInfo
+import org.schabi.newpipe.extractor.stream.StreamInfoItem
+import org.schabi.newpipe.extractor.stream.StreamType
 
 /**
  * Flick's YouTube engine on NewPipeExtractor (GPL-3.0) — the same core
@@ -23,6 +30,11 @@ import org.schabi.newpipe.extractor.localization.Localization
  * playback WebView, no IFrame, no on-device JavaScript mint. The URLs
  * feed the app's ONE native ExoPlayer surface, so the watch-party room
  * clock, PiP, seek and failover contracts are untouched.
+ *
+ * v4.5.0 adds DISCOVERY on the same engine — `search(query)`,
+ * `trending()` and `related(videoId)` — so the YouTube tab and the
+ * in-room picker browse YouTube from the viewer's own IP with the same
+ * extractor the NewPipe app ships, no third-party proxy involved.
  *
  * Everything runs on a worker thread; the promise resolves from there
  * (RN promises are thread-safe).
@@ -85,6 +97,122 @@ class NewPipeStreamModule(reactContext: ReactApplicationContext) :
                 Log.w(TAG, "extractStreams failed: ${t.message}")
                 promise.reject(
                     "EXTRACT_FAILED",
+                    t.message ?: t.javaClass.simpleName,
+                    t
+                )
+            }
+        }.start()
+    }
+
+    // ---------------------------------------------------------- discovery
+
+    /**
+     * One StreamInfoItem → the compact row shape the JS side consumes:
+     * { videoId, title, channel, durationSec, thumbnailUrl, viewCount, live }.
+     */
+    private fun streamItemToMap(item: InfoItem): WritableMap? {
+        if (item !is StreamInfoItem) return null
+        return try {
+            val url = item.url ?: return null
+            // Normalize every row to the raw videoId — the JS layer keys
+            // thumbnails, room identities and links off it.
+            val videoId = try {
+                ServiceList.YouTube.getStreamLHFactory().fromUrl(url).id
+            } catch (t: Throwable) {
+                null
+            }
+            if (videoId.isNullOrEmpty()) return null
+            val row = Arguments.createMap()
+            row.putString("videoId", videoId)
+            row.putString("title", item.name ?: "")
+            row.putString("channel", item.uploaderName ?: "")
+            row.putDouble("durationSec", item.duration.toDouble())
+            row.putString("thumbnailUrl", item.thumbnailUrl ?: "")
+            if (item.viewCount >= 0) row.putDouble("viewCount", item.viewCount.toDouble())
+            row.putBoolean("live", item.streamType == StreamType.LIVE_STREAM)
+            row
+        } catch (t: Throwable) {
+            null // A broken row never sinks the whole page.
+        }
+    }
+
+    private fun itemsToArray(items: List<InfoItem>): WritableArray {
+        val out = Arguments.createArray()
+        for (item in items) {
+            val row = streamItemToMap(item)
+            if (row != null) out.pushMap(row)
+        }
+        return out
+    }
+
+    /** Resolve a query to video rows on the worker thread (search lane). */
+    @ReactMethod
+    fun search(query: String, promise: Promise) {
+        Thread {
+            try {
+                ensureInit()
+                val clean = query.trim()
+                if (clean.length < 2) {
+                    promise.reject("EINVAL", "query too short")
+                    return@Thread
+                }
+                // The default query handler ("all" content filter) is the
+                // same call the NewPipe app's search box makes; non-video
+                // rows (channels, playlists) are dropped by the mapper.
+                val handler = ServiceList.YouTube.getSearchQHFactory()
+                    .fromQuery(clean)
+                val info = SearchInfo.getInfo(ServiceList.YouTube, handler)
+                promise.resolve(itemsToArray(info.relatedItems))
+            } catch (t: Throwable) {
+                Log.w(TAG, "search failed: ${t.message}")
+                promise.reject(
+                    "SEARCH_FAILED",
+                    t.message ?: t.javaClass.simpleName,
+                    t
+                )
+            }
+        }.start()
+    }
+
+    /** YouTube's Trending kiosk (the tab's default suggestions feed). */
+    @ReactMethod
+    fun trending(promise: Promise) {
+        Thread {
+            try {
+                ensureInit()
+                val info = KioskInfo.getInfo(ServiceList.YouTube, "Trending")
+                promise.resolve(itemsToArray(info.relatedItems))
+            } catch (t: Throwable) {
+                Log.w(TAG, "trending failed: ${t.message}")
+                promise.reject(
+                    "TRENDING_FAILED",
+                    t.message ?: t.javaClass.simpleName,
+                    t
+                )
+            }
+        }.start()
+    }
+
+    /** A video's recommendations (the picker's "more like this" lane). */
+    @ReactMethod
+    fun related(videoId: String, promise: Promise) {
+        Thread {
+            try {
+                ensureInit()
+                val clean = videoId.trim()
+                if (!Regex("^[\\w-]{6,20}$").matches(clean)) {
+                    promise.reject("EINVAL", "invalid YouTube video id")
+                    return@Thread
+                }
+                val link = ServiceList.YouTube.getStreamLHFactory()
+                    .fromUrl("https://www.youtube.com/watch?v=$clean")
+                val info = org.schabi.newpipe.extractor.stream.RelatedStreamInfo
+                    .getInfo(ServiceList.YouTube, link)
+                promise.resolve(itemsToArray(info.relatedItems))
+            } catch (t: Throwable) {
+                Log.w(TAG, "related failed: ${t.message}")
+                promise.reject(
+                    "RELATED_FAILED",
                     t.message ?: t.javaClass.simpleName,
                     t
                 )

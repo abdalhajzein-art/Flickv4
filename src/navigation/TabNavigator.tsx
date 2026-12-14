@@ -8,6 +8,7 @@ import {
   Home as HomeIcon,
   Search as SearchIcon,
   Settings as SettingsIcon,
+  SquarePlay as YoutubeIcon,
   Users as RoomsIcon,
 } from 'lucide-react-native';
 import { HomeScreen } from '@/src/screens/HomeScreen';
@@ -15,11 +16,13 @@ import { SearchScreen } from '@/src/screens/SearchScreen';
 import { SettingsScreen } from '@/src/screens/SettingsScreen';
 import { DownloadsScreen } from '@/src/screens/DownloadsScreen';
 import { RoomsScreen } from '@/src/screens/RoomsScreen';
+import { YouTubeScreen } from '@/src/screens/YouTubeScreen';
 import { useLanguage } from '@/src/i18n';
 
 export type MainTabParamList = {
   Home: undefined;
   Search: undefined;
+  YouTube: undefined;
   Rooms: undefined;
   Downloads: undefined;
   Settings: undefined;
@@ -63,6 +66,18 @@ export const TabNavigator = () => {
           tabBarLabel: tt('tabs.search'),
           tabBarIcon: ({ color, size }) => (
             <SearchIcon color={color} size={size} />
+          ),
+        }}
+      />
+      {/* v4.5.0 — the YouTube tab: search + trending on the NewPipe
+          engine, one tap from solo play or a synced room. */}
+      <Tab.Screen
+        name="YouTube"
+        component={YouTubeScreen}
+        options={{
+          tabBarLabel: tt('tabs.youtube'),
+          tabBarIcon: ({ color, size }) => (
+            <YoutubeIcon color={color} size={size} />
           ),
         }}
       />

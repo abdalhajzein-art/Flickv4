@@ -112,15 +112,31 @@ export const isPartyReaction = (
 export type PartyClientKind = 'player' | 'companion';
 export type PartyRole = 'host' | 'guest';
 
+/**
+ * v4.5.0 — a YouTube upload as room CONTENT (not just a room source).
+ * The tab's «شاهد مع صديق» and the in-room picker's YouTube mode both
+ * publish this: `tmdbId` stays 0 (no TMDB identity exists), and the
+ * optional `youtube` payload carries the video. Wire-compatible with
+ * older clients: unknown fields are ignored by Firebase JSON, and
+ * `isLobbyContent` below still keys off BOTH markers.
+ */
+export interface PartyYoutubeMeta {
+  videoId: string;
+  channel?: string | null;
+  durationSec?: number;
+}
+
 export interface PartyContent {
   tmdbId: number;
-  mediaType: 'movie' | 'tv';
+  mediaType: 'movie' | 'tv' | 'youtube';
   title: string;
   posterPath?: string | null;
   season?: number;
   episode?: number;
   imdbId?: string | null;
   year?: string;
+  /** Present only when mediaType === 'youtube'. */
+  youtube?: PartyYoutubeMeta;
 }
 
 /**
@@ -136,7 +152,7 @@ export const PARTY_LOBBY_CONTENT: PartyContent = {
 };
 
 export const isLobbyContent = (content?: PartyContent | null): boolean =>
-  !content || content.tmdbId === 0;
+  !content || (content.tmdbId === 0 && !content.youtube?.videoId);
 
 export interface PartyChatLine {
   from: string;

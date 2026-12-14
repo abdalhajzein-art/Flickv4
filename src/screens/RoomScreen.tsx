@@ -72,6 +72,10 @@ import {
 } from '@/src/party/protocol';
 import { mediaItemFromPartyContent } from '@/src/party/content';
 import {
+  isYoutubePartyContent,
+  youtubeSourceUriFromContent,
+} from '@/src/party/content';
+import {
   youtubeNativeLinkFromUri,
   youtubeProvider,
 } from '@/src/providers/arabic/youtube';
@@ -245,34 +249,11 @@ export const RoomScreen = ({
     resumeRef.current = 0;
   }, []);
 
-  const applyContent = useCallback(
-    async (next: PartyContent) => {
-      if (isLobbyContent(next)) {
-        setItem(null);
-        resetPlayback();
-        return;
-      }
-      resetPlayback();
-      try {
-        const media = await mediaItemFromPartyContent(next);
-        setItem(media);
-        if (next.mediaType === 'tv') {
-          TMDBService.getTVExternalIds(next.tmdbId)
-            .then((res) => setImdbId(res.imdb_id ?? null))
-            .catch(() => {});
-        } else {
-          TMDBService.getMovieExternalIds(next.tmdbId)
-            .then((res) => setImdbId(res.imdb_id ?? null))
-            .catch(() => {});
-        }
-      } catch {
-        setNoSource(true);
-      }
-    },
-    [resetPlayback],
-  );
-
-  const contentKey = `${content?.tmdbId ?? 0}:${content?.season ?? ''}:${content?.episode ?? ''}`;
+  // v4.5.0 — content identity that DISTINGUISHES YouTube uploads (all
+  // tmdbId 0; `roomContentKey` carries the videoId) — the applyContent and
+  // cache-adopt effects key off this, so switching from one YouTube video
+  // to another genuinely re-runs them.
+  const contentKey = content ? roomContentKey(content) : 'lobby';
   useEffect(() => {
     if (!content) return;
     void applyContent(content);
@@ -365,6 +346,75 @@ export const RoomScreen = ({
     [finish],
   );
 
+  /** v4.5.0 — a YouTube upload as room content: NO TMDB item exists and
+   *  the provider engine must NOT run — the content itself carries the
+   *  videoId that is the room's whole source. Build the tiny
+   *  `flick-youtube://` identity link directly (host and guests alike,
+   *  every member derives it from the same content message) and start it
+   *  through the same playEngineLink the engine uses, so the quality
+   *  drawer chips, the failover contracts and the host's source publish
+   * all behave exactly like a scraped link. */
+  const applyYoutubeContent = useCallback(
+    (next: PartyContent) => {
+      resetPlayback();
+      const uri = youtubeSourceUriFromContent(next);
+      const link = uri ? youtubeNativeLinkFromUri(uri) : null;
+      if (!link) {
+        setNoSource(true);
+        return;
+      }
+      // A minimal synthetic MediaItem so PlayerCore mounts (it needs an
+      // item for its subtitle/watch-next plumbing; id 0 queries nothing
+      // useful and nothing else consumes it here).
+      const synthetic: MediaItem = {
+        id: 0,
+        title: next.title,
+        overview: '',
+        poster_path: null,
+        backdrop_path: null,
+        release_date: undefined,
+        media_type: 'movie',
+      };
+      setItem(synthetic);
+      setEngineLinks([link]);
+      playEngineLink(link);
+    },
+    [resetPlayback, playEngineLink],
+  );
+
+  /** Content application dispatcher — the content effect below runs it on
+   *  every identity change (movie/tv episodes AND v4.5.0 YouTube picks). */
+  const applyContent = useCallback(
+    async (next: PartyContent) => {
+      if (isLobbyContent(next)) {
+        setItem(null);
+        resetPlayback();
+        return;
+      }
+      if (isYoutubePartyContent(next)) {
+        applyYoutubeContent(next);
+        return;
+      }
+      resetPlayback();
+      try {
+        const media = await mediaItemFromPartyContent(next);
+        setItem(media);
+        if (next.mediaType === 'tv') {
+          TMDBService.getTVExternalIds(next.tmdbId)
+            .then((res) => setImdbId(res.imdb_id ?? null))
+            .catch(() => {});
+        } else {
+          TMDBService.getMovieExternalIds(next.tmdbId)
+            .then((res) => setImdbId(res.imdb_id ?? null))
+            .catch(() => {});
+        }
+      } catch {
+        setNoSource(true);
+      }
+    },
+    [resetPlayback, applyYoutubeContent],
+  );
+
   /**
    * v4.3.0 — THE SAME UPLOAD ON EVERY SCREEN.
    *
@@ -435,6 +485,14 @@ export const RoomScreen = ({
 
   const runYoutubeRescue = useCallback(
     (resumeFromSeconds: number) => {
+      // v4.5.0 — YouTube CONTENT is already the YouTube lane: a failed
+      // identity link means the native resolver exhausted its streams, and
+      // re-searching the video's own title as a «فيلم كامل» query would
+      // only surface wrong-content noise. Honest empty state instead.
+      if (isYoutubePartyContent(content)) {
+        setNoSource(true);
+        return;
+      }
       if (youtubeRescueDoneRef.current || !item) {
         setNoSource(true);
         return;
@@ -476,7 +534,7 @@ export const RoomScreen = ({
         });
     },
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [item, imdbId, type, season, episode, playEngineLink],
+    [item, imdbId, type, season, episode, playEngineLink, content],
   );
 
   /** Walk the quality-sorted list to the next link that hasn't failed. */
@@ -1248,7 +1306,11 @@ export const RoomScreen = ({
     !lobby && !source && !noSource && (tryingName != null || item != null);
   const waitingForHost = role === 'guest' && (lobby || room.browsing);
   const poster = content?.posterPath
-    ? TMDBService.getImageUrl(content.posterPath, 'w500')
+    ? // v4.5.0 — YouTube content carries an ABSOLUTE ytimg thumbnail, not
+      // a TMDB path; render those verbatim.
+      (/^https?:\/\//i.test(content.posterPath)
+        ? content.posterPath
+        : TMDBService.getImageUrl(content.posterPath, 'w500'))
     : null;
 
   // Memoized OUTSIDE the screen: `renderChatLine` was re-created (and every
@@ -1525,11 +1587,13 @@ export const RoomScreen = ({
             </Text>
             {!lobby && (
               <Text size="xs" className="text-muted-foreground">
-                {type === 'tv' && season != null && episode != null
-                  ? tt('room.seasonEpisode', { s: season, e: episode })
-                  : type === 'tv'
-                    ? tt('media.tv')
-                    : tt('media.movie')}
+                {isYoutubePartyContent(content)
+                  ? tt('yt.videoLabel')
+                  : type === 'tv' && season != null && episode != null
+                    ? tt('room.seasonEpisode', { s: season, e: episode })
+                    : type === 'tv'
+                      ? tt('media.tv')
+                      : tt('media.movie')}
                 {' · ' +
                   (engineQualities.find((q) => q.id === activeLinkId)
                     ?.label ?? '')}
