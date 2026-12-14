@@ -236,6 +236,7 @@ const {
 const {
   invidiousStreamFromResponse,
   pipedStreamFromResponse,
+  newPipeStreamsFromResult,
   resolveYoutubeNativeStreams,
   reportYoutubeNativeStreamFailure,
   clearYoutubeNativeCache,
@@ -366,7 +367,7 @@ async function main(): Promise<void> {
   const streams = await resolveYoutubeNativeStreams(activeId, 1_000);
   ok('resolver returns at least one direct stream', streams.length >= 1);
   ok('every resolved URL is HTTP(S), never a private identity', streams.every((s: any) => /^https?:\/\//.test(s.url)));
-  ok('resolved streams carry a known lane', streams.every((s: any) => ['invidious', 'piped', 'pot-server', 'innertube'].includes(s.via)));
+  ok('resolved streams carry a known lane', streams.every((s: any) => ['newpipe', 'invidious', 'piped', 'pot-server', 'innertube', 'on-device-mint'].includes(s.via)));
   ok('Invidious is preferred over Piped', streams[0]?.via === 'invidious');
   ok('resolver supplies multiple failover lanes', streams.length >= 2 && streams[1]?.via === 'piped');
   ok('invalid videoId resolves to nothing', (await resolveYoutubeNativeStreams('bad id!', 100)).length === 0);
@@ -444,6 +445,50 @@ async function main(): Promise<void> {
   ok('PlayerCore tries another native lane before screen failover', /reportYoutubeNativeStreamFailure/.test(core));
   const room = readSrc('src/screens/RoomScreen.tsx');
   ok('guests still adopt the host identity verbatim', /isYoutubeIdentityUri\(room\?\.source\?\.uri\)/.test(room) && /youtubeNativeLinkFromUri\(hostYoutubeUri\)/.test(room));
+
+  console.log('\n▪ v4.4.0 NewPipeExtractor native integration');
+  const nativeSrc = readSrc('src/providers/arabic/youtubeNative.ts');
+  // The user's own direction: «اذا كنا نستطيع الاكتفاء بالنسبة ليوتيوب
+  // بمكتبة نيو بايب فلنفعلها، المكتبة قوية» — NewPipe is the FIRST lane.
+  ok('NewPipe is the first-listed lane', nativeSrc.indexOf("'newpipe'") < nativeSrc.indexOf("'invidious'"));
+  ok('bridge reaches NativeModules lazily and safely', /declare const require/.test(nativeSrc) && /NewPipeStream/.test(nativeSrc));
+  ok('absent native module falls back to HTTP lanes', /return newPipeModuleCache;/.test(nativeSrc) || /newPipeModule\(\)/.test(nativeSrc));
+  ok('NewPipe result shapes map to native streams', typeof newPipeStreamsFromResult === 'function');
+  const shaped = newPipeStreamsFromResult({
+    streamType: 'VIDEO_STREAM',
+    hls: 'https://manifest.example/hls.m3u8',
+    ua: 'com.google.android.apps.youtube.vr.oculus/1.60.19',
+    streams: [
+      { url: 'https://googlevideo.example/itag22', kind: 'mp4', quality: '720p' },
+      { url: 'https://googlevideo.example/itag18', kind: 'mp4', quality: '360p' },
+      { url: 'https://video-only.example/137', kind: 'video', quality: '1080p' },
+    ],
+  });
+  ok('HLS master comes first from a NewPipe answer', shaped[0]?.type === 'hls' && shaped[0]?.via === 'newpipe');
+  ok('NewPipe muxed rungs follow, sanest first', shaped[1]?.url === 'https://googlevideo.example/itag22' && shaped[2]?.url === 'https://googlevideo.example/itag18');
+  ok('NewPipe streams carry the extractor client UA', shaped.every((s: any) => s.headers?.['User-Agent']?.includes('vr.oculus')));
+  ok('empty NewPipe answer is no answer', newPipeStreamsFromResult(null).length === 0);
+  ok('deep mint tier only after cheap lanes refuse', /resolveYoutubeNativeStreamsWithMint/.test(nativeSrc) && /resolveYouTubeStreamOnDevice/.test(nativeSrc));
+  ok('PlayerCore runs the mint-aware resolver', /resolveYoutubeNativeStreamsWithMint/.test(core));
+  // The native module wiring (Android):
+  const androidDir = path.join(__dirname, '..', 'android', 'app', 'src', 'main', 'java', 'com', 'flickv4', 'newpipe');
+  ok('NewPipeDownloader.kt exists', fs.existsSync(path.join(androidDir, 'NewPipeDownloader.kt')));
+  ok('NewPipeStreamModule.kt exists', fs.existsSync(path.join(androidDir, 'NewPipeStreamModule.kt')));
+  ok('NewPipeStreamPackage.kt exists', fs.existsSync(path.join(androidDir, 'NewPipeStreamPackage.kt')));
+  const appGradle = readSrc('android/app/build.gradle');
+  ok('gradle wires NewPipeExtractor (JitPack)', /com\.github\.TeamNewPipe:NewPipeExtractor:v0\.27\.1/.test(appGradle));
+  const mainApplication = readSrc('android/app/src/main/java/com/flickv4/MainApplication.kt');
+  ok('MainApplication registers the NewPipe package', /add\(NewPipeStreamPackage\(\)\)/.test(mainApplication));
+  const proguard = readSrc('android/app/proguard-rules.pro');
+  ok('proguard keeps the extractor API surface', /-keep class org\.schabi\.newpipe\.extractor\.\*\* \{ \*; \}/.test(proguard));
+  const moduleKt = readSrc('android/app/src/main/java/com/flickv4/newpipe/NewPipeStreamModule.kt');
+  ok('module name matches the TS bridge', /getName\(\): String = "NewPipeStream"/.test(moduleKt));
+  ok('module validates the videoId shape', /Regex\("\^\[\\\\w-\]\{6,20\}\$"\)/.test(moduleKt) || /\[\\\\w-\]\{6,20\}/.test(moduleKt));
+  ok('module resolves off the JS thread', /Thread\s*\{/.test(moduleKt));
+  ok('module reports the extractor client UA', /lastPlayerUa/.test(moduleKt));
+  ok('diagnostics carry the native lane verdicts', /getYoutubeNativeTrace/.test(readSrc('src/components/SourceDiagnostics.tsx')));
+  // The ANDROID_VR third client (live-verified in the v4.1.0 audit).
+  ok('tokenless battery includes ANDROID_VR', /ANDROID_VR/.test(nativeSrc));
 
   globalThis.fetch = realFetch;
   console.log(`\n${checks - failures}/${checks} checks green${failures ? ' — FAILED' : ''}\n`);

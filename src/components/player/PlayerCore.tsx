@@ -91,7 +91,7 @@ import {
 } from '@/src/utils/youtubeVideoId';
 import {
   reportYoutubeNativeStreamFailure,
-  resolveYoutubeNativeStreams,
+  resolveYoutubeNativeStreamsWithMint,
   type NativeYoutubeStream,
 } from '@/src/providers/arabic/youtubeNative';
 import { WyzieService } from '@/src/services/WyzieService';
@@ -869,10 +869,12 @@ export const PlayerCore = ({
   const [status, setStatus] = useState<PlaybackStatus>('loading');
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
 
-  // v4.3.0 — NATIVE RESOLUTION. A compact YouTube identity is NOT media:
-  // before <Video> mounts, resolve it to a real HTTP(S) stream. The room
-  // keeps publishing the identity; only THIS device's playback source
-  // changes. Solo player and guest/host clock therefore share one
+  // v4.4.0 — NATIVE RESOLUTION, NewPipeExtractor-first. A compact YouTube
+  // identity is NOT media: before <Video> mounts, resolve it to a real
+  // HTTP(S) stream (NewPipe native lane → public API fleet → tokenless
+  // battery → one bounded on-device mint tier for bot-walled uploads).
+  // The room keeps publishing the identity; only THIS device's playback
+  // source changes. Solo player and guest/host clock therefore share one
   // ExoPlayer progress/seek/buffer/end/error path.
   useEffect(() => {
     if (!isYoutubeIdentity || !youtubeVideoId) {
@@ -885,7 +887,7 @@ export const PlayerCore = ({
     setYoutubeResolveFailed(false);
     setNativeYoutubeStreams([]);
     setNativeYoutubeIndex(0);
-    void resolveYoutubeNativeStreams(youtubeVideoId, 8_000)
+    void resolveYoutubeNativeStreamsWithMint(youtubeVideoId, 8_000)
       .catch(() => [] as NativeYoutubeStream[])
       .then((streams) => {
         if (cancelled) return;

@@ -14,13 +14,15 @@
  * player — was REJECTED: it broke the individual player and cannot carry
  * the host/guest room clock.
  *
- * THE v4.3.0 FIX: a gate-approved upload is emitted as a stable
+ * THE v4.3.0/v4.4.0 FIX: a gate-approved upload is emitted as a stable
  * `flick-youtube://watch/<videoId>` identity. At playback time the ONE
  * native <Video> surface resolves that identity to a real HTTP(S)
- * HLS/muxed-MP4 URL through healthy Invidious/Piped APIs, an optional
- * self-hosted PO-token server, or a minimal tokenless native battery
- * (see `youtubeNative.ts`). No WebView is mounted in the player
- * hierarchy. The same `ExtractorLink` pipeline, source picker,
+ * HLS/muxed-MP4 URL — v4.4.0 through NewPipeExtractor itself (the
+ * `NewPipeStream` native module, the user's chosen engine), then healthy
+ * Invidious/Piped APIs, an optional self-hosted PO-token server, a
+ * tokenless ANDROID/IOS/ANDROID_VR battery, and a bounded on-device mint
+ * deep tier (see `youtubeNative.ts`). No WebView is mounted in the
+ * player hierarchy. The same `ExtractorLink` pipeline, source picker,
  * play/pause/seek controls, PiP and watch-party clock drive it.
  *
  * Rooms publish the tiny video identity, so every member is guaranteed

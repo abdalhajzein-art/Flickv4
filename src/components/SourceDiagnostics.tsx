@@ -8,6 +8,7 @@ import { Pressable } from '@/components/ui/pressable';
 import { t } from '@/src/i18n';
 import { providerDisplayName } from '@/src/providers/strategy';
 import { getYoutubeTrace } from '@/src/providers/arabic/youtube';
+import { getYoutubeNativeTrace } from '@/src/providers/arabic/youtubeNative';
 import { getArabseedTrace } from '@/src/providers/arabic/arabseed';
 import { getOpenHostDiagnostics } from '@/src/providers/arabic/openHosts';
 import type { ProviderProgress } from '@/src/providers/registry';
@@ -37,6 +38,10 @@ export const SourceDiagnostics = ({
   context,
 }: SourceDiagnosticsProps) => {
   const trace = getYoutubeTrace();
+  // v4.4.0 — the native resolver's lane verdicts (NewPipe / Invidious /
+  // Piped / potServer / innertube / on-device mint), for "which lane
+  // refused this time" in one pasted line.
+  const nativeTrace = getYoutubeNativeTrace();
   // v3.7.8 — the عرب سيد lane's own counters (search / match / watch /
   // links + WHICH host answered): «عرب سيد: 0» was the whole story in the
   // ليل report while the same chain answers 2 links from other networks —
@@ -197,6 +202,13 @@ export const SourceDiagnostics = ({
       trace?.potServer ? `youtube.potServer: ${trace.potServer}` : null,
       trace?.nsig ? `youtube.nsig: ${trace.nsig}` : null,
       trace?.tokenless ? `youtube.tokenless: ${trace.tokenless}` : null,
+      nativeTrace
+        ? `youtube.native (v4.4.0 lanes): ${Object.entries(
+            nativeTrace.lanes,
+          )
+            .map(([lane, verdict]) => `${lane}=${verdict}`)
+            .join(' ')}${nativeTrace.best ? ` best=${nativeTrace.best}` : ''}`
+        : null,
       trace &&
       trace.mode !== 'native-stream' &&
       trace.extractOk === 0 &&
