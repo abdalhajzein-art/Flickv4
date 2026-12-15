@@ -22,6 +22,11 @@ import { DownloadResolverHost } from '@/src/components/DownloadResolverHost';
 import { EmbedScrapeHost } from '@/src/components/EmbedScrapeHost';
 import { CloudflareHost } from '@/src/providers/CloudflareHost';
 import { UpdateChecker } from '@/src/components/UpdateChecker';
+// v4.7.0 — the render-crash firewall: the field's «احيانا كراش» reports had
+// no boundary at all — any render throw killed the process. The boundary
+// wraps the visible tree INSIDE the providers, so rooms/downloads/settings
+// survive a crash and the recovery card rebuilds the navigator alone.
+import { AppErrorBoundary } from '@/src/components/AppErrorBoundary';
 import { lockPortrait } from '@/src/utils/orientation';
 import { bootstrapDownloadPermissions } from '@/src/utils/downloadPermissions';
 import { LanguageProvider, useLanguage } from '@/src/i18n';
@@ -74,6 +79,7 @@ export default function App() {
                                 <DownloadsProvider>
                                   <WatchPartyProvider>
                                       <StatusBar style="light" />
+                                      <AppErrorBoundary>
                                       <LocalizedNavigator />
                                       <DownloadResolverHost />
                                       {/* Embed-server scrape slots for the
@@ -92,6 +98,7 @@ export default function App() {
                                           player. */}
                                       <CloudflareHost />
                                       <UpdateChecker />
+                                      </AppErrorBoundary>
                                   </WatchPartyProvider>
                                 </DownloadsProvider>
                               </ContinueWatchingProvider>

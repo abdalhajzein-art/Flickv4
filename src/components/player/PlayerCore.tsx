@@ -108,6 +108,7 @@ import type { LiveFeed } from '@/src/services/livePlaylist';
 import {
   reportYoutubeNativeStreamFailure,
   resolveYoutubeNativeStreamsWithMint,
+  clearYoutubeNativeCache,
   type NativeYoutubeStream,
 } from '@/src/providers/arabic/youtubeNative';
 import { WyzieService } from '@/src/services/WyzieService';
@@ -383,6 +384,9 @@ export const PlayerCore = ({
     leaveRoom,
     joinNotice,
     getRoomClock,
+    // v4.7.0 — room clocks ride SERVER timestamps; converting device time
+    // with the measured skew keeps every device honest about "now".
+    getServerSkewMs,
     canControl: partyCanControl,
   } = useWatchParty();
   // Live mirrors for mount-once unmount cleanups: `role`/`room` captured
@@ -490,6 +494,14 @@ export const PlayerCore = ({
   >([]);
   const [nativeYoutubeIndex, setNativeYoutubeIndex] = useState(0);
   const [youtubeResolveFailed, setYoutubeResolveFailed] = useState(false);
+  // v4.7.0 — one fresh re-resolve per videoId once every resolved URL has
+  // been rejected («انتهت صلاحية الرابط») — see the failure funnel.
+  const youtubeReResolvedRef = useRef(false);
+  // The videoId mirror the async re-resolve continuation checks, so a
+  // content change mid-flight can never land stale streams on the new
+  // player.
+  const youtubeVideoIdRef = useRef(youtubeVideoId);
+  youtubeVideoIdRef.current = youtubeVideoId;
   const nativeYoutubeStream = isYoutubeIdentity
     ? nativeYoutubeStreams[nativeYoutubeIndex] ?? null
     : null;
@@ -981,6 +993,8 @@ export const PlayerCore = ({
     setYoutubeResolveFailed(false);
     setNativeYoutubeStreams([]);
     setNativeYoutubeIndex(0);
+    // v4.7.0 — a new videoId re-arms the one-shot fresh re-resolve.
+    youtubeReResolvedRef.current = false;
     void resolveYoutubeNativeStreamsWithMint(youtubeVideoId, 8_000)
       .catch(() => [] as NativeYoutubeStream[])
       .then((streams) => {
@@ -1935,6 +1949,42 @@ export const PlayerCore = ({
         return;
       }
     }
+    // v4.7.0 — ONE FRESH RE-RESOLVE before despair (the room screenshot:
+    // «انتهت صلاحية رابط البث أو رفض المزوّد الوصول» minutes after the
+    // pick). The burned list was raced under the OLD network conditions;
+    // clearing the module cache and racing the lanes once more answers
+    // with a fresh, currently-valid URL instead of walking the whole
+    // upload list (and re-walking it again in the room). One shot per
+    // videoId; a second exhaustion falls through honestly.
+    if (youtubeVideoId && !youtubeReResolvedRef.current) {
+      youtubeReResolvedRef.current = true;
+      const forVideoId = youtubeVideoId;
+      disarmStallWatchdog();
+      loadReadyRef.current = false;
+      pendingSeekRef.current = seconds > 1 ? seconds : null;
+      didResumeRef.current = true;
+      setErrorMessage(null);
+      setStatus('loading');
+      clearYoutubeNativeCache();
+      void resolveYoutubeNativeStreamsWithMint(forVideoId, 8_000)
+        .catch(() => [] as NativeYoutubeStream[])
+        .then((streams) => {
+          // The pick changed while the lanes raced — don't land stale
+          // streams on the new player.
+          if (youtubeVideoIdRef.current !== forVideoId) return;
+          if (streams.length) {
+            setYoutubeResolveFailed(false);
+            setNativeYoutubeStreams(streams);
+            setNativeYoutubeIndex(0);
+            return;
+          }
+          setYoutubeResolveFailed(true);
+          setStatus('error');
+          setErrorMessage(t('pc.errYoutubeNetwork'));
+          onPlaybackFailedRef.current?.(currentTimeRef.current);
+        });
+      return;
+    }
     onPlaybackFailedRef.current?.(seconds);
   };
 
@@ -2178,32 +2228,77 @@ export const PlayerCore = ({
 
   // Persist continue-watching progress. Reads ONLY from refs.
   const saveProgress = useCallback(() => {
-    // v4.6.0 — a live broadcast has no progress to save: every (re)join
-    // starts at the live edge, and an id-0 "movie" row would only junk
-    // up the Continue-Watching shelf.
-    if (isLiveIdentity) return;
-    const pos = currentTimeRef.current;
-    const dur = durationRef.current;
-    if (pos < 5) return;
-    // v4.5.2 — a direct YouTube playback (the tab, a room pick, or a
-    // resumed entry) saves its own identity on the entry — the upload's
-    // thumbnail as the row poster + the videoId every consumer keys on.
-    // Without this, every upload collapsed onto the same id-0 row (each
-    // video overwriting the previous) with a poster-less card, and the
-    // resume ran a dead by-title provider search instead of re-opening
-    // YouTube (the «تعذّر التشغيل عند المتابعة» report).
-    const savedItem =
-      isYoutubeIdentity && masterUri
-        ? (youtubeContinueItem(item, masterUri, title) ?? item)
-        : item;
-    upsert({
-      item: savedItem,
-      position: pos,
-      duration: dur,
-      season,
-      episode,
-    });
+    // v4.7.0 — the 1 Hz interval drives this; a throw inside it used to
+    // kill the app (no boundary existed). The continue-watching row is
+    // best-effort storage — it must never be fatal.
+    try {
+      if (isLiveIdentity) return;
+      const pos = currentTimeRef.current;
+      const dur = durationRef.current;
+      if (pos < 5) return;
+      const savedItem =
+        isYoutubeIdentity && masterUri
+          ? (youtubeContinueItem(item, masterUri, title) ?? item)
+          : item;
+      upsert({
+        item: savedItem,
+        position: pos,
+        duration: dur,
+        season,
+        episode,
+      });
+    } catch {
+      // A storage hiccup on one tick — the next tick retries.
+    }
   }, [upsert, item, season, episode, isYoutubeIdentity, isLiveIdentity, masterUri, title]);
+
+  // ------------------------------------------------ v4.7.0 slow-source honesty
+  // The buffer bar shows the truth of what the CDN delivers; a server that
+  // persistently fills the cushion slower than playback consumes it gets
+  // called out with a one-tap switch to another server — the user stops
+  // blaming their network (or the app) for a throttled source.
+  const [slowSource, setSlowSource] = useState(false);
+  const slowSourceRef = useRef(false);
+  const applySlowSource = useCallback((next: boolean) => {
+    if (slowSourceRef.current === next) return;
+    slowSourceRef.current = next;
+    setSlowSource(next);
+  }, []);
+  const fillRateRef = useRef<{ ema: number; samples: number; prev: number }>({
+    ema: 1,
+    samples: 0,
+    prev: -1,
+  });
+  const slowSourceDismissedAtRef = useRef(0);
+  const isLiveIdentityRef = useRef(isLiveIdentity);
+  isLiveIdentityRef.current = isLiveIdentity;
+  // A new stream is a new truth — restart the measurement and re-arm the chip.
+  useEffect(() => {
+    fillRateRef.current = { ema: 1, samples: 0, prev: -1 };
+    applySlowSource(false);
+  }, [playbackUri, applySlowSource]);
+  /** The best link of the first OTHER server (the chip's switch target). */
+  const slowSourceAlt = useMemo(
+    () => engineServers.find((g) => !g.active)?.best ?? null,
+    [engineServers],
+  );
+  const dismissSlowSource = useCallback(() => {
+    slowSourceDismissedAtRef.current = Date.now();
+    applySlowSource(false);
+  }, [applySlowSource]);
+  const switchFromSlowSource = useCallback(() => {
+    if (slowSourceAlt && onSelectEngineQuality) {
+      // handleSelectEngineQuality reads the live playhead itself — the
+      // swap resumes at the same second.
+      handleSelectEngineQuality(slowSourceAlt);
+    }
+    dismissSlowSource();
+  }, [
+    slowSourceAlt,
+    onSelectEngineQuality,
+    handleSelectEngineQuality,
+    dismissSlowSource,
+  ]);
 
   useEffect(() => {
     const timer = setInterval(() => {
@@ -2222,6 +2317,39 @@ export const PlayerCore = ({
       // its own ref of the live position so a source/quality swap from
       // ANY surface (sheet, drawer, chips) can resume at the same spot.
       onPlayheadRef.current?.(currentTimeRef.current);
+      // v4.7.0 — SLOW-SOURCE HONESTY (the «لا يتم التحميل للأمام» report):
+      // measure how many seconds of media the CDN delivered in the last
+      // tick while actually playing. A persistently starving fill rate
+      // (< 1.05× playback, ≥ 20 samples, away from the stream's end) is
+      // the source throttling — not the network, not the player — and
+      // the app says so with a one-tap switch instead of staying silent.
+      const fill = fillRateRef.current;
+      const playable = playableDurationRef.current;
+      if (
+        !pausedRef.current &&
+        !isLiveIdentityRef.current &&
+        !isLocalDownload &&
+        activeUriRef.current &&
+        dur > 0 &&
+        playable > 0 &&
+        playable < dur - 30 &&
+        fill.prev >= 0 &&
+        playable >= fill.prev
+      ) {
+        const rate = playable - fill.prev;
+        fill.ema = fill.samples === 0 ? rate : fill.ema * 0.8 + rate * 0.2;
+        fill.samples += 1;
+        if (fill.samples >= 20) {
+          if (fill.ema < 1.05 && !slowSourceRef.current) {
+            if (Date.now() - slowSourceDismissedAtRef.current > 60_000) {
+              applySlowSource(true);
+            }
+          } else if (fill.ema > 1.15 && slowSourceRef.current) {
+            applySlowSource(false);
+          }
+        }
+      }
+      fill.prev = playable;
       setSecondsRemaining((prev) =>
         Math.abs(prev - remaining) > 0.75 ? remaining : prev,
       );
@@ -2411,7 +2539,14 @@ export const PlayerCore = ({
         // and some carry no DVR window at all), so position seeks would
         // yank guests around for no shared benefit.
         if (isLiveIdentity) return;
-        const target = predictedHostTime(msg.clock);
+        // v4.7.0 — SERVER timeline: the clock's updatedAt is the database's
+        // time; "now" is this device's time CONVERTED through the measured
+        // skew, so a phone with a drifted clock follows the same second the
+        // host's phone follows.
+        const target = predictedHostTime(
+          msg.clock,
+          Date.now() + getServerSkewMs(),
+        );
         // Not ready yet — keep the target fresh; onProgress applies it once.
         if (!guestSyncReadyRef.current) {
           pendingGuestSeekRef.current = target;
@@ -2436,12 +2571,31 @@ export const PlayerCore = ({
             positionSeconds: currentTimeRef.current,
           });
         } else if (msg.action === 'seek' && msg.positionSeconds != null) {
-          seekTo(msg.positionSeconds);
-          sendParty({ type: 'seek', positionSeconds: msg.positionSeconds });
+          // v4.7.0 — THE CONTROL-SEEK CLOBBER FIX (the «لو انا والضيف
+          // نتحكم بنفس الوقت» honesty question): the old path called bare
+          // `seekTo` and echoed the position, but `currentTimeRef` still
+          // held the PRE-seek playhead until the next progress event — so
+          // the host's very next 2 s heartbeat published that STALE
+          // position and yanked every guest backward, then the echo pulled
+          // them forward again. Arming the seek exactly like a LOCAL user
+          // seek (optimistic target + stale-progress immunity) keeps the
+          // heartbeat, the echo and the playhead on one number.
+          const target = Math.max(0, msg.positionSeconds);
+          seekTo(target);
+          armUserSeek(target);
+          sendParty({ type: 'seek', positionSeconds: target });
         }
       }
     });
-  }, [subscribeParty, partyRole, sendParty, seekTo, isLiveIdentity]);
+  }, [
+    subscribeParty,
+    partyRole,
+    sendParty,
+    seekTo,
+    isLiveIdentity,
+    getServerSkewMs,
+    armUserSeek,
+  ]);
 
   useEffect(() => {
     if (partyRole !== 'host' || !partyRoom) return;
@@ -2720,6 +2874,44 @@ export const PlayerCore = ({
           </Text>
         </Center>
       )}
+
+      {/* v4.7.0 — the honest slow-source chip. Shown only while the video
+          is actually playing (ready), no PiP, no controls/overlay open —
+          a quiet, one-tap verdict on a throttled server. With another
+          server available the tap switches; without one it dismisses for
+          a minute (the truth was told; there is nothing to switch to). */}
+      {slowSource &&
+        status === 'ready' &&
+        !pipActive &&
+        !visible &&
+        !overlayRendered && (
+          <Pressable
+            onPress={
+              slowSourceAlt && onSelectEngineQuality
+                ? switchFromSlowSource
+                : dismissSlowSource
+            }
+            accessibilityRole="button"
+            accessibilityLabel={t('pc.slowSource')}
+            style={{
+              position: 'absolute',
+              top: compact ? 8 : 14,
+              alignSelf: 'center',
+              maxWidth: '88%',
+              borderRadius: 999,
+              backgroundColor: 'rgba(229, 9, 20, 0.88)',
+              paddingHorizontal: 12,
+              paddingVertical: 6,
+            }}
+          >
+            <Text size="xs" bold className="text-center text-white">
+              {t('pc.slowSource')}
+              {slowSourceAlt && onSelectEngineQuality
+                ? ` · ${t('pc.slowSourceSwitch')}`
+                : ''}
+            </Text>
+          </Pressable>
+        )}
 
       {/*
         SubtitleOverlay stays mounted even while `pipActive` so Android's

@@ -53,6 +53,16 @@ const PLAYLIST_ATTEMPTS = 2;
 const GLOBAL_PLAYLIST_TIMEOUT_MS = 25_000;
 /** One day — the index refreshes daily; nothing older is worth replaying. */
 const CACHE_TTL_MS = 24 * 60 * 60 * 1000;
+/**
+ * v4.7.0 — STALE-WHILE-REVALIDATE grace (the «بطء جلب تبويب التلفزيون»
+ * report). An EXPIRED disk copy used to be held hostage behind a full
+ * network refetch — on a slow network the tab waited the whole timeout
+ * (country: 2×12 s; global: 2×25 s) before showing channels it ALREADY
+ * had. A list up to three days old is served instantly while the
+ * refresh continues in the background; beyond that the honest
+ * network-first path applies (yesterday's list may be a graveyard).
+ */
+const STALE_SERVE_MS = 3 * 24 * 60 * 60 * 1000;
 const CACHE_KEY = (code: string) => `flick.live.country.${code}.v1`;
 const FAVORITES_KEY = 'flick.live.favorites.v1';
 const MAX_FAVORITES = 60;
@@ -164,6 +174,30 @@ const fetchText = async (
 const fetchPlaylist = (code: string): Promise<string> =>
   fetchText(COUNTRY_URL(code), PLAYLIST_TIMEOUT_MS, PLAYLIST_ATTEMPTS);
 
+/** Countries whose background SWR refresh is already running. */
+const countryRefreshes = new Set<string>();
+
+/** v4.7.0 — the background half of stale-while-revalidate: refill both
+ *  caches from the network without making anyone wait. */
+const refreshCountryInBackground = async (country: string): Promise<void> => {
+  if (countryRefreshes.has(country)) return;
+  countryRefreshes.add(country);
+  try {
+    const text = await fetchPlaylist(country);
+    const channels = parseIptvPlaylist(text, country);
+    const at = Date.now();
+    memoryCache.set(country, { at, channels });
+    void AsyncStorage.setItem(
+      CACHE_KEY(country),
+      JSON.stringify({ at, channels }),
+    ).catch(() => {});
+  } catch {
+    // Keep serving the stale copy; the next open retries the refresh.
+  } finally {
+    countryRefreshes.delete(country);
+  }
+};
+
 /** Every channel of a country — memory cache, then AsyncStorage, then the
  *  network (which refills both). Never rejects: network failure with an
  *  expired disk cache falls back to the stale list rather than nothing. */
@@ -178,6 +212,7 @@ export const loadCountryChannels = async (code: string): Promise<LiveChannel[]> 
   const load = (async () => {
     // Expired disk copy — keep it as the network's fallback.
     let staleFallback: LiveChannel[] | null = null;
+    let staleAt = 0;
     try {
       const raw = await AsyncStorage.getItem(CACHE_KEY(country));
       if (raw) {
@@ -188,10 +223,25 @@ export const loadCountryChannels = async (code: string): Promise<LiveChannel[]> 
             return parsed.channels;
           }
           staleFallback = parsed.channels;
+          staleAt = parsed.at;
         }
       }
     } catch {
       // Corrupt cache — refetch.
+    }
+
+    // v4.7.0 — STALE-WHILE-REVALIDATE: a recent-enough expired list serves
+    // RIGHT NOW (the tab paints instantly) while the network refresh
+    // continues in the background. The feeds live on CDNs unrelated to
+    // the index host, so a days-old list is still overwhelmingly alive.
+    if (
+      staleFallback &&
+      staleFallback.length &&
+      staleAt &&
+      Date.now() - staleAt < STALE_SERVE_MS
+    ) {
+      void refreshCountryInBackground(country);
+      return staleFallback;
     }
 
     try {
@@ -223,6 +273,30 @@ export const loadCountryChannels = async (code: string): Promise<LiveChannel[]> 
 };
 
 const globalInflight: { current: Promise<LiveChannel[]> | null } = { current: null };
+
+/** The global index's own background SWR guard. */
+let globalRefreshing = false;
+
+/** v4.7.0 — the global twin of `refreshCountryInBackground`. */
+const refreshGlobalInBackground = async (): Promise<void> => {
+  if (globalRefreshing) return;
+  globalRefreshing = true;
+  try {
+    const text = await fetchText(
+      GLOBAL_URL,
+      GLOBAL_PLAYLIST_TIMEOUT_MS,
+      PLAYLIST_ATTEMPTS,
+    );
+    const channels = parseGlobalPlaylist(text);
+    const at = Date.now();
+    memoryCache.set('global', { at, channels });
+    void writeGlobalDiskCache(at, text);
+  } catch {
+    // Keep serving the stale copy; the next open retries the refresh.
+  } finally {
+    globalRefreshing = false;
+  }
+};
 
 const readGlobalDiskCache = async (): Promise<{
   at: number;
@@ -319,6 +393,7 @@ export const loadGlobalChannels = async (): Promise<LiveChannel[]> => {
   const load = (async () => {
     await loadDeadFeeds();
     let staleText: string | null = null;
+    let staleAt = 0;
     try {
       const disk = await readGlobalDiskCache();
       if (disk) {
@@ -328,9 +403,19 @@ export const loadGlobalChannels = async (): Promise<LiveChannel[]> => {
           return channels;
         }
         staleText = disk.text;
+        staleAt = disk.at;
       }
     } catch {
       // Corrupt cache — refetch.
+    }
+
+    // v4.7.0 — STALE-WHILE-REVALIDATE (same law as the country lane): a
+    // recent-enough expired index serves instantly — the ~2.6 MB download
+    // on a slow network never holds the «الكل» grid hostage again — while
+    // the background refresh refills both caches for the next open.
+    if (staleText && staleAt && Date.now() - staleAt < STALE_SERVE_MS) {
+      void refreshGlobalInBackground();
+      return parseGlobalPlaylist(staleText);
     }
 
     try {

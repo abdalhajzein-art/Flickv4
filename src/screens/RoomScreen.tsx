@@ -135,6 +135,9 @@ export const RoomScreen = ({
     hostNotice,
     memberId,
     getRoomClock,
+    // v4.7.0 — room clocks ride server timestamps; readers convert
+    // device time through the measured skew (see FirebasePartyClient).
+    getServerSkewMs,
     error: partyError,
   } = useWatchParty();
 
@@ -882,7 +885,13 @@ export const RoomScreen = ({
     // PlayerCore mount (content/server change), not per tick.
     const clock = getRoomClock();
     if (!clock) return resumeRef.current;
-    return Math.max(resumeRef.current, predictedHostTime(clock));
+    // v4.7.0 — SERVER timeline: the clock's stamp is the database's time;
+    // "now" converts through the measured skew so a device with a drifted
+    // clock rejoins the room at the REAL second everyone is watching.
+    return Math.max(
+      resumeRef.current,
+      predictedHostTime(clock, Date.now() + getServerSkewMs()),
+    );
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [source, activeLinkId]);
 
@@ -1134,13 +1143,20 @@ export const RoomScreen = ({
     if (!clock || clock.paused) return;
     // LIVE broadcast: one final publish at the exact live position (the
     // last DB write is ≤ a couple of seconds stale; predictedHostTime
-    // closes that gap). The write refreshes `updatedAt`, so every reader
-    // — the guest players' follow logic, a joining guest's resume point,
-    // the returning host's playerResumeFrom — extrapolates the CORRECT
-    // position from this instant, until the away-host extrapolation
-    // takes over (~12 s later, then every ≤8 s).
-    sendParty({ type: 'play', positionSeconds: predictedHostTime(clock) });
-  }, [sendParty, getRoomClock]);
+    // closes that gap — through the SERVER timeline, v4.7.0). The write
+    // refreshes `updatedAt`, so every reader — the guest players' follow
+    // logic, a joining guest's resume point, the returning host's
+    // playerResumeFrom — extrapolates the CORRECT position from this
+    // instant, until the away-host extrapolation takes over (~12 s later,
+    // then every ≤8 s).
+    sendParty({
+      type: 'play',
+      positionSeconds: predictedHostTime(
+        clock,
+        Date.now() + getServerSkewMs(),
+      ),
+    });
+  }, [sendParty, getRoomClock, getServerSkewMs]);
   useEffect(() => {
     return () => {
       Keyboard.dismiss();

@@ -260,6 +260,17 @@ const relatedViaHtml = async (
 const TRENDING_TTL_MS = 10 * 60 * 1000;
 const SEARCH_TTL_MS = 5 * 60 * 1000;
 const RELATED_TTL_MS = 5 * 60 * 1000;
+/**
+ * v4.7.0 — KIOSK COOLDOWN (the «بطء جلب محتويات تبويب يوتيوب» report).
+ * YouTube (late 2026) gates the anonymous trending feed; every fresh
+ * tab open still paid the kiosk attempt (up to 5 s on a slow network)
+ * before the suggestions engine even STARTED. A failed kiosk now
+ * poisons the attempt for 30 minutes: the tab paints directly from the
+ * never-blocked search engine, and the kiosk heals itself the day its
+ * feed reopens.
+ */
+const KIOSK_COOLDOWN_MS = 30 * 60 * 1000;
+let kioskGatedUntil = 0;
 let trendingCache: { rows: YoutubeVideoSummary[]; at: number } | null = null;
 const searchCache = new Map<
   string,
@@ -338,20 +349,25 @@ export const youtubeTrending = async (
     return trendingCache.rows;
   }
   const mod = nativeDiscoveryModule();
-  const native = mod?.trending
-    ? await withDeadline(
-        (async () => {
-          const rows = await mod.trending!();
-          return (Array.isArray(rows) ? rows : [])
-            .map(nativeRowToSummary)
-            .filter((r): r is YoutubeVideoSummary => !!r);
-        })(),
-        // Short leash: a gated kiosk rejects in well under a second; a
-        // healthy one answers in ~1-2s. Never stall the tab for it.
-        Math.min(timeoutMs, 5_000),
-        [] as YoutubeVideoSummary[],
-      )
-    : [];
+  let native: YoutubeVideoSummary[] = [];
+  // v4.7.0 — skip the gated kiosk for the cooldown window after a
+  // failure (see KIOSK_COOLDOWN_MS): serial 5-second waits on every tab
+  // open were the single biggest chunk of the tab's perceived slowness.
+  if (mod?.trending && Date.now() >= kioskGatedUntil) {
+    native = await withDeadline(
+      (async () => {
+        const rows = await mod.trending!();
+        return (Array.isArray(rows) ? rows : [])
+          .map(nativeRowToSummary)
+          .filter((r): r is YoutubeVideoSummary => !!r);
+      })(),
+      // Short leash: a gated kiosk rejects in well under a second; a
+      // healthy one answers in ~1-2s. Never stall the tab for it.
+      Math.min(timeoutMs, 2_500),
+      [] as YoutubeVideoSummary[],
+    );
+    if (!native.length) kioskGatedUntil = Date.now() + KIOSK_COOLDOWN_MS;
+  }
   const rows = native.length ? native : await suggestionsFromSearch(timeoutMs, limit);
   const capped = rows.slice(0, limit);
   if (capped.length) trendingCache = { rows: capped, at: Date.now() };

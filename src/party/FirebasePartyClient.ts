@@ -49,6 +49,10 @@ export type PartyListener = (msg: ServerMessage) => void;
 
 const POLL_INTERVAL_MS = 1000;
 const PRESENCE_INTERVAL_MS = 8000;
+/** v4.7.0 — the orphan sweeper waits this long after connect: it
+ * downloads the WHOLE /parties tree, which on a slow network competed
+ * with room create/join and the player's first segments. */
+const SWEEP_DELAY_MS = 30_000;
 /** Membership liveness — how long a member entry stays listed after going
  *  silent (members whose app went to the background drop off the list). */
 const PRESENCE_TIMEOUT_MS = 30000;
@@ -141,8 +145,28 @@ export class FirebasePartyClient {
   private listeners = new Set<PartyListener>();
   private pollTimer: ReturnType<typeof setInterval> | null = null;
   private presenceTimer: ReturnType<typeof setInterval> | null = null;
+  /** v4.7.0 — the postponed sweeper's timer. */
+  private sweepTimer: ReturnType<typeof setTimeout> | null = null;
   private pollBusy = false;
   private stopped = true;
+
+  /** v4.7.0 — ETag of the last full room GET. The 1 Hz poll sends it as
+   * `If-None-Match`; Firebase answers 304 with an EMPTY body while
+   * nothing changed, so an idle room's polling costs ~100 bytes/second
+   * instead of re-downloading the whole node (chat included — tens of
+   * KB) every second on every member's device. */
+  private roomEtag: string | null = null;
+
+  /** v4.7.0 — measured SERVER-clock skew (serverNow − localNow, ms),
+   * EMA-smoothed from my own presence echoes. Room clocks are written
+   * with server timestamps now; callers convert device time via
+   * `Date.now() + getServerSkewMs()` so two phones with different clocks
+   * stay in sync (the «هل التزامن مضبوط بصدق؟» question — answered by
+   * making the shared timeline the SERVER's, not the host's handset). */
+  private serverSkewMs = 0;
+  private skewConfident = false;
+  /** Local wall-clock at the last presence write (the skew sample pair). */
+  private lastPresenceWriteAt = 0;
 
   private dbUrl: string;
   private code: string | null = null;
@@ -171,6 +195,13 @@ export class FirebasePartyClient {
     return !this.stopped && this.code != null;
   }
 
+  /** v4.7.0 — the measured server-clock skew (ms); 0 until the first
+   * presence echo answers. Callers predicting the room clock use
+   * `Date.now() + getServerSkewMs()` as "now". */
+  getServerSkewMs(): number {
+    return this.serverSkewMs;
+  }
+
   subscribe(listener: PartyListener): () => void {
     this.listeners.add(listener);
     return () => {
@@ -179,8 +210,8 @@ export class FirebasePartyClient {
   }
 
   /** Verifies the database is reachable (no persistent connection needed).
-   * Also runs the orphan sweeper — dead rooms left behind by crashed hosts
-   * get deleted so the database doesn't accumulate abandoned nodes. */
+   * Also schedules the orphan sweeper — dead rooms left behind by crashed
+   * hosts get deleted so the database doesn't accumulate abandoned nodes. */
   async connect(): Promise<void> {
     await withTimeout(async (signal) => {
       const res = await fetch(`${this.dbUrl}/.json?shallow=true`, {
@@ -190,7 +221,18 @@ export class FirebasePartyClient {
         throw new Error('Could not reach the watch party database.');
       }
     });
-    void this.sweepDeadRooms();
+    this.scheduleSweep();
+  }
+
+  /** v4.7.0 — the sweeper is POSTPONED (see SWEEP_DELAY_MS): its
+   * full-tree GET is exactly the kind of burst a slow network should
+   * never run against a fresh create/join. */
+  private scheduleSweep(): void {
+    if (this.sweepTimer) clearTimeout(this.sweepTimer);
+    this.sweepTimer = setTimeout(() => {
+      this.sweepTimer = null;
+      void this.sweepDeadRooms();
+    }, SWEEP_DELAY_MS);
   }
 
   /**
@@ -202,6 +244,14 @@ export class FirebasePartyClient {
    */
   private async sweepDeadRooms(): Promise<void> {
     try {
+      // v4.7.0 — cheap shallow probe first: if no room node exists at all,
+      // the deep full-tree fetch (every room, every chat line) would be
+      // pure bandwidth for nothing. An empty database answers in ~1 RTT.
+      const shallow = await this.rtdb<Record<string, unknown> | null>(
+        'GET',
+        'parties?shallow=true',
+      );
+      if (!shallow || !Object.keys(shallow).length) return;
       const tree = await this.rtdb<Record<string, RoomSnapshot> | null>(
         'GET',
         'parties',
@@ -232,6 +282,8 @@ export class FirebasePartyClient {
 
   disconnect(): void {
     this.stopTimers();
+    if (this.sweepTimer) clearTimeout(this.sweepTimer);
+    this.sweepTimer = null;
     this.stopped = true;
     this.code = null;
     this.memberId = null;
@@ -240,6 +292,8 @@ export class FirebasePartyClient {
     this.lastChatAt = 0;
     this.lastControlAt = 0;
     this.lastClockWrite = null;
+    this.roomEtag = null;
+    this.lastPresenceWriteAt = 0;
   }
 
   private emit(msg: ServerMessage): void {
@@ -261,7 +315,12 @@ export class FirebasePartyClient {
     body?: unknown,
   ): Promise<T> {
     return withTimeout(async (signal) => {
-      const res = await fetch(`${this.dbUrl}/${path}.json`, {
+      // v4.7.0 — paths with a query string keep their .json BEFORE the ?
+      // (Firebase's REST query syntax: /parties.json?shallow=true).
+      const url = path.includes('?')
+        ? `${this.dbUrl}/${path.replace('?', '.json?')}`
+        : `${this.dbUrl}/${path}.json`;
+      const res = await fetch(url, {
         method,
         signal,
         headers: body !== undefined
@@ -303,6 +362,18 @@ export class FirebasePartyClient {
     return typeof value === 'number' && Number.isFinite(value) ? value : now;
   }
 
+  /** The wire form of a clock: SERVER time for `updatedAt` (v4.7.0 — the
+   * shared timeline is the database's clock; each device converts via its
+   * measured skew), while the caller keeps the LOCAL clock as the mirror
+   * for bigMove math and the away-host extrapolation. */
+  private static serverClock(clock: PartyClock): PartyClock {
+    return {
+      positionSeconds: clock.positionSeconds,
+      paused: clock.paused,
+      updatedAt: { '.sv': 'timestamp' } as unknown as number,
+    };
+  }
+
   private buildRoom(snap: RoomSnapshot, now: number): PartyRoom {
     const hostId = snap.hostId ?? '';
     const members: PartyMember[] = Object.entries(snap.members ?? {})
@@ -338,11 +409,23 @@ export class FirebasePartyClient {
       name: snap.meta?.name ?? this.code ?? '',
       hostId,
       content: snap.content ?? PARTY_LOBBY_CONTENT,
-      clock: snap.clock ?? {
-        positionSeconds: 0,
-        paused: true,
-        updatedAt: 0,
-      },
+      clock: snap.clock
+        ? {
+            ...snap.clock,
+            // v4.7.0 — tolerate an unresolved `{'.sv':…}` (a freshly PUT
+            // room whose server timestamp hasn't resolved yet) and any
+            // non-numeric legacy value: "now" is the only honest fallback.
+            updatedAt:
+              typeof snap.clock.updatedAt === 'number' &&
+                Number.isFinite(snap.clock.updatedAt)
+                ? snap.clock.updatedAt
+                : now,
+          }
+        : {
+            positionSeconds: 0,
+            paused: true,
+            updatedAt: 0,
+          },
       members,
       source: snap.source ?? null,
       subtitles: snap.subtitles ?? null,
@@ -408,8 +491,11 @@ export class FirebasePartyClient {
       },
       hostId: memberId,
       content,
-      clock:
+      // v4.7.0 — the clock rides the SERVER's timestamp on the wire; the
+      // local mirror below keeps the caller's device time for extrapolation.
+      clock: FirebasePartyClient.serverClock(
         clock ?? { positionSeconds: 0, paused: true, updatedAt: now },
+      ),
       members: {
         [memberId]: {
           displayName,
@@ -428,7 +514,9 @@ export class FirebasePartyClient {
     this.displayName = displayName;
     this.isHost = true;
     this.lastSnapshot = null;
-    this.lastClockWrite = room.clock ?? null;
+    this.roomEtag = null;
+    this.lastPresenceWriteAt = now;
+    this.lastClockWrite = clock ?? null;
     this.stopped = false;
     this.startTimers();
     const built = this.buildRoom(room, now);
@@ -679,7 +767,11 @@ export class FirebasePartyClient {
           browsing: null,
           // New episode → stale clock; park it at 0 until the host starts
           // playing and their first heartbeat writes real values.
-          clock: { positionSeconds: 0, paused: true, updatedAt: Date.now() },
+          clock: FirebasePartyClient.serverClock({
+            positionSeconds: 0,
+            paused: true,
+            updatedAt: Date.now(),
+          }),
         });
         return;
       }
@@ -700,7 +792,11 @@ export class FirebasePartyClient {
           subtitles: null,
           browsing: null,
           // New title → same stale-clock reset as an episode switch.
-          clock: { positionSeconds: 0, paused: true, updatedAt: Date.now() },
+          clock: FirebasePartyClient.serverClock({
+            positionSeconds: 0,
+            paused: true,
+            updatedAt: Date.now(),
+          }),
         });
         return;
       }
@@ -798,8 +894,12 @@ export class FirebasePartyClient {
 
   private async writeClock(clock: PartyClock): Promise<void> {
     if (this.code == null) return;
+    // v4.7.0 — the LOCAL clock stays the mirror (bigMove + the away-host
+    // extrapolation read it with this device's own wall clock); the WIRE
+    // value carries the server timestamp so every READER converts through
+    // one shared timeline instead of trusting the host's handset clock.
     this.lastClockWrite = clock;
-    await this.patchRoom({ clock });
+    await this.patchRoom({ clock: FirebasePartyClient.serverClock(clock) });
   }
 
   /** Public, awaitable leave — used by `useWatchParty.leaveRoom` so the UI
@@ -967,6 +1067,11 @@ export class FirebasePartyClient {
   private async heartbeatPresence(): Promise<void> {
     if (this.code == null || this.memberId == null) return;
     try {
+      // v4.7.0 — remember the LOCAL write instant: the next poll's snapshot
+      // carries this write's SERVER-resolved lastSeen, and the pair measures
+      // this device's clock skew against the database (the room's shared
+      // timeline — see `serverSkewMs`).
+      this.lastPresenceWriteAt = Date.now();
       await this.patchRoom({
         [`members/${this.memberId}/lastSeen`]: { '.sv': 'timestamp' },
       });
@@ -996,14 +1101,37 @@ export class FirebasePartyClient {
     }
   }
 
+  /** v4.7.0 — THE ETAG POLL. The room node (chat included) can be tens
+   * of KB; re-downloading it every second on every member was real
+   * bandwidth on a slow network — bandwidth that competed with the video
+   * itself. A conditional GET answers 304 with an EMPTY body while
+   * nothing changed, so an idle room's poll costs one tiny round trip. */
+  private async fetchRoomSnapshot(): Promise<RoomSnapshot | null> {
+    const headers: Record<string, string> = { 'X-Firebase-ETag': 'true' };
+    if (this.roomEtag) headers['If-None-Match'] = this.roomEtag;
+    const res = await withTimeout(async (signal) =>
+      fetch(`${this.dbUrl}/${this.roomPath()}.json`, { signal, headers }),
+    );
+    const etag =
+      typeof res.headers?.get === 'function' ? res.headers.get('etag') : null;
+    if (res.status === 304) {
+      // Unchanged since the last full read — nothing to do.
+      return this.lastSnapshot;
+    }
+    if (!res.ok) {
+      throw new Error(`Watch party database error (HTTP ${res.status}).`);
+    }
+    const text = await res.text();
+    if (etag) this.roomEtag = etag;
+    if (!text || text === 'null') return null;
+    return JSON.parse(text) as RoomSnapshot;
+  }
+
   private async poll(): Promise<void> {
     if (this.pollBusy || this.code == null) return;
     this.pollBusy = true;
     try {
-      const snap = await this.rtdb<RoomSnapshot | null>(
-        'GET',
-        this.roomPath(),
-      );
+      const snap = await this.fetchRoomSnapshot();
       this.handleSnapshot(snap);
     } catch {
       // Network hiccup — the next tick retries.
@@ -1015,6 +1143,25 @@ export class FirebasePartyClient {
   private handleSnapshot(snap: RoomSnapshot | null): void {
     if (this.stopped || this.code == null) return;
     const now = Date.now();
+
+    // v4.7.0 — SERVER-CLOCK SKEW MEASUREMENT: my own member entry's
+    // `lastSeen` is the server-resolved timestamp of the presence write I
+    // stamped at `lastPresenceWriteAt` (device time). The difference is
+    // my clock's offset against the database — the offset every room
+    // reader needs now that clocks ride server time (see `serverClock`).
+    const mine = this.memberId ? snap?.members?.[this.memberId] : undefined;
+    if (mine && typeof mine.lastSeen === 'number' && this.lastPresenceWriteAt) {
+      const sample = mine.lastSeen - this.lastPresenceWriteAt;
+      if (Math.abs(sample) < 120_000) {
+        this.serverSkewMs = this.skewConfident
+          ? Math.round(this.serverSkewMs * 0.7 + sample * 0.3)
+          : Math.round(sample);
+        if (Math.abs(this.serverSkewMs) > 300_000) {
+          this.serverSkewMs = this.serverSkewMs > 0 ? 300_000 : -300_000;
+        }
+        this.skewConfident = true;
+      }
+    }
 
     if (snap == null) {
       this.stopTimers();

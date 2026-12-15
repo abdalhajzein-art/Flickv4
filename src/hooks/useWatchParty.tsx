@@ -67,6 +67,14 @@ interface WatchPartyContextValue {
    */
   getRoomClock: () => PartyClock | null;
   /**
+   * v4.7.0 — the measured server-clock skew (ms, serverNow − deviceNow).
+   * Room clocks carry SERVER timestamps now, so every reader converts
+   * device time via `Date.now() + getServerSkewMs()` when predicting
+   * the host position — two phones with different clocks stay honest.
+   * Zero until the first presence echo answers.
+   */
+  getServerSkewMs: () => number;
+  /**
    * Creates a room. The room's identity is its PASSWORD (the key is
    * derived from it); `name` is only a display label. `content` is
    * optional — rooms created from the Rooms tab start empty (lobby,
@@ -127,6 +135,7 @@ const WatchPartyContext = createContext<WatchPartyContextValue>({
   joinNotice: null,
   hostNotice: null,
   getRoomClock: () => null,
+  getServerSkewMs: () => 0,
   createRoom: async () => {
     throw new Error('Watch party is not configured');
   },
@@ -189,6 +198,12 @@ export const WatchPartyProvider = ({ children }: { children: React.ReactNode }) 
   }, []);
 
   const getRoomClock = useCallback(() => roomClockRef.current, []);
+
+  // v4.7.0 — stable reader: the live client's skew (0 with no client).
+  const getServerSkewMs = useCallback(
+    () => clientRef.current?.getServerSkewMs() ?? 0,
+    [],
+  );
 
   const role: PartyRole | null = roleRef.current;
 
@@ -569,6 +584,7 @@ export const WatchPartyProvider = ({ children }: { children: React.ReactNode }) 
       joinNotice,
       hostNotice,
       getRoomClock,
+      getServerSkewMs,
       createRoom,
       joinRoom,
       leaveRoom,
@@ -594,6 +610,7 @@ export const WatchPartyProvider = ({ children }: { children: React.ReactNode }) 
       joinNotice,
       hostNotice,
       getRoomClock,
+      getServerSkewMs,
       createRoom,
       joinRoom,
       leaveRoom,

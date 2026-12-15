@@ -49,6 +49,20 @@ export const deviceLanguage = (): Language => {
  * change. Arabic entries are the app's ORIGINAL wording, kept verbatim.
  */
 const STRINGS = {
+  // --------------------------------------------------- app-level (v4.7.0)
+  // The render-crash firewall's recovery card (AppErrorBoundary).
+  'app.crashTitle': {
+    ar: 'حدث خطأ غير متوقع',
+    en: 'An unexpected error occurred',
+  },
+  'app.crashBody': {
+    ar: 'نعتذر — سُجِّل الخطأ على جهازك ولن تفقد غرفتك أو تنزيلاتك. لنكمل من حيث كنت.',
+    en: "Sorry — the error was logged on your device. Your room and downloads survived. Let's get you back.",
+  },
+  'app.crashHome': {
+    ar: 'العودة إلى التطبيق',
+    en: 'Back to the app',
+  },
   // ---------------------------------------------------------------- tabs
   'tabs.home': { ar: 'الرئيسية', en: 'Home' },
   'tabs.search': { ar: 'بحث', en: 'Search' },
@@ -850,6 +864,18 @@ const STRINGS = {
   'pc.errYoutubeGeneric': {
     ar: 'فشل تشغيل البث الأصلي ({reason}) — جارٍ تجربة مصدر آخر…',
     en: 'Native stream failed ({reason}) — trying another source…',
+  },
+  // v4.7.0 — the honest slow-source chip: a server that persistently
+  // fills the cushion slower than playback consumes it says so, and
+  // offers the next server in one tap (the «لا يتم التحميل للأمام»
+  // report — a throttled CDN is the source's truth, not the network's).
+  'pc.slowSource': {
+    ar: 'هذا المصدر يستلم ببطء عن سرعة تشغيلك',
+    en: 'This source is trickling slower than your playback',
+  },
+  'pc.slowSourceSwitch': {
+    ar: 'تبديل المصدر',
+    en: 'Switch source',
   },
 
   // ------------------------------------------------------ party validation

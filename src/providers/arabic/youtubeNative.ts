@@ -773,12 +773,66 @@ export const getYoutubeNativeTrace = (): YoutubeNativeTrace | null =>
   lastTrace ? { ...lastTrace, lanes: { ...lastTrace.lanes } } : null;
 
 /**
+ * v4.7.0 — priority-ordered, de-duplicated merge of every lane's answer.
+ * Exported for the offline regression gate: the early-resolution law
+ * below depends on this exact ordering (newpipe first, then the fleet).
+ */
+export const mergeNativeStreams = (
+  lists: (
+    | NativeYoutubeStream
+    | null
+    | (NativeYoutubeStream | null)[]
+    | NativeYoutubeStream[]
+  )[],
+): NativeYoutubeStream[] => {
+  const out: NativeYoutubeStream[] = [];
+  const seen = new Set<string>();
+  for (const item of lists) {
+    if (!item) continue;
+    if (Array.isArray(item)) {
+      for (const stream of item) {
+        if (!stream || seen.has(stream.url) || !isHttpUrl(stream.url)) {
+          continue;
+        }
+        seen.add(stream.url);
+        out.push(stream);
+      }
+    } else {
+      if (seen.has(item.url) || !isHttpUrl(item.url)) continue;
+      seen.add(item.url);
+      out.push(item);
+    }
+  }
+  return out;
+};
+
+/**
+ * v4.7.0 — how long a non-primary lane's early answer waits before it is
+ * allowed to start playback (the PRIMARY NewPipe lane may be only
+ * milliseconds from landing a richer ladder). Long enough to preserve
+ * lane priority on a healthy network, short enough that a slow network
+ * never sits on a resolved URL.
+ */
+const EARLY_GRACE_MS = 600;
+
+/**
  * Resolve ONE videoId into a priority-ordered list of real media URLs.
  * v4.4.0 lane order — NewPipeExtractor native first (the user's chosen
  * engine), then the public API fleet, then the tokenless battery:
  * newpipe → invidious → piped → pot-server → innertube.
  * The list is cached briefly so a quality drawer / room re-entry does not
  * re-race the public resolvers for the same upload.
+ *
+ * v4.7.0 — PROGRESSIVE RESOLUTION (the slow-network start latency + the
+ * «انتهت صلاحية رابط البث» room report): the old Promise.all waited for
+ * the SLOWEST lane before playing ANYTHING — a fleet of dead public
+ * proxies meant the player sat on the spinner for the whole budget even
+ * when NewPipe had answered in ~1.5 s. The race now resolves as soon as
+ * a lane yields a usable answer (the primary lane's answer wins
+ * outright, a fleet lane's answer waits out the short EARLY_GRACE_MS
+ * window for the primary), while the remaining lanes keep running in
+ * the background and deepen the module cache with the full failover
+ * list (failover chips + reportYoutubeNativeStreamFailure read it).
  */
 export const resolveYoutubeNativeStreams = async (
   videoId: string,
@@ -790,40 +844,82 @@ export const resolveYoutubeNativeStreams = async (
   if (cached && Date.now() - cached.at < CACHE_TTL_MS) return cached.streams;
 
   const trace: YoutubeNativeTrace = { at: Date.now(), videoId: id, lanes: {}, best: null };
-  const [newpipe, invidious, piped, potServer, innertube] = await Promise.all([
-    resolveViaNewPipe(id, timeoutMs),
-    resolveViaInvidious(id, timeoutMs),
-    resolveViaPiped(id, timeoutMs),
-    withDeadline(resolveViaPotServer(id), timeoutMs, null),
-    resolveViaInnertube(id, timeoutMs),
-  ]);
-  trace.lanes.newpipe = newpipe.length
-    ? `ok+${newpipe.length}`
-    : 'absent-or-empty';
-  const lanes: (NativeYoutubeStream | null)[] = [
-    ...newpipe,
-    invidious,
-    piped,
-    potServer,
-    innertube,
-  ];
-  trace.lanes.invidious = invidious ? 'ok' : 'refused';
-  trace.lanes.piped = piped ? 'ok' : 'refused';
-  trace.lanes['pot-server'] = potServer ? 'ok' : 'refused';
-  trace.lanes.innertube = innertube ? 'ok' : 'refused';
-  const streams: NativeYoutubeStream[] = [];
-  const seen = new Set<string>();
-  for (const stream of lanes) {
-    if (!stream || seen.has(stream.url)) continue;
-    if (!isHttpUrl(stream.url)) continue;
-    seen.add(stream.url);
-    streams.push(stream);
-  }
+  const newpipeP = resolveViaNewPipe(id, timeoutMs);
+  const invidiousP = resolveViaInvidious(id, timeoutMs);
+  const pipedP = resolveViaPiped(id, timeoutMs);
+  const potServerP = withDeadline(resolveViaPotServer(id), timeoutMs, null);
+  const innertubeP = resolveViaInnertube(id, timeoutMs);
+
+  const streams = await new Promise<NativeYoutubeStream[]>((resolve) => {
+    let settled = false;
+    let graceTimer: ReturnType<typeof setTimeout> | null = null;
+    let earlyWinner: NativeYoutubeStream[] | null = null;
+    const finish = (list: NativeYoutubeStream[]) => {
+      if (settled) return;
+      settled = true;
+      if (graceTimer) clearTimeout(graceTimer);
+      resolve(list);
+    };
+    // THE PRIMARY LANE settles first-class: whatever it yields IS the
+    // answer — lane priority is never sacrificed to arrival order.
+    newpipeP
+      .then((list) => {
+        if (list.length) finish(list);
+      })
+      .catch(() => {});
+    // The fleet lanes arm an early winner behind a short grace window
+    // (see EARLY_GRACE_MS) — the primary still wins inside it.
+    const early = (list: NativeYoutubeStream[]) => {
+      if (settled || !list.length || earlyWinner) return;
+      earlyWinner = list;
+      graceTimer = setTimeout(
+        () => finish(earlyWinner as NativeYoutubeStream[]),
+        EARLY_GRACE_MS,
+      );
+    };
+    invidiousP.then((s) => early(s ? [s] : [])).catch(() => {});
+    pipedP.then((s) => early(s ? [s] : [])).catch(() => {});
+    potServerP.then((s) => early(s ? [s] : [])).catch(() => {});
+    innertubeP.then((s) => early(s ? [s] : [])).catch(() => {});
+
+    // The deep merge settles the race when nothing yielded early, fills
+    // the trace, and replaces the cache with the FULL failover list.
+    Promise.all([newpipeP, invidiousP, pipedP, potServerP, innertubeP])
+      .then(([newpipe, invidious, piped, potServer, innertube]) => {
+        trace.lanes.newpipe = newpipe.length
+          ? `ok+${newpipe.length}`
+          : 'absent-or-empty';
+        trace.lanes.invidious = invidious ? 'ok' : 'refused';
+        trace.lanes.piped = piped ? 'ok' : 'refused';
+        trace.lanes['pot-server'] = potServer ? 'ok' : 'refused';
+        trace.lanes.innertube = innertube ? 'ok' : 'refused';
+        const merged = mergeNativeStreams([
+          newpipe,
+          invidious,
+          piped,
+          potServer,
+          innertube,
+        ]);
+        if (merged.length) {
+          cache.set(id, { streams: merged, at: Date.now() });
+          trace.best = merged[0].via;
+        }
+        lastTrace = trace;
+        finish(merged);
+      })
+      .catch(() => {
+        finish([]);
+      });
+  });
+
   if (streams.length) {
-    trace.best = streams[0].via;
+    // The early winner is instantly playable AND cached; the background
+    // merge above replaces this entry with the deep list when it lands.
     cache.set(id, { streams, at: Date.now() });
+    if (!lastTrace || lastTrace.videoId !== id) {
+      lastTrace = { ...trace, best: streams[0]?.via ?? null };
+    }
   }
-  lastTrace = trace;
   return streams;
 };
 
