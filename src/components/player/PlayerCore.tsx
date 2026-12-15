@@ -80,6 +80,7 @@ import { useSubtitleSettings } from '@/src/hooks/useSubtitleSettings';
 import { toResizeMode, useVideoAspect } from '@/src/hooks/useVideoAspect';
 import { useVideoQuality } from '@/src/hooks/useVideoQuality';
 import { forceLandscape, restoreOrientation } from '@/src/utils/orientation';
+import { toAndroidBufferConfig } from '@/src/utils/playerBufferConfig';
 import { File } from 'expo-file-system';
 import { fetchHlsVariants, type Variant } from '@/src/utils/hlsVariants';
 import type { StreamflixSubtitle } from '@/src/services/StreamflixService';
@@ -279,27 +280,10 @@ const isPipSupported = (): boolean =>
 /** Approximates expo-video's old `preferredForwardBufferDuration` (seconds)
  * as ExoPlayer `bufferConfig` (ms-based) for Android. iOS uses the RNV
  * top-level `preferredForwardBufferDuration` prop directly instead.
- * `cacheSizeMB` approximates the old `useCaching: true` — expo-video's
- * persistent cache only ever worked for HLS on Android anyway (iOS/
- * AVFoundation never supported HLS caching), so this preserves that half
- * of the behavior without needing a per-request opt-in. */
-const toAndroidBufferConfig = (forwardBufferSeconds: number): BufferConfig => {
-  const minBufferMs = Math.round(forwardBufferSeconds * 1000);
-  return {
-    minBufferMs,
-    maxBufferMs: Math.max(minBufferMs * 2, 50000),
-    // v2.6.25: 1500/3000 (was 2500/5000) — ExoPlayer waits for THIS many
-    // ms of media before it renders the FIRST frame (and after a rebuffer).
-    // 2.5s of compulsory buffering before first frame was pure added
-    // latency on every link, including healthy ones; 1.5s starts playback
-    // visibly sooner, and the forward-buffer window above still protects
-    // flaky connections mid-stream.
-    bufferForPlaybackMs: 1500,
-    bufferForPlaybackAfterRebufferMs: 3000,
-    cacheSizeMB: 200,
-  };
-};
-
+ * v4.6.3 — the function itself moved to `utils/playerBufferConfig.ts` so
+ * the offline regression gate can pin the LIVE cache law (a live HLS
+ * playlist must NEVER ride the disk cache — the frozen-broadcast bug:
+ * «نفس المقطع العشر ثواني يلي كان شغال من ساعة»). */
 type PlaybackStatus = 'loading' | 'ready' | 'error';
 
 /** v4.6.2 — how long after a live rendition pin (the 480p default or a
@@ -653,6 +637,15 @@ export const PlayerCore = ({
   const androidBufferConfigRef = useRef<BufferConfig | undefined>(
     Platform.OS === 'android'
       ? toAndroidBufferConfig(initialForwardBufferSecondsRef.current)
+      : undefined,
+  );
+  // v4.6.3 — the LIVE buffer config: same load-control numbers, the disk
+  // cache OFF (a live media playlist served from a cache is a FROZEN
+  // broadcast — see `utils/playerBufferConfig.ts`). Built once; `buildSource`
+  // swaps it in for live identities only.
+  const liveBufferConfigRef = useRef<BufferConfig | undefined>(
+    Platform.OS === 'android'
+      ? toAndroidBufferConfig(initialForwardBufferSecondsRef.current, true)
       : undefined,
   );
 
@@ -1344,7 +1337,13 @@ export const PlayerCore = ({
           ? { 'User-Agent': liveFeed.userAgent }
           : {}),
       },
-      bufferConfig: androidBufferConfigRef.current,
+      // v4.6.3 — LIVE sources NEVER ride the disk cache (see
+      // `liveBufferConfigRef`): a cached live media playlist is a frozen
+      // window, and every later open of the channel replays the same stale
+      // segments forever. VOD keeps the cache.
+      bufferConfig: isLiveIdentity
+        ? liveBufferConfigRef.current
+        : androidBufferConfigRef.current,
       textTracks,
     }),
     [sourceObj, nativeYoutubeStream, liveFeed, isLiveIdentity],

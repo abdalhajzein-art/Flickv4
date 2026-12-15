@@ -10,8 +10,6 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import {
   Play,
   Globe as GlobeIcon,
-  Satellite,
-  SatelliteDish,
   Search,
   Star,
   Tv as TvIcon,
@@ -43,12 +41,10 @@ import { partyContentFromChannel } from '@/src/party/content';
 import {
   clearCountryCache,
   clearGlobalCache,
-  clearSatelliteCache,
   isLiveFavorite,
   loadCountryChannels,
   loadGlobalChannels,
   loadLiveFavorites,
-  loadSatelliteChannels,
   liveChannelIdentityUri,
   saveLiveFavorites,
   toggleLiveFavorite,
@@ -61,12 +57,6 @@ import {
   LIVE_DEFAULT_COUNTRY,
   liveCountryName,
 } from '@/src/constants/liveCountries';
-import {
-  findLiveSatellite,
-  LIVE_DEFAULT_SATELLITE,
-  LIVE_SATELLITES,
-  liveSatelliteName,
-} from '@/src/constants/liveSatellites';
 import { LiveChannelCard } from '@/src/components/tv/LiveChannelCard';
 import { BlurHost, BlurSheet } from '@/src/components/BlurSheet';
 import { TV_FOCUS_BORDER_CLASSNAME } from '@/src/utils/tv';
@@ -89,15 +79,9 @@ const livePlayerItem = (channel: LiveChannel): MediaItem => ({
   media_type: 'movie',
 });
 
-/** Chip row key: 'fav' = favorites, 'all' = the global index,
- *  'sat:<code>' = a satellite's whole bouquet, else a playlist
- *  country code. */
+/** Chip row key: 'fav' = favorites, 'all' = the global index, else a
+ *  playlist country code. */
 type RowKey = 'fav' | 'all' | string;
-
-/** Rows of the 'sat:<code>' shape. */
-const isSatRow = (row: RowKey): row is `sat:${string}` =>
-  row.startsWith('sat:');
-const satCodeOfRow = (row: RowKey): string => row.slice('sat:'.length);
 
 /**
  * v4.6.0 — the Live TV tab: free-to-air satellite channels by country
@@ -119,13 +103,9 @@ export const LiveTVScreen = () => {
     setDisplayName,
   } = useWatchParty();
 
-  // 'fav' (favorites), a country playlist code, or 'sat:<code>' (a
-  // satellite's whole bouquet).
+  // 'fav' (favorites), 'all' (the global index), or a country playlist
+  // code.
   const [row, setRow] = useState<RowKey>(LIVE_DEFAULT_COUNTRY);
-  // v4.6.2 — the ACTIVE satellite whose bouquet fills the sub-chip row
-  // (the satellite the user last picked; a country row keeps it too, so
-  // the bouquet stays one tap away while browsing inside it).
-  const [sat, setSat] = useState<string>(LIVE_DEFAULT_SATELLITE);
   const [channels, setChannels] = useState<LiveChannel[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -163,11 +143,9 @@ export const LiveTVScreen = () => {
   }, []);
 
   // The selected row's channels. Favorites are local; a country fetches
-  // its small playlist; a satellite row merges its countries' playlists
-  // (each cached individually); 'all' fetches the GLOBAL index
-  // (~2.6 MB, cached) — the only place the famous channels (MBC 1/3/4,
-  // Al Jazeera, LBC…) are listed, because the country playlists are
-  // filtered subsets.
+  // its small playlist; 'all' fetches the GLOBAL index (~2.6 MB, cached)
+  // — the only place the famous channels (MBC 1/3/4, Al Jazeera, LBC…)
+  // are listed, because the country playlists are filtered subsets.
   useEffect(() => {
     if (row === 'fav') {
       setChannels(favorites);
@@ -179,14 +157,8 @@ export const LiveTVScreen = () => {
     let cancelled = false;
     setLoading(true);
     setError(null);
-    const load = isSatRow(row)
-      ? (() => {
-          const satellite = findLiveSatellite(satCodeOfRow(row));
-          return satellite
-            ? loadSatelliteChannels(satellite)
-            : Promise.reject(new Error('unknown satellite'));
-        })()
-      : row === 'all'
+    const load =
+      row === 'all'
         ? loadGlobalChannels()
         : loadCountryChannels(row);
     void load
@@ -212,13 +184,7 @@ export const LiveTVScreen = () => {
   const refresh = useCallback(() => {
     if (row === 'fav') return;
     const clear =
-      row === 'all'
-        ? clearGlobalCache()
-        : isSatRow(row)
-          ? (findLiveSatellite(satCodeOfRow(row))
-              ? clearSatelliteCache(findLiveSatellite(satCodeOfRow(row))!)
-              : Promise.resolve())
-          : clearCountryCache(row);
+      row === 'all' ? clearGlobalCache() : clearCountryCache(row);
     void clear.then(() => setAttempt((n) => n + 1));
   }, [row]);
 
@@ -326,25 +292,12 @@ export const LiveTVScreen = () => {
     [favorites, toggleFavorite],
   );
 
-  // v4.6.2 — the SUB-row's lens: which list of country chips sits under
-  // the satellites — the active satellite's bouquet, or the flat
-  // full country list («الدول») for countries outside every bouquet.
-  const lensFlat = sat === 'flat';
-  const activeSatellite = lensFlat ? null : findLiveSatellite(sat);
-
   const rowTitle =
     row === 'fav'
       ? tt('tv.favorites')
       : row === 'all'
         ? tt('tv.allCountries')
-        : isSatRow(row)
-          ? (() => {
-              const s = findLiveSatellite(satCodeOfRow(row));
-              return s
-                ? tt('tv.satall', { sat: liveSatelliteName(s, language) })
-                : tt('tv.all');
-            })()
-          : countryLabel(row);
+        : countryLabel(row);
 
   return (
     <Box
@@ -391,10 +344,11 @@ export const LiveTVScreen = () => {
         ) : null}
       </Input>
 
-      {/* TOP chips — v4.6.2: the row a satellite-dish owner thinks in:
-       * favorites, the global index, then the SATELLITE bouquets. Picking
-       * a satellite opens its whole bouquet and surfaces its countries in
-       * the sub-row below.
+      {/* country chips — v4.6.3: back to the ONE flat row (favorites,
+       * the global index, then every country) — the v4.6.2 satellite
+       * bouquets are GONE by user request (their multi-country merge
+       * stalled the tab while 20+ playlists fetched, and duplicated
+       * hash-id rows across countries).
        * LAYOUT LAW (v4.6.1, kept): a horizontal RN ScrollView's built-in
        * style carries flexGrow:1, so inside this column it used to STEAL
        * vertical space from the grid below and every chip stretched into a
@@ -404,7 +358,7 @@ export const LiveTVScreen = () => {
       <ScrollView
         horizontal
         showsHorizontalScrollIndicator={false}
-        className="mb-2 grow-0 shrink-0"
+        className="mb-3 grow-0 shrink-0"
         contentContainerStyle={{ gap: 8, paddingRight: 8, alignItems: 'center' }}
       >
         <Focusable
@@ -448,131 +402,27 @@ export const LiveTVScreen = () => {
             {tt('tv.all')}
           </Text>
         </Focusable>
-        {LIVE_SATELLITES.map((satellite) => {
-          const active = isSatRow(row) && satCodeOfRow(row) === satellite.code;
+        {LIVE_COUNTRIES.map((country) => {
+          const active = row === country.code;
           return (
             <Focusable
-              key={satellite.code}
-              onPress={() => {
-                // A satellite tap always opens its WHOLE bouquet and
-                // re-lenses the sub-row to its countries.
-                setSat(satellite.code);
-                setRow(`sat:${satellite.code}`);
-              }}
-              className={`flex-row items-center gap-1.5 rounded-full px-3.5 py-2 ${
+              key={country.code}
+              onPress={() => setRow(country.code)}
+              className={`flex-row items-center rounded-full px-3.5 py-2 ${
                 active ? 'bg-primary' : 'border border-border bg-card'
               }`}
               focusedClassName={TV_FOCUS_BORDER_CLASSNAME}
             >
-              <Icon
-                as={active ? SatelliteDish : Satellite}
-                size="xs"
-                className={active ? 'text-primary-foreground' : 'text-muted-foreground'}
-              />
               <Text
                 size="xs"
                 bold
                 className={active ? 'text-primary-foreground' : 'text-foreground'}
               >
-                {liveSatelliteName(satellite, language)}
+                {liveCountryName(country, language)}
               </Text>
             </Focusable>
           );
         })}
-        {/* The flat escape hatch: countries outside every bouquet
-            (India, Japan, the Americas…) stay one tap away — the
-            sub-row re-lenses to the full country list. */}
-        <Focusable
-          onPress={() => setSat('flat')}
-          className={`flex-row items-center gap-1.5 rounded-full px-3.5 py-2 ${
-            lensFlat ? 'bg-primary/80' : 'border border-border bg-card'
-          }`}
-          focusedClassName={TV_FOCUS_BORDER_CLASSNAME}
-        >
-          <Icon
-            as={GlobeIcon}
-            size="xs"
-            className={lensFlat ? 'text-primary-foreground' : 'text-muted-foreground'}
-          />
-          <Text
-            size="xs"
-            bold
-            className={lensFlat ? 'text-primary-foreground' : 'text-foreground'}
-          >
-            {tt('tv.countries')}
-          </Text>
-        </Focusable>
-      </ScrollView>
-
-      {/* SUB chips — the lens's country list. A satellite lens leads
-       * with its «كل دول القمر» merged-bouquet chip; the flat lens lists
-       * every country (the v4.6.1 list). A country grid is the SAME
-       * fetch it always was — only the grouping above it changed. */}
-      <ScrollView
-        horizontal
-        showsHorizontalScrollIndicator={false}
-        className="mb-3 grow-0 shrink-0"
-        contentContainerStyle={{ gap: 8, paddingRight: 8, alignItems: 'center' }}
-      >
-        {activeSatellite ? (
-          <Focusable
-            onPress={() => setRow(`sat:${activeSatellite.code}`)}
-            className={`flex-row items-center gap-1.5 rounded-full px-3.5 py-2 ${
-              isSatRow(row) && satCodeOfRow(row) === activeSatellite.code
-                ? 'bg-primary/80'
-                : 'border border-border bg-card'
-            }`}
-            focusedClassName={TV_FOCUS_BORDER_CLASSNAME}
-          >
-            <Icon
-              as={GlobeIcon}
-              size="xs"
-              className={
-                isSatRow(row) && satCodeOfRow(row) === activeSatellite.code
-                  ? 'text-primary-foreground'
-                  : 'text-muted-foreground'
-              }
-            />
-            <Text
-              size="xs"
-              bold
-              className={
-                isSatRow(row) && satCodeOfRow(row) === activeSatellite.code
-                  ? 'text-primary-foreground'
-                  : 'text-foreground'
-              }
-            >
-              {tt('tv.satall', {
-                sat: liveSatelliteName(activeSatellite, language),
-              })}
-            </Text>
-          </Focusable>
-        ) : null}
-        {(activeSatellite ? activeSatellite.countries : LIVE_COUNTRIES.map((c) => c.code)).map(
-          (code) => {
-            const country = findLiveCountry(code);
-            if (!country) return null;
-            const active = row === country.code;
-            return (
-              <Focusable
-                key={`${activeSatellite ? activeSatellite.code : 'flat'}:${country.code}`}
-                onPress={() => setRow(country.code)}
-                className={`flex-row items-center rounded-full px-3.5 py-2 ${
-                  active ? 'bg-primary' : 'border border-border bg-card'
-                }`}
-                focusedClassName={TV_FOCUS_BORDER_CLASSNAME}
-              >
-                <Text
-                  size="xs"
-                  bold
-                  className={active ? 'text-primary-foreground' : 'text-foreground'}
-                >
-                  {liveCountryName(country, language)}
-                </Text>
-              </Focusable>
-            );
-          },
-        )}
       </ScrollView>
 
       {/* the row's grid */}
@@ -652,9 +502,7 @@ export const LiveTVScreen = () => {
                     ? tt('tv.favEmpty')
                     : searching
                       ? tt('tv.noResults')
-                      : isSatRow(row)
-                        ? tt('tv.rowEmptySat')
-                        : tt('tv.rowEmpty')}
+                      : tt('tv.rowEmpty')}
                 </Text>
                 {searching && row !== 'all' && row !== 'fav' ? (
                   <Focusable

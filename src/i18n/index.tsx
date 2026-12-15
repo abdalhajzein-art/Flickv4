@@ -119,20 +119,6 @@ const STRINGS = {
     en: 'Watch together in sync and switch channels right from the room',
   },
   'tv.channel': { ar: 'قناة مباشرة', en: 'Live channel' },
-  // v4.6.2 — satellite bouquets («نيل سات ودوله، عرب سات ودوله…»).
-  'tv.satall': {
-    ar: 'كل دول {sat}',
-    en: 'All {sat} countries',
-  },
-  'tv.countries': { ar: 'الدول', en: 'Countries' },
-  'tv.rowEmptySat': {
-    ar: 'لا توجد قنوات متاحة لهذا القمر حالياً',
-    en: 'No channels available for this satellite right now',
-  },
-  'tv.inSatBouquet': {
-    ar: 'قنوات {sat} · {country}',
-    en: '{sat} channels · {country}',
-  },
 
   // ------------------------------------------------------------- settings
   'settings.heading': { ar: 'الإعدادات', en: 'Settings' },
