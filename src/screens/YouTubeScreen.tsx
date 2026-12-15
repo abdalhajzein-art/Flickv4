@@ -2,10 +2,8 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   FlatList,
   Keyboard,
-  Modal,
   Pressable,
   RefreshControl,
-  StyleSheet,
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Play, Search, SquarePlay as SquarePlayIcon, Users, X } from 'lucide-react-native';
@@ -20,6 +18,7 @@ import { Input, InputField, InputIcon, InputSlot } from '@/components/ui/input';
 import { Spinner } from '@/components/ui/spinner';
 import { Button, ButtonText } from '@/components/ui/button';
 import { Focusable } from '@/src/components/Focusable';
+import { BlurHost, BlurSheet } from '@/src/components/BlurSheet';
 import { useDebounce } from '@/src/hooks/useDebounce';
 import { useDeviceKind } from '@/src/hooks/useDeviceKind';
 import { useWatchParty } from '@/src/hooks/useWatchParty';
@@ -264,6 +263,9 @@ export const YouTubeScreen = () => {
       className="flex-1 bg-background"
       style={{ paddingTop: insets.top + 8, paddingHorizontal: 16 }}
     >
+      {/* v4.6.2 — the frosted sheets blur THIS content (Android's in-tree
+       * BlurTarget); keep the sheets themselves outside the host. */}
+      <BlurHost>
       {/* heading + search bar */}
       <HStack space="xs" className="mb-2 items-center">
         <Icon as={SquarePlayIcon} size="lg" className="text-destructive" />
@@ -362,116 +364,97 @@ export const YouTubeScreen = () => {
           }
         />
       ) : null}
+      </BlurHost>
 
-      {/* ------------------------- video action sheet ---------------------- */}
-      <Modal
+      {/* ------------------------- video action sheet ----------------------
+       * v4.6.2 — frosted glass over the grid (BlurSheet: a real
+       * UIVisualEffectView on iOS, an in-tree Dimezis blur on Android). */}
+      <BlurSheet
         visible={!!sheetVideo}
-        transparent
-        animationType="fade"
-        onRequestClose={() => setSheetVideo(null)}
+        onClose={() => setSheetVideo(null)}
       >
-        <Pressable
-          style={StyleSheet.absoluteFill}
-          className="items-center justify-center bg-black/70 px-6"
-          onPress={() => setSheetVideo(null)}
-        >
-          <Pressable
-            className="w-full max-w-md rounded-2xl bg-card p-5"
-            onPress={() => {}}
-          >
-            {sheetVideo ? (
-              <VStack space="sm">
-                <Box className="relative aspect-video w-full overflow-hidden rounded-xl bg-muted">
-                  <Image
-                    source={{ uri: sheetVideo.thumbnailUrl }}
-                    alt={sheetVideo.title}
-                    resizeMode="cover"
-                    className="h-full w-full"
-                  />
-                  {youtubeDurationLabel(sheetVideo.durationSec) ? (
-                    <Box className="absolute bottom-2 right-2 rounded bg-black/80 px-1.5 py-0.5">
-                      <Text size="xs" bold className="text-white">
-                        {youtubeDurationLabel(sheetVideo.durationSec)}
-                      </Text>
-                    </Box>
-                  ) : null}
+        {sheetVideo ? (
+          <VStack space="sm">
+            <Box className="relative aspect-video w-full overflow-hidden rounded-xl bg-muted">
+              <Image
+                source={{ uri: sheetVideo.thumbnailUrl }}
+                alt={sheetVideo.title}
+                resizeMode="cover"
+                className="h-full w-full"
+              />
+              {youtubeDurationLabel(sheetVideo.durationSec) ? (
+                <Box className="absolute bottom-2 right-2 rounded bg-black/80 px-1.5 py-0.5">
+                  <Text size="xs" bold className="text-white">
+                    {youtubeDurationLabel(sheetVideo.durationSec)}
+                  </Text>
                 </Box>
-                <Heading size="md" bold className="text-foreground">
-                  {sheetVideo.title}
-                </Heading>
-                <Text size="sm" className="text-muted-foreground">
-                  {sheetVideo.channel}
-                </Text>
+              ) : null}
+            </Box>
+            <Heading size="md" bold className="text-foreground">
+              {sheetVideo.title}
+            </Heading>
+            <Text size="sm" className="text-muted-foreground">
+              {sheetVideo.channel}
+            </Text>
 
+            <Focusable
+              onPress={() => watchNow(sheetVideo)}
+              hasTVPreferredFocus
+              className="mt-2 w-full flex-row items-center justify-center gap-2 rounded-lg bg-primary px-4 py-3"
+              focusedClassName={TV_FOCUS_BORDER_CLASSNAME}
+            >
+              <Icon as={Play} size="sm" className="text-primary-foreground" />
+              <Text bold className="text-primary-foreground">
+                {tt('yt.watchNow')}
+              </Text>
+            </Focusable>
+
+            {partyEnabled ? (
+              <>
                 <Focusable
-                  onPress={() => watchNow(sheetVideo)}
-                  className="mt-2 w-full flex-row items-center justify-center gap-2 rounded-lg bg-primary px-4 py-3"
+                  onPress={openRoomForm}
+                  className="w-full flex-row items-center justify-center gap-2 rounded-lg border border-border px-4 py-3"
                   focusedClassName={TV_FOCUS_BORDER_CLASSNAME}
                 >
-                  <Icon as={Play} size="sm" className="text-primary-foreground" />
-                  <Text bold className="text-primary-foreground">
-                    {tt('yt.watchNow')}
+                  <Icon as={Users} size="sm" className="text-foreground" />
+                  <Text bold className="text-foreground">
+                    {tt('yt.watchTogether')}
                   </Text>
                 </Focusable>
-
-                {partyEnabled ? (
-                  <>
-                    <Focusable
-                      onPress={openRoomForm}
-                      className="w-full flex-row items-center justify-center gap-2 rounded-lg border border-border px-4 py-3"
-                      focusedClassName={TV_FOCUS_BORDER_CLASSNAME}
-                    >
-                      <Icon as={Users} size="sm" className="text-foreground" />
-                      <Text bold className="text-foreground">
-                        {tt('yt.watchTogether')}
-                      </Text>
-                    </Focusable>
-                    <Text size="xs" className="text-center text-muted-foreground">
-                      {tt('yt.roomIntro')}
-                    </Text>
-                  </>
-                ) : null}
-              </VStack>
+                <Text size="xs" className="text-center text-muted-foreground">
+                  {tt('yt.roomIntro')}
+                </Text>
+              </>
             ) : null}
-          </Pressable>
-        </Pressable>
-      </Modal>
+          </VStack>
+        ) : null}
+      </BlurSheet>
 
-      {/* --------------------------- create-room form ---------------------- */}
-      <Modal
+      {/* --------------------------- create-room form ----------------------
+       * frosted like the sheet above it (v4.6.2). */}
+      <BlurSheet
         visible={roomFormOpen}
-        transparent
-        animationType="fade"
-        onRequestClose={() => setRoomFormOpen(false)}
+        onClose={() => setRoomFormOpen(false)}
       >
-        <Pressable
-          style={StyleSheet.absoluteFill}
-          className="items-center justify-center bg-black/70 px-6"
-          onPress={() => setRoomFormOpen(false)}
-        >
-          <Pressable
-            className="w-full max-w-md rounded-2xl bg-card p-5"
-            onPress={() => {}}
-          >
-            <VStack space="md">
-              <Heading size="lg" bold className="text-foreground">
-                {tt('yt.watchTogether')}
-              </Heading>
-              {sheetVideo ? (
-                <HStack space="xs" className="items-center">
-                  <Box className="h-12 w-20 overflow-hidden rounded-md bg-muted">
-                    <Image
-                      source={{ uri: sheetVideo.thumbnailUrl }}
-                      alt={sheetVideo.title}
-                      resizeMode="cover"
-                      className="h-full w-full"
-                    />
-                  </Box>
-                  <Text size="sm" numberOfLines={2} className="flex-1 text-foreground">
-                    {sheetVideo.title}
-                  </Text>
-                </HStack>
-              ) : null}
+        <VStack space="md">
+          <Heading size="lg" bold className="text-foreground">
+            {tt('yt.watchTogether')}
+          </Heading>
+          {sheetVideo ? (
+            <HStack space="xs" className="items-center">
+              <Box className="h-12 w-20 overflow-hidden rounded-md bg-muted">
+                <Image
+                  source={{ uri: sheetVideo.thumbnailUrl }}
+                  alt={sheetVideo.title}
+                  resizeMode="cover"
+                  className="h-full w-full"
+                />
+              </Box>
+              <Text size="sm" numberOfLines={2} className="flex-1 text-foreground">
+                {sheetVideo.title}
+              </Text>
+            </HStack>
+          ) : null}
               <VStack space="xs">
                 <Text size="sm" className="text-muted-foreground">
                   {tt('rooms.yourName')}
@@ -542,6 +525,7 @@ export const YouTubeScreen = () => {
                 </Focusable>
                 <Focusable
                   onPress={() => void createRoomForVideo()}
+                  hasTVPreferredFocus
                   className="rounded-md bg-primary px-4 py-2"
                   focusedClassName={TV_FOCUS_BORDER_CLASSNAME}
                 >
@@ -553,10 +537,8 @@ export const YouTubeScreen = () => {
                   </HStack>
                 </Focusable>
               </HStack>
-            </VStack>
-          </Pressable>
-        </Pressable>
-      </Modal>
+        </VStack>
+      </BlurSheet>
     </Box>
   );
 };

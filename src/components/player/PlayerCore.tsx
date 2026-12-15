@@ -302,6 +302,11 @@ const toAndroidBufferConfig = (forwardBufferSeconds: number): BufferConfig => {
 
 type PlaybackStatus = 'loading' | 'ready' | 'error';
 
+/** v4.6.2 — how long after a live rendition pin (the 480p default or a
+ *  manual pick) a failure is still credited to the pin rather than the
+ *  feed: revert to Auto + remount the same feed inside this window. */
+const LIVE_PIN_GRACE_MS = 20_000;
+
 /**
  * Owns the react-native-video player instance and all playback UI. Created
  * once with a final, resolved source so the player is never recreated
@@ -621,7 +626,21 @@ export const PlayerCore = ({
     null,
   );
   const didApplyInitialQualityRef = useRef(false);
-  const { pickInitial: pickInitialVariant } = useVideoQuality();
+  const { pickInitial: pickInitialVariant, pickInitialLive: pickInitialLiveVariant } =
+    useVideoQuality();
+
+  // v4.6.2 — when the last rendition PIN on a live channel happened (the
+  // 480p default at mount, or a manual pick from the quality menu).
+  // Cheap IPTV ladders misalign their lower rungs (the «لو خفضت جودة
+  // القناة يدويا… بينعاد البث من البداية وبعدها بيفشل» report): a failure
+  // that rides a recent pin must first REVERT to Auto and remount the SAME
+  // feed — the feed was fine before the pin — instead of burying it as a
+  // dead corpse and walking the channel's other URLs.
+  const livePinAtRef = useRef(0);
+  // v4.6.2 — remount counter for that revert path: bumping the <Video> key
+  // on the SAME feed gives ExoPlayer a genuinely fresh player rejoined at
+  // the live edge, without touching the feed walk.
+  const [liveSourceNonce, setLiveSourceNonce] = useState(0);
 
   // Settings > "Buffering" — user-editable forward-buffer window, defaulting
   // to a recommendation derived from the device's RAM (see
@@ -986,6 +1005,14 @@ export const PlayerCore = ({
   const liveRetriedRef = useRef(false);
   useEffect(() => {
     liveRetriedRef.current = false;
+  }, [liveChannelId]);
+  // v4.6.2 — a NEW live channel means a fresh rendition ladder: drop the
+  // previous channel's pin (manual or default) and re-arm the 480p-tier
+  // initial pick + the pin-grace guard for the new channel.
+  useEffect(() => {
+    didApplyInitialQualityRef.current = false;
+    setSelectedVariantUri(null);
+    livePinAtRef.current = 0;
   }, [liveChannelId]);
   useEffect(() => {
     if (!isLiveIdentity || !liveChannelId) {
@@ -1381,27 +1408,49 @@ export const PlayerCore = ({
       : undefined;
 
   // Apply the initial quality once variants land: the persisted preferred
-  // quality (`pickInitial`, null for `auto`) applies.
+  // quality (`pickInitial`, null for `auto`) applies. v4.6.2 — a LIVE
+  // channel applies its OWN default tier (480p, `pickInitialLive`) and
+  // stamps the pin time so a quick failure reverts to Auto instead of
+  // burying the feed (see the live funnel).
   useEffect(() => {
     if (didApplyInitialQualityRef.current) return;
     if (!variants.length) {
       // No JS-parsed master — still honor a persisted preferred quality by
       // height against the native fallback list.
-      const preferred = pickInitialVariant(effectiveVariants);
+      const preferred = isLiveIdentity
+        ? pickInitialLiveVariant(effectiveVariants)
+        : pickInitialVariant(effectiveVariants);
       if (!preferred || effectiveVariants.length <= 1) return;
       didApplyInitialQualityRef.current = true;
+      if (isLiveIdentity) livePinAtRef.current = Date.now();
       setSelectedVariantUri(preferred.uri);
       return;
     }
     didApplyInitialQualityRef.current = true;
-    const initial = pickInitialVariant(variants);
+    const initial = isLiveIdentity
+      ? pickInitialLiveVariant(variants)
+      : pickInitialVariant(variants);
     if (!initial) return;
+    if (isLiveIdentity) livePinAtRef.current = Date.now();
     setSelectedVariantUri(initial.uri);
-  }, [variants, effectiveVariants, pickInitialVariant]);
+  }, [
+    variants,
+    effectiveVariants,
+    pickInitialVariant,
+    pickInitialLiveVariant,
+    isLiveIdentity,
+  ]);
 
-  const onSelectQuality = useCallback((variant: Variant | null) => {
-    setSelectedVariantUri(variant?.uri ?? null);
-  }, []);
+  const onSelectQuality = useCallback(
+    (variant: Variant | null) => {
+      // v4.6.2 — stamp MANUAL live pins too: a quality change on a live
+      // channel gets its own recovery window (revert-to-Auto) before the
+      // funnel treats the feed as dead. Picking Auto itself needs no guard.
+      if (isLiveIdentity && variant) livePinAtRef.current = Date.now();
+      setSelectedVariantUri(variant?.uri ?? null);
+    },
+    [isLiveIdentity],
+  );
 
   const finishSidecarResume = useCallback(() => {
     const resumeAt =
@@ -1734,6 +1783,30 @@ export const PlayerCore = ({
     // room's re-resolution loop is exactly the reported «بيعمل بحث بلا
     // جدوى» (resolve → same feeds → fail → resolve…).
     if (isLiveIdentity) {
+      // v4.6.2 — PIN GRACE: the failure rode a recent rendition pin (the
+      // 480p default at mount, or the user's manual quality pick). The
+      // feed itself was fine before the pin — cheap IPTV ladders misalign
+      // their lower rungs, and ExoPlayer can land on a behind-window or
+      // dead variant there (the «ينعاد البث من البداية وبعدها بيفشل»
+      // report). Before ANY corpse-marking or feed-walking: drop the pin
+      // back to Auto (the master ABR that mounts cleanly) and remount the
+      // SAME feed — a fresh ExoPlayer rejoins at the live edge. If Auto
+      // then fails too, the walk below answers honestly.
+      if (
+        liveFeed &&
+        livePinAtRef.current &&
+        Date.now() - livePinAtRef.current < LIVE_PIN_GRACE_MS
+      ) {
+        livePinAtRef.current = 0;
+        disarmStallWatchdog();
+        loadReadyRef.current = false;
+        didResumeRef.current = true; // live: nothing to resume
+        setErrorMessage(null);
+        setStatus('loading');
+        setSelectedVariantUri(null); // back to the master ABR ladder
+        setLiveSourceNonce((n) => n + 1); // fresh player, same feed
+        return;
+      }
       if (liveFeed) {
         reportLiveFeedFailure(liveFeed.url);
         const remaining = liveFeeds.slice(liveFeedIndex + 1);
@@ -2452,7 +2525,12 @@ export const PlayerCore = ({
           // v4.3.0 — the key changes when the resolver swaps to another
           // real media URL, so ExoPlayer is genuinely remounted with a
           // fresh connection instead of reusing a dead source.
-          key={playbackUri ?? 'native-source'}
+          // v4.6.2 — the live quality revert bumps `liveSourceNonce` on
+          // the SAME feed (same URL, fresh player rejoined at the live
+          // edge) — see the pin-grace branch of the live funnel.
+          key={`${playbackUri ?? 'native-source'}${
+            liveSourceNonce ? `#r${liveSourceNonce}` : ''
+          }`}
           ref={videoRef}
           source={initialSource}
           // Sizing: FILL THE PARENT, never JS-measured pixels. A measured

@@ -32,6 +32,7 @@ import {
   type LiveChannel,
   type LiveFeed,
 } from '@/src/services/livePlaylist';
+import type { LiveSatellite } from '@/src/constants/liveSatellites';
 
 const COUNTRY_URL = (code: string) =>
   `https://iptv-org.github.io/iptv/countries/${code.toLowerCase()}.m3u`;
@@ -378,6 +379,55 @@ export const clearCountryCache = async (code: string): Promise<void> => {
   if (country === 'global' || country === 'all') return;
   memoryCache.delete(country);
   await AsyncStorage.removeItem(CACHE_KEY(country)).catch(() => {});
+};
+
+/**
+ * v4.6.2 — a satellite's whole bouquet: the MERGED playlists of its
+ * countries («كل دول نيل سات»). No satellite-side cache layer exists on
+ * purpose — every member country flows through `loadCountryChannels`
+ * (memory + 24h AsyncStorage each), so switching satellite→country→
+ * satellite inside one visit is instant, and the merged view can never
+ * disagree with a country row the user just watched.
+ *
+ * One dead country playlist does not sink the bouquet (allSettled); a
+ * total failure (every member rejected) rejects so the tab shows its
+ * honest retry state.
+ */
+export const loadSatelliteChannels = async (
+  satellite: LiveSatellite,
+): Promise<LiveChannel[]> => {
+  const settled = await Promise.allSettled(
+    satellite.countries.map((code) => loadCountryChannels(code)),
+  );
+  const byId = new Map<string, LiveChannel>();
+  for (const result of settled) {
+    if (result.status !== 'fulfilled') continue;
+    for (const channel of result.value) {
+      // iptv-org lists a tvg-id under exactly one country playlist, but
+      // hash-id rows are name+URL-derived — first-seen wins, stable.
+      if (!byId.has(channel.id)) byId.set(channel.id, channel);
+    }
+  }
+  const merged = [...byId.values()].sort((a, b) =>
+    a.name.localeCompare(b.name, 'en'),
+  );
+  if (!merged.length) {
+    throw new Error(`no channels for satellite ${satellite.code}`);
+  }
+  return merged;
+};
+
+/**
+ * Drop every member country's caches (pull-to-refresh on a bouquet row).
+ * The global index's cache is untouched — a country's channels also live
+ * there.
+ */
+export const clearSatelliteCache = async (
+  satellite: LiveSatellite,
+): Promise<void> => {
+  await Promise.all(
+    satellite.countries.map((code) => clearCountryCache(code)),
+  );
 };
 
 /**

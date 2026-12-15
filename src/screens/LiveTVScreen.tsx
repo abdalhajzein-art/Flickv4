@@ -2,14 +2,22 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   FlatList,
   Keyboard,
-  Modal,
   Pressable,
   RefreshControl,
   ScrollView,
-  StyleSheet,
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { Play, Globe as GlobeIcon, Search, Star, Tv as TvIcon, Users, X } from 'lucide-react-native';
+import {
+  Play,
+  Globe as GlobeIcon,
+  Satellite,
+  SatelliteDish,
+  Search,
+  Star,
+  Tv as TvIcon,
+  Users,
+  X,
+} from 'lucide-react-native';
 import { Box } from '@/components/ui/box';
 import { HStack } from '@/components/ui/hstack';
 import { VStack } from '@/components/ui/vstack';
@@ -35,10 +43,12 @@ import { partyContentFromChannel } from '@/src/party/content';
 import {
   clearCountryCache,
   clearGlobalCache,
+  clearSatelliteCache,
   isLiveFavorite,
   loadCountryChannels,
   loadGlobalChannels,
   loadLiveFavorites,
+  loadSatelliteChannels,
   liveChannelIdentityUri,
   saveLiveFavorites,
   toggleLiveFavorite,
@@ -51,7 +61,14 @@ import {
   LIVE_DEFAULT_COUNTRY,
   liveCountryName,
 } from '@/src/constants/liveCountries';
+import {
+  findLiveSatellite,
+  LIVE_DEFAULT_SATELLITE,
+  LIVE_SATELLITES,
+  liveSatelliteName,
+} from '@/src/constants/liveSatellites';
 import { LiveChannelCard } from '@/src/components/tv/LiveChannelCard';
+import { BlurHost, BlurSheet } from '@/src/components/BlurSheet';
 import { TV_FOCUS_BORDER_CLASSNAME } from '@/src/utils/tv';
 import type { MediaItem } from '@/src/types';
 import type { RootStackParamList } from '@/src/navigation/types';
@@ -72,9 +89,15 @@ const livePlayerItem = (channel: LiveChannel): MediaItem => ({
   media_type: 'movie',
 });
 
-/** Country chip row key: 'fav' = favorites, 'all' = the global index,
- *  else a playlist country code. */
+/** Chip row key: 'fav' = favorites, 'all' = the global index,
+ *  'sat:<code>' = a satellite's whole bouquet, else a playlist
+ *  country code. */
 type RowKey = 'fav' | 'all' | string;
+
+/** Rows of the 'sat:<code>' shape. */
+const isSatRow = (row: RowKey): row is `sat:${string}` =>
+  row.startsWith('sat:');
+const satCodeOfRow = (row: RowKey): string => row.slice('sat:'.length);
 
 /**
  * v4.6.0 — the Live TV tab: free-to-air satellite channels by country
@@ -96,8 +119,13 @@ export const LiveTVScreen = () => {
     setDisplayName,
   } = useWatchParty();
 
-  // 'fav' (favorites) or a country playlist code.
+  // 'fav' (favorites), a country playlist code, or 'sat:<code>' (a
+  // satellite's whole bouquet).
   const [row, setRow] = useState<RowKey>(LIVE_DEFAULT_COUNTRY);
+  // v4.6.2 — the ACTIVE satellite whose bouquet fills the sub-chip row
+  // (the satellite the user last picked; a country row keeps it too, so
+  // the bouquet stays one tap away while browsing inside it).
+  const [sat, setSat] = useState<string>(LIVE_DEFAULT_SATELLITE);
   const [channels, setChannels] = useState<LiveChannel[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -135,9 +163,11 @@ export const LiveTVScreen = () => {
   }, []);
 
   // The selected row's channels. Favorites are local; a country fetches
-  // its small playlist; 'all' fetches the GLOBAL index (~2.6 MB, cached)
-  // — the only place the famous channels (MBC 1/3/4, Al Jazeera, LBC…)
-  // are listed, because the country playlists are filtered subsets.
+  // its small playlist; a satellite row merges its countries' playlists
+  // (each cached individually); 'all' fetches the GLOBAL index
+  // (~2.6 MB, cached) — the only place the famous channels (MBC 1/3/4,
+  // Al Jazeera, LBC…) are listed, because the country playlists are
+  // filtered subsets.
   useEffect(() => {
     if (row === 'fav') {
       setChannels(favorites);
@@ -149,8 +179,14 @@ export const LiveTVScreen = () => {
     let cancelled = false;
     setLoading(true);
     setError(null);
-    const load =
-      row === 'all'
+    const load = isSatRow(row)
+      ? (() => {
+          const satellite = findLiveSatellite(satCodeOfRow(row));
+          return satellite
+            ? loadSatelliteChannels(satellite)
+            : Promise.reject(new Error('unknown satellite'));
+        })()
+      : row === 'all'
         ? loadGlobalChannels()
         : loadCountryChannels(row);
     void load
@@ -176,7 +212,13 @@ export const LiveTVScreen = () => {
   const refresh = useCallback(() => {
     if (row === 'fav') return;
     const clear =
-      row === 'all' ? clearGlobalCache() : clearCountryCache(row);
+      row === 'all'
+        ? clearGlobalCache()
+        : isSatRow(row)
+          ? (findLiveSatellite(satCodeOfRow(row))
+              ? clearSatelliteCache(findLiveSatellite(satCodeOfRow(row))!)
+              : Promise.resolve())
+          : clearCountryCache(row);
     void clear.then(() => setAttempt((n) => n + 1));
   }, [row]);
 
@@ -284,18 +326,34 @@ export const LiveTVScreen = () => {
     [favorites, toggleFavorite],
   );
 
+  // v4.6.2 — the SUB-row's lens: which list of country chips sits under
+  // the satellites — the active satellite's bouquet, or the flat
+  // full country list («الدول») for countries outside every bouquet.
+  const lensFlat = sat === 'flat';
+  const activeSatellite = lensFlat ? null : findLiveSatellite(sat);
+
   const rowTitle =
     row === 'fav'
       ? tt('tv.favorites')
       : row === 'all'
         ? tt('tv.allCountries')
-        : countryLabel(row);
+        : isSatRow(row)
+          ? (() => {
+              const s = findLiveSatellite(satCodeOfRow(row));
+              return s
+                ? tt('tv.satall', { sat: liveSatelliteName(s, language) })
+                : tt('tv.all');
+            })()
+          : countryLabel(row);
 
   return (
     <Box
       className="flex-1 bg-background"
       style={{ paddingTop: insets.top + 8, paddingHorizontal: 16 }}
     >
+      {/* v4.6.2 — the frosted sheets blur THIS content (Android's in-tree
+       * BlurTarget); keep the sheets themselves outside the host. */}
+      <BlurHost>
       {/* heading + search bar */}
       <HStack space="xs" className="mb-2 items-center">
         <Icon as={TvIcon} size="lg" className="text-destructive" />
@@ -333,17 +391,20 @@ export const LiveTVScreen = () => {
         ) : null}
       </Input>
 
-      {/* country chips — v4.6.1 LAYOUT LAW: a horizontal RN ScrollView's
-       * built-in style carries flexGrow:1, so inside this column it used
-       * to STEAL vertical space from the grid below and every chip
-       * stretched into a giant capsule with its label pinned to the
-       * border (the «التمدد وقطع الكلمة» report). grow-0 shrink-0 pins
-       * the row to its content height; alignItems:center keeps each
-       * chip at its natural size instead of stretching to the row. */}
+      {/* TOP chips — v4.6.2: the row a satellite-dish owner thinks in:
+       * favorites, the global index, then the SATELLITE bouquets. Picking
+       * a satellite opens its whole bouquet and surfaces its countries in
+       * the sub-row below.
+       * LAYOUT LAW (v4.6.1, kept): a horizontal RN ScrollView's built-in
+       * style carries flexGrow:1, so inside this column it used to STEAL
+       * vertical space from the grid below and every chip stretched into a
+       * giant capsule with its label pinned to the border (the «التمدد
+       * وقطع الكلمة» report). grow-0 shrink-0 pins the row to its content
+       * height; alignItems:center keeps each chip at its natural size. */}
       <ScrollView
         horizontal
         showsHorizontalScrollIndicator={false}
-        className="mb-3 grow-0 shrink-0"
+        className="mb-2 grow-0 shrink-0"
         contentContainerStyle={{ gap: 8, paddingRight: 8, alignItems: 'center' }}
       >
         <Focusable
@@ -387,27 +448,131 @@ export const LiveTVScreen = () => {
             {tt('tv.all')}
           </Text>
         </Focusable>
-        {LIVE_COUNTRIES.map((country) => {
-          const active = row === country.code;
+        {LIVE_SATELLITES.map((satellite) => {
+          const active = isSatRow(row) && satCodeOfRow(row) === satellite.code;
           return (
             <Focusable
-              key={country.code}
-              onPress={() => setRow(country.code)}
-              className={`flex-row items-center rounded-full px-3.5 py-2 ${
+              key={satellite.code}
+              onPress={() => {
+                // A satellite tap always opens its WHOLE bouquet and
+                // re-lenses the sub-row to its countries.
+                setSat(satellite.code);
+                setRow(`sat:${satellite.code}`);
+              }}
+              className={`flex-row items-center gap-1.5 rounded-full px-3.5 py-2 ${
                 active ? 'bg-primary' : 'border border-border bg-card'
               }`}
               focusedClassName={TV_FOCUS_BORDER_CLASSNAME}
             >
+              <Icon
+                as={active ? SatelliteDish : Satellite}
+                size="xs"
+                className={active ? 'text-primary-foreground' : 'text-muted-foreground'}
+              />
               <Text
                 size="xs"
                 bold
                 className={active ? 'text-primary-foreground' : 'text-foreground'}
               >
-                {liveCountryName(country, language)}
+                {liveSatelliteName(satellite, language)}
               </Text>
             </Focusable>
           );
         })}
+        {/* The flat escape hatch: countries outside every bouquet
+            (India, Japan, the Americas…) stay one tap away — the
+            sub-row re-lenses to the full country list. */}
+        <Focusable
+          onPress={() => setSat('flat')}
+          className={`flex-row items-center gap-1.5 rounded-full px-3.5 py-2 ${
+            lensFlat ? 'bg-primary/80' : 'border border-border bg-card'
+          }`}
+          focusedClassName={TV_FOCUS_BORDER_CLASSNAME}
+        >
+          <Icon
+            as={GlobeIcon}
+            size="xs"
+            className={lensFlat ? 'text-primary-foreground' : 'text-muted-foreground'}
+          />
+          <Text
+            size="xs"
+            bold
+            className={lensFlat ? 'text-primary-foreground' : 'text-foreground'}
+          >
+            {tt('tv.countries')}
+          </Text>
+        </Focusable>
+      </ScrollView>
+
+      {/* SUB chips — the lens's country list. A satellite lens leads
+       * with its «كل دول القمر» merged-bouquet chip; the flat lens lists
+       * every country (the v4.6.1 list). A country grid is the SAME
+       * fetch it always was — only the grouping above it changed. */}
+      <ScrollView
+        horizontal
+        showsHorizontalScrollIndicator={false}
+        className="mb-3 grow-0 shrink-0"
+        contentContainerStyle={{ gap: 8, paddingRight: 8, alignItems: 'center' }}
+      >
+        {activeSatellite ? (
+          <Focusable
+            onPress={() => setRow(`sat:${activeSatellite.code}`)}
+            className={`flex-row items-center gap-1.5 rounded-full px-3.5 py-2 ${
+              isSatRow(row) && satCodeOfRow(row) === activeSatellite.code
+                ? 'bg-primary/80'
+                : 'border border-border bg-card'
+            }`}
+            focusedClassName={TV_FOCUS_BORDER_CLASSNAME}
+          >
+            <Icon
+              as={GlobeIcon}
+              size="xs"
+              className={
+                isSatRow(row) && satCodeOfRow(row) === activeSatellite.code
+                  ? 'text-primary-foreground'
+                  : 'text-muted-foreground'
+              }
+            />
+            <Text
+              size="xs"
+              bold
+              className={
+                isSatRow(row) && satCodeOfRow(row) === activeSatellite.code
+                  ? 'text-primary-foreground'
+                  : 'text-foreground'
+              }
+            >
+              {tt('tv.satall', {
+                sat: liveSatelliteName(activeSatellite, language),
+              })}
+            </Text>
+          </Focusable>
+        ) : null}
+        {(activeSatellite ? activeSatellite.countries : LIVE_COUNTRIES.map((c) => c.code)).map(
+          (code) => {
+            const country = findLiveCountry(code);
+            if (!country) return null;
+            const active = row === country.code;
+            return (
+              <Focusable
+                key={`${activeSatellite ? activeSatellite.code : 'flat'}:${country.code}`}
+                onPress={() => setRow(country.code)}
+                className={`flex-row items-center rounded-full px-3.5 py-2 ${
+                  active ? 'bg-primary' : 'border border-border bg-card'
+                }`}
+                focusedClassName={TV_FOCUS_BORDER_CLASSNAME}
+              >
+                <Text
+                  size="xs"
+                  bold
+                  className={active ? 'text-primary-foreground' : 'text-foreground'}
+                >
+                  {liveCountryName(country, language)}
+                </Text>
+              </Focusable>
+            );
+          },
+        )}
       </ScrollView>
 
       {/* the row's grid */}
@@ -456,8 +621,9 @@ export const LiveTVScreen = () => {
                 {/* v4.6.1 — the country playlists are FILTERED SUBSETS: a
                     channel the user swears exists may simply live in a
                     DIFFERENT country's list (MBC 1 → الإمارات). When a
-                    country search comes back thin, offer the global index
-                    instead of leaving the user «عم ابحث بالتبويب الغلط». */}
+                    country/bouquet search comes back thin, offer the global
+                    index instead of leaving the user «عم ابحث بالتبويب
+                    الغلط». */}
                 {searching && row !== 'all' && row !== 'fav' && visible.length <= 3 ? (
                   <Focusable
                     onPress={() => setRow('all')}
@@ -486,7 +652,9 @@ export const LiveTVScreen = () => {
                     ? tt('tv.favEmpty')
                     : searching
                       ? tt('tv.noResults')
-                      : tt('tv.rowEmpty')}
+                      : isSatRow(row)
+                        ? tt('tv.rowEmptySat')
+                        : tt('tv.rowEmpty')}
                 </Text>
                 {searching && row !== 'all' && row !== 'fav' ? (
                   <Focusable
@@ -505,214 +673,194 @@ export const LiveTVScreen = () => {
           }
         />
       )}
+      </BlurHost>
 
-      {/* ------------------------ channel action sheet ---------------------- */}
-      <Modal
+      {/* ------------------------ channel action sheet ----------------------
+       * v4.6.2 — frosted glass over the grid (BlurSheet: a real
+       * UIVisualEffectView on iOS, an in-tree Dimezis blur on Android). */}
+      <BlurSheet
         visible={!!sheetChannel}
-        transparent
-        animationType="fade"
-        onRequestClose={() => setSheetChannel(null)}
+        onClose={() => setSheetChannel(null)}
       >
-        <Pressable
-          style={StyleSheet.absoluteFill}
-          className="items-center justify-center bg-black/70 px-6"
-          onPress={() => setSheetChannel(null)}
-        >
-          <Pressable
-            className="w-full max-w-md rounded-2xl bg-card p-5"
-            onPress={() => {}}
-          >
-            {sheetChannel ? (
-              <VStack space="sm">
-                <Box className="relative aspect-video w-full items-center justify-center overflow-hidden rounded-xl bg-black">
-                  {sheetChannel.logo ? (
-                    <Image
-                      source={{ uri: sheetChannel.logo }}
-                      alt={sheetChannel.name}
-                      resizeMode="contain"
-                      className="h-full w-full"
-                    />
-                  ) : (
-                    <Text size="xl" bold className="text-muted-foreground">
-                      {sheetChannel.name}
-                    </Text>
-                  )}
-                  <Box className="absolute left-2 top-2 flex-row items-center gap-1 rounded bg-destructive px-1.5 py-0.5">
-                    <Box className="h-1.5 w-1.5 rounded-full bg-white" />
-                    <Text size="2xs" bold className="text-white">
-                      LIVE
-                    </Text>
-                  </Box>
-                </Box>
-                <Heading size="md" bold className="text-foreground">
+        {sheetChannel ? (
+          <VStack space="sm">
+            <Box className="relative aspect-video w-full items-center justify-center overflow-hidden rounded-xl bg-black">
+              {sheetChannel.logo ? (
+                <Image
+                  source={{ uri: sheetChannel.logo }}
+                  alt={sheetChannel.name}
+                  resizeMode="contain"
+                  className="h-full w-full"
+                />
+              ) : (
+                <Text size="xl" bold className="text-muted-foreground">
                   {sheetChannel.name}
-                </Heading>
-                <Text size="sm" className="text-muted-foreground">
-                  {`${countryLabel(sheetChannel.country)}${
-                    sheetChannel.group ? ` · ${sheetChannel.group}` : ''
-                  }`}
                 </Text>
+              )}
+              <Box className="absolute left-2 top-2 flex-row items-center gap-1 rounded bg-destructive px-1.5 py-0.5">
+                <Box className="h-1.5 w-1.5 rounded-full bg-white" />
+                <Text size="2xs" bold className="text-white">
+                  LIVE
+                </Text>
+              </Box>
+            </Box>
+            <Heading size="md" bold className="text-foreground">
+              {sheetChannel.name}
+            </Heading>
+            <Text size="sm" className="text-muted-foreground">
+              {`${countryLabel(sheetChannel.country)}${
+                sheetChannel.group ? ` · ${sheetChannel.group}` : ''
+              }`}
+            </Text>
 
+            <Focusable
+              onPress={() => watchNow(sheetChannel)}
+              hasTVPreferredFocus
+              className="mt-2 w-full flex-row items-center justify-center gap-2 rounded-lg bg-primary px-4 py-3"
+              focusedClassName={TV_FOCUS_BORDER_CLASSNAME}
+            >
+              <Icon as={Play} size="sm" className="text-primary-foreground" />
+              <Text bold className="text-primary-foreground">
+                {tt('yt.watchNow')}
+              </Text>
+            </Focusable>
+
+            {partyEnabled ? (
+              <>
                 <Focusable
-                  onPress={() => watchNow(sheetChannel)}
-                  className="mt-2 w-full flex-row items-center justify-center gap-2 rounded-lg bg-primary px-4 py-3"
+                  onPress={openRoomForm}
+                  className="w-full flex-row items-center justify-center gap-2 rounded-lg border border-border px-4 py-3"
                   focusedClassName={TV_FOCUS_BORDER_CLASSNAME}
                 >
-                  <Icon as={Play} size="sm" className="text-primary-foreground" />
-                  <Text bold className="text-primary-foreground">
-                    {tt('yt.watchNow')}
+                  <Icon as={Users} size="sm" className="text-foreground" />
+                  <Text bold className="text-foreground">
+                    {tt('yt.watchTogether')}
                   </Text>
                 </Focusable>
-
-                {partyEnabled ? (
-                  <>
-                    <Focusable
-                      onPress={openRoomForm}
-                      className="w-full flex-row items-center justify-center gap-2 rounded-lg border border-border px-4 py-3"
-                      focusedClassName={TV_FOCUS_BORDER_CLASSNAME}
-                    >
-                      <Icon as={Users} size="sm" className="text-foreground" />
-                      <Text bold className="text-foreground">
-                        {tt('yt.watchTogether')}
-                      </Text>
-                    </Focusable>
-                    <Text size="xs" className="text-center text-muted-foreground">
-                      {tt('tv.roomIntro')}
-                    </Text>
-                  </>
-                ) : null}
-              </VStack>
+                <Text size="xs" className="text-center text-muted-foreground">
+                  {tt('tv.roomIntro')}
+                </Text>
+              </>
             ) : null}
-          </Pressable>
-        </Pressable>
-      </Modal>
+          </VStack>
+        ) : null}
+      </BlurSheet>
 
-      {/* --------------------------- create-room form ---------------------- */}
-      <Modal
+      {/* --------------------------- create-room form ----------------------
+       * frosted like the sheet above it (v4.6.2). */}
+      <BlurSheet
         visible={roomFormOpen}
-        transparent
-        animationType="fade"
-        onRequestClose={() => setRoomFormOpen(false)}
+        onClose={() => setRoomFormOpen(false)}
       >
-        <Pressable
-          style={StyleSheet.absoluteFill}
-          className="items-center justify-center bg-black/70 px-6"
-          onPress={() => setRoomFormOpen(false)}
-        >
-          <Pressable
-            className="w-full max-w-md rounded-2xl bg-card p-5"
-            onPress={() => {}}
-          >
-            <VStack space="md">
-              <Heading size="lg" bold className="text-foreground">
-                {tt('yt.watchTogether')}
-              </Heading>
-              {sheetChannel ? (
-                <HStack space="xs" className="items-center">
-                  <Box className="h-12 w-20 items-center justify-center overflow-hidden rounded-md bg-black">
-                    {sheetChannel.logo ? (
-                      <Image
-                        source={{ uri: sheetChannel.logo }}
-                        alt={sheetChannel.name}
-                        resizeMode="contain"
-                        className="h-full w-full"
-                      />
-                    ) : (
-                      <Text size="xs" bold className="text-muted-foreground">
-                        {sheetChannel.name.slice(0, 12)}
-                      </Text>
-                    )}
-                  </Box>
-                  <Text size="sm" numberOfLines={2} className="flex-1 text-foreground">
-                    {sheetChannel.name}
+        <VStack space="md">
+          <Heading size="lg" bold className="text-foreground">
+            {tt('yt.watchTogether')}
+          </Heading>
+          {sheetChannel ? (
+            <HStack space="xs" className="items-center">
+              <Box className="h-12 w-20 items-center justify-center overflow-hidden rounded-md bg-black">
+                {sheetChannel.logo ? (
+                  <Image
+                    source={{ uri: sheetChannel.logo }}
+                    alt={sheetChannel.name}
+                    resizeMode="contain"
+                    className="h-full w-full"
+                  />
+                ) : (
+                  <Text size="xs" bold className="text-muted-foreground">
+                    {sheetChannel.name.slice(0, 12)}
                   </Text>
-                </HStack>
-              ) : null}
-              <VStack space="xs">
-                <Text size="sm" className="text-muted-foreground">
-                  {tt('rooms.yourName')}
+                )}
+              </Box>
+              <Text size="sm" numberOfLines={2} className="flex-1 text-foreground">
+                {sheetChannel.name}
+              </Text>
+            </HStack>
+          ) : null}
+          <VStack space="xs">
+            <Text size="sm" className="text-muted-foreground">
+              {tt('rooms.yourName')}
+            </Text>
+            <Input>
+              <InputField
+                value={nameDraft}
+                onChangeText={setNameDraft}
+                placeholder={tt('rooms.nameHint')}
+                autoCorrect={false}
+                maxLength={PARTY_DISPLAY_NAME_MAX}
+                editable={!roomBusy}
+                returnKeyType="next"
+                onSubmitEditing={() => void createRoomForChannel()}
+              />
+            </Input>
+          </VStack>
+          <VStack space="xs">
+            <Text size="sm" className="text-muted-foreground">
+              {tt('rooms.roomName')}
+            </Text>
+            <Input>
+              <InputField
+                value={roomName}
+                onChangeText={setRoomName}
+                placeholder={tt('rooms.nameExample')}
+                autoCorrect={false}
+                maxLength={ROOM_NAME_MAX}
+                editable={!roomBusy}
+                returnKeyType="next"
+                onSubmitEditing={() => void createRoomForChannel()}
+              />
+            </Input>
+          </VStack>
+          <VStack space="xs">
+            <Text size="sm" className="text-muted-foreground">
+              {tt('rooms.passwordReq')}
+            </Text>
+            <Input>
+              <InputField
+                value={roomPassword}
+                onChangeText={setRoomPassword}
+                placeholder={tt('rooms.passHint')}
+                secureTextEntry
+                autoCorrect={false}
+                maxLength={64}
+                editable={!roomBusy}
+                returnKeyType="go"
+                onSubmitEditing={() => void createRoomForChannel()}
+              />
+            </Input>
+            <Text size="xs" className="text-muted-foreground">
+              {tt('rooms.passHelp')}
+            </Text>
+          </VStack>
+          {roomError ? (
+            <Text size="sm" className="text-destructive">
+              {roomError}
+            </Text>
+          ) : null}
+          <HStack space="sm" className="justify-end">
+            <Focusable
+              onPress={() => setRoomFormOpen(false)}
+              className="rounded-md border border-border px-4 py-2"
+              focusedClassName={TV_FOCUS_BORDER_CLASSNAME}
+            >
+              <Text className="text-foreground">{tt('rooms.cancel')}</Text>
+            </Focusable>
+            <Focusable
+              onPress={() => void createRoomForChannel()}
+              hasTVPreferredFocus
+              className="rounded-md bg-primary px-4 py-2"
+              focusedClassName={TV_FOCUS_BORDER_CLASSNAME}
+            >
+              <HStack space="xs" className="items-center">
+                {roomBusy ? <Spinner size="small" color="#ffffff" /> : null}
+                <Text bold className="text-primary-foreground">
+                  {roomBusy ? tt('rooms.creating') : tt('rooms.createAction')}
                 </Text>
-                <Input>
-                  <InputField
-                    value={nameDraft}
-                    onChangeText={setNameDraft}
-                    placeholder={tt('rooms.nameHint')}
-                    autoCorrect={false}
-                    maxLength={PARTY_DISPLAY_NAME_MAX}
-                    editable={!roomBusy}
-                    returnKeyType="next"
-                    onSubmitEditing={() => void createRoomForChannel()}
-                  />
-                </Input>
-              </VStack>
-              <VStack space="xs">
-                <Text size="sm" className="text-muted-foreground">
-                  {tt('rooms.roomName')}
-                </Text>
-                <Input>
-                  <InputField
-                    value={roomName}
-                    onChangeText={setRoomName}
-                    placeholder={tt('rooms.nameExample')}
-                    autoCorrect={false}
-                    maxLength={ROOM_NAME_MAX}
-                    editable={!roomBusy}
-                    returnKeyType="next"
-                    onSubmitEditing={() => void createRoomForChannel()}
-                  />
-                </Input>
-              </VStack>
-              <VStack space="xs">
-                <Text size="sm" className="text-muted-foreground">
-                  {tt('rooms.passwordReq')}
-                </Text>
-                <Input>
-                  <InputField
-                    value={roomPassword}
-                    onChangeText={setRoomPassword}
-                    placeholder={tt('rooms.passHint')}
-                    secureTextEntry
-                    autoCorrect={false}
-                    maxLength={64}
-                    editable={!roomBusy}
-                    returnKeyType="go"
-                    onSubmitEditing={() => void createRoomForChannel()}
-                  />
-                </Input>
-                <Text size="xs" className="text-muted-foreground">
-                  {tt('rooms.passHelp')}
-                </Text>
-              </VStack>
-              {roomError ? (
-                <Text size="sm" className="text-destructive">
-                  {roomError}
-                </Text>
-              ) : null}
-              <HStack space="sm" className="justify-end">
-                <Focusable
-                  onPress={() => setRoomFormOpen(false)}
-                  className="rounded-md border border-border px-4 py-2"
-                  focusedClassName={TV_FOCUS_BORDER_CLASSNAME}
-                >
-                  <Text className="text-foreground">{tt('rooms.cancel')}</Text>
-                </Focusable>
-                <Focusable
-                  onPress={() => void createRoomForChannel()}
-                  className="rounded-md bg-primary px-4 py-2"
-                  focusedClassName={TV_FOCUS_BORDER_CLASSNAME}
-                >
-                  <HStack space="xs" className="items-center">
-                    {roomBusy ? <Spinner size="small" color="#ffffff" /> : null}
-                    <Text bold className="text-primary-foreground">
-                      {roomBusy ? tt('rooms.creating') : tt('rooms.createAction')}
-                    </Text>
-                  </HStack>
-                </Focusable>
               </HStack>
-            </VStack>
-          </Pressable>
-        </Pressable>
-      </Modal>
+            </Focusable>
+          </HStack>
+        </VStack>
+      </BlurSheet>
     </Box>
   );
 };

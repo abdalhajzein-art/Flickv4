@@ -9,6 +9,8 @@ interface FocusableProps {
   className?: string;
   /** Applied only while the element holds keyboard/D-pad focus. */
   focusedClassName?: string;
+  /** TV/D-pad: this element takes focus when it appears (e.g. the
+   *  primary button of an in-tree sheet — v4.6.2). */
   hasTVPreferredFocus?: boolean;
   /** Expands the touch/press target without affecting layout. */
   hitSlop?: Insets | number;
@@ -39,6 +41,7 @@ export const Focusable = forwardRef<
     onLongPress,
     className,
     focusedClassName,
+    hasTVPreferredFocus,
     hitSlop,
     style,
     onFocusChange,
@@ -54,6 +57,7 @@ export const Focusable = forwardRef<
     <Pressable
       ref={ref}
       focusable
+      hasTVPreferredFocus={hasTVPreferredFocus}
       hitSlop={hitSlop}
       style={style}
       onPress={onPress}
