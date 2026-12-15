@@ -9,9 +9,20 @@ import {
 import * as IntentLauncher from 'expo-intent-launcher';
 import { UPDATE_CONFIG } from '@/src/config/env';
 import {
+  compareVersions,
+  releaseTagUrl,
+  resolveLatestFromRaw,
+  synthApkUrl,
+} from '@/src/services/updateFallback';
+import {
   getAppVersion,
   getInstalledAppVersion,
 } from '@/src/utils/appVersion';
+
+// v4.5.3 — the semver comparator moved to the RN-free updateFallback
+// module (testable under plain Node); re-exported here so every existing
+// importer of the service keeps working untouched.
+export { compareVersions } from '@/src/services/updateFallback';
 
 /**
  * Lightweight in-app updater that polls a GitHub repository for its latest
@@ -60,33 +71,23 @@ export interface UpdateInfo {
   /** GitHub release web page. */
   releaseUrl: string;
   assetSize: number | null;
+  /**
+   * v4.5.3 — true when BOTH update lanes failed (GitHub API and the
+   * raw CDN fallback). A failed check is NOT "up to date": the UI must
+   * say so and offer a retry instead of parroting the installed version
+   * as the latest (the v4.5.2 field report: a rate-limited unauthenticated
+   * API call rendered "You're up to date / 4.5.1" while v4.5.2 sat
+   * published with three APKs).
+   */
+  checkFailed: boolean;
 }
 
 const TAG = '[UpdateService]';
 // eslint-disable-next-line no-console
 const log = (...args: unknown[]) => console.log(TAG, ...args);
 
-/**
- * Turn `1.2.3` (or `v1.2.3`, `1.2.3-beta`) into a comparable integer:
- * `MAJOR * 1_000_000 + MINOR * 1_000 + PATCH`. Pre-release suffixes are
- * ignored so a `-beta` tag equals its stable counterpart — matches the
- * reference implementation.
- */
-const parseVersion = (version: string): number => {
-  const clean = version.replace(/^v/, '').split('-')[0];
-  const parts = clean.split('.').map((p) => parseInt(p, 10) || 0);
-  while (parts.length < 3) parts.push(0);
-  return parts[0] * 1_000_000 + parts[1] * 1_000 + parts[2];
-};
-
-/** Returns 1 if a > b, -1 if a < b, 0 if equal. */
-export const compareVersions = (a: string, b: string): number => {
-  const pa = parseVersion(a);
-  const pb = parseVersion(b);
-  if (pa > pb) return 1;
-  if (pa < pb) return -1;
-  return 0;
-};
+// parseVersion/compareVersions moved to updateFallback (v4.5.3) —
+// imported at the top and re-exported from there for compatibility.
 
 const EMPTY_INFO = (): UpdateInfo => {
   const currentVersion = getAppVersion();
@@ -100,7 +101,29 @@ const EMPTY_INFO = (): UpdateInfo => {
     downloadUrl: null,
     releaseUrl: '',
     assetSize: null,
+    checkFailed: false,
   };
+};
+
+/**
+ * v4.5.3 — every update-lane fetch goes through a 15s abort budget: a
+ * wedged TCP connection to api.github.com used to hang the splash
+ * screen's boot gate forever (its boot promise awaited the check with
+ * no timeout on the fetch).
+ */
+const FETCH_TIMEOUT_MS = 15_000;
+
+const fetchWithTimeout = async (
+  url: string,
+  init?: RequestInit,
+): Promise<Response> => {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), FETCH_TIMEOUT_MS);
+  try {
+    return await fetch(url, { ...init, signal: controller.signal });
+  } finally {
+    clearTimeout(timer);
+  }
 };
 
 /** `-` and `.` are safe unescaped in these names; escape anyway so the
@@ -194,13 +217,19 @@ class UpdateService {
   }
 
   /**
-   * Fetch the latest non-draft, non-prerelease release from GitHub. Returns
-   * `null` on any network/HTTP error so callers can silently skip.
+   * Fetch the latest non-draft, non-prerelease release from GitHub.
+   * Returns `null` on any network/HTTP error so callers can fall back.
+   *
+   * v4.5.3 note: this call is UNAUTHENTICATED, so GitHub budgets it at
+   * 60 requests/hour PER IP — a budget carrier CGNAT shares across
+   * whole neighborhoods. A 403 here is expected in the field, not an
+   * anomaly; the caller must treat it as "lane failed", never as
+   * "no updates".
    */
   async getLatestRelease(): Promise<GitHubRelease | null> {
     const url = `${UPDATE_CONFIG.API_BASE_URL}/repos/${UPDATE_CONFIG.OWNER}/${UPDATE_CONFIG.REPO}/releases/latest`;
     try {
-      const res = await fetch(url, {
+      const res = await fetchWithTimeout(url, {
         headers: {
           Accept: 'application/vnd.github.v3+json',
           'User-Agent': 'Flick-App',
@@ -214,23 +243,79 @@ class UpdateService {
       const data = (await res.json()) as GitHubRelease;
       return data;
     } catch (error) {
-      log('network error, skipping:', error);
+      log('network error, falling back:', error);
       return null;
     }
   }
 
   /**
-   * Compare the current app version against the latest GitHub release and
+   * Compare the current app version against the latest release and
    * return a normalized `UpdateInfo`.
+   *
+   * Two lanes, strict order (v4.5.3):
+   *  1. GitHub API — full release metadata + real asset URLs.
+   *  2. raw.githubusercontent.com — the tracked version.txt (+ CHANGELOG
+   *     notes), a separate CDN-backed service with its own rate budget,
+   *     immune to the API's unauthenticated 60/hour/IP quota. APK URLs
+   *     are synthesized from the CI's deterministic naming.
+   * Only when BOTH lanes fail does the result carry `checkFailed: true` —
+   * a failed check must never render as "up to date" again (the v4.5.2
+   * field report: rate-limited API → EMPTY_INFO → "You're up to date /
+   * Version 4.5.1 is the latest / No release notes available" while
+   * v4.5.2 sat published with three APKs).
    */
   async checkForUpdates(): Promise<UpdateInfo> {
-    const latestRelease = await this.getLatestRelease();
-    if (!latestRelease) return EMPTY_INFO();
-
     // Shown in the UI (env-backed). Compared against the installed binary
     // so an `.env` bump alone cannot mask a real APK update.
     const currentVersion = getAppVersion();
     const installedVersion = getInstalledAppVersion();
+
+    const latestRelease = await this.getLatestRelease();
+    if (!latestRelease) {
+      // Lane 1 failed — typically the shared-IP API quota. Try the CDN
+      // lane before admitting defeat.
+      const raw = await resolveLatestFromRaw(
+        UPDATE_CONFIG.OWNER,
+        UPDATE_CONFIG.REPO,
+      );
+      if (raw) {
+        const latestVersion = raw.version;
+        const hasUpdate =
+          compareVersions(latestVersion, installedVersion) > 0;
+        const downloadUrl =
+          Platform.OS === 'android'
+            ? synthApkUrl(
+                UPDATE_CONFIG.OWNER,
+                UPDATE_CONFIG.REPO,
+                latestVersion,
+                getDeviceAbis(),
+              )
+            : null;
+        log('API lane failed; raw CDN lane resolved', latestVersion);
+        return {
+          hasUpdate,
+          currentVersion,
+          latestVersion,
+          // '' is fine — the modal owns the "no notes" fallback.
+          releaseNotes: raw.notes,
+          releaseName: `Version ${latestVersion}`,
+          // Unknown on this lane; the modal guards on empty dates.
+          releaseDate: '',
+          downloadUrl,
+          releaseUrl: releaseTagUrl(
+            UPDATE_CONFIG.OWNER,
+            UPDATE_CONFIG.REPO,
+            latestVersion,
+          ),
+          assetSize: null,
+          checkFailed: false,
+        };
+      }
+      // Both lanes failed — an honest failure, not a fake "up to date".
+      log('both update lanes failed');
+      return { ...EMPTY_INFO(), checkFailed: true };
+    }
+
     const latestVersion = latestRelease.tag_name.replace(/^v/, '');
     const hasUpdate = compareVersions(latestVersion, installedVersion) > 0;
 
@@ -254,6 +339,7 @@ class UpdateService {
       downloadUrl,
       releaseUrl: latestRelease.html_url,
       assetSize,
+      checkFailed: false,
     };
   }
 

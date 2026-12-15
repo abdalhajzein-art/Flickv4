@@ -46,6 +46,11 @@ export const UpdateModal = ({
   const [state, setState] = useState<UpdateState>('checking');
   const [info, setInfo] = useState<UpdateInfo | null>(null);
   const [errorMessage, setErrorMessage] = useState('');
+  // v4.5.3 — a FAILED update check gets its own heading ("couldn't check")
+  // instead of the generic "something went wrong", so the user knows
+  // the difference between "GitHub says you're current" and "we couldn't
+  // ask GitHub at all".
+  const [errorTitle, setErrorTitle] = useState('');
 
   // In-app download/install flow state (Android only — see `downloadUrl`).
   const [downloadProgress, setDownloadProgress] = useState(0);
@@ -63,9 +68,24 @@ export const UpdateModal = ({
     setErrorMessage('');
     try {
       const result = await updateService.checkForUpdates();
+      if (result.checkFailed) {
+        // v4.5.3 — the check itself failed (API lane + raw CDN lane).
+        // NEVER render this as "up to date": the field report had a
+        // rate-limited check parrot "Version 4.5.1 is the latest" while
+        // v4.5.2 sat published. Keep `info` empty so the primary button
+        // becomes "Try again" (re-run the check) instead of a dead
+        // release-page link.
+        setInfo(null);
+        setErrorTitle(t('upd.checkFailed'));
+        setErrorMessage(t('upd.checkFailedBody'));
+        setState('error');
+        return;
+      }
+      setErrorTitle('');
       setInfo(result);
       setState(result.hasUpdate ? 'available' : 'up-to-date');
     } catch (err) {
+      setErrorTitle('');
       setErrorMessage(
         err instanceof Error ? err.message : 'Failed to check for updates',
       );
@@ -79,7 +99,7 @@ export const UpdateModal = ({
     setDownloadedBytes(0);
     setTotalBytes(0);
     setDownloadedFile(null);
-    if (initialUpdateInfo) {
+    if (initialUpdateInfo && !initialUpdateInfo.checkFailed) {
       setInfo(initialUpdateInfo);
       setState(initialUpdateInfo.hasUpdate ? 'available' : 'up-to-date');
     } else {
@@ -219,9 +239,12 @@ export const UpdateModal = ({
                       size="sm"
                       className="text-center text-muted-foreground"
                     >
+                      {/* v4.5.3 — what GitHub actually reported as latest,
+                          never the app's own version echoed back (the old
+                          line masked failed checks as "4.5.1 is latest"). */}
                       {t('upd.upToDateBody', {
                         version:
-                          info?.currentVersion ?? info?.latestVersion ?? '',
+                          info?.latestVersion ?? info?.currentVersion ?? '',
                       })}
                     </Text>
                     {!!info?.releaseDate && (
@@ -274,7 +297,7 @@ export const UpdateModal = ({
                     !
                   </Text>
                   <Heading size="md" className="text-foreground">
-                    {t('upd.errorTitle')}
+                    {errorTitle || t('upd.errorTitle')}
                   </Heading>
                   <Text size="sm" className="text-center text-muted-foreground">
                     {errorMessage || t('upd.errorBody')}

@@ -313,6 +313,17 @@ const STRINGS = {
     ar: 'حاول مجدداً بعد لحظات.',
     en: 'Please try again in a moment.',
   },
+  // v4.5.3 — a FAILED check used to render as a fake "up to date"
+  // (EMPTY_INFO parroted the installed version as "latest"); it now
+  // lands in the error state with this dedicated copy instead.
+  'upd.checkFailed': {
+    ar: 'تعذّر التحقّق من التحديث',
+    en: "Couldn't check for updates",
+  },
+  'upd.checkFailedBody': {
+    ar: 'تعذّر الوصول إلى GitHub للتحقق من التحديثات. تحقّق من اتصالك ثم أعد المحاولة.',
+    en: "Couldn't reach GitHub to check for updates. Check your connection and try again.",
+  },
   'upd.checkAgain': { ar: 'تحقّق مجدداً', en: 'Check again' },
   'upd.downloadInstall': { ar: 'تنزيل وتثبيت', en: 'Download & install' },
   'upd.releasePage': { ar: 'صفحة الإصدار', en: 'Release page' },
