@@ -9,7 +9,7 @@ import {
   StyleSheet,
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { Play, Search, Star, Tv as TvIcon, Users, X } from 'lucide-react-native';
+import { Play, Globe as GlobeIcon, Search, Star, Tv as TvIcon, Users, X } from 'lucide-react-native';
 import { Box } from '@/components/ui/box';
 import { HStack } from '@/components/ui/hstack';
 import { VStack } from '@/components/ui/vstack';
@@ -34,8 +34,10 @@ import {
 import { partyContentFromChannel } from '@/src/party/content';
 import {
   clearCountryCache,
+  clearGlobalCache,
   isLiveFavorite,
   loadCountryChannels,
+  loadGlobalChannels,
   loadLiveFavorites,
   liveChannelIdentityUri,
   saveLiveFavorites,
@@ -70,8 +72,9 @@ const livePlayerItem = (channel: LiveChannel): MediaItem => ({
   media_type: 'movie',
 });
 
-/** Country chip row key: 'fav' = favorites, else the playlist code. */
-type RowKey = 'fav' | string;
+/** Country chip row key: 'fav' = favorites, 'all' = the global index,
+ *  else a playlist country code. */
+type RowKey = 'fav' | 'all' | string;
 
 /**
  * v4.6.0 — the Live TV tab: free-to-air satellite channels by country
@@ -131,7 +134,10 @@ export const LiveTVScreen = () => {
     };
   }, []);
 
-  // The selected row's channels (favorites are local; countries fetch).
+  // The selected row's channels. Favorites are local; a country fetches
+  // its small playlist; 'all' fetches the GLOBAL index (~2.6 MB, cached)
+  // — the only place the famous channels (MBC 1/3/4, Al Jazeera, LBC…)
+  // are listed, because the country playlists are filtered subsets.
   useEffect(() => {
     if (row === 'fav') {
       setChannels(favorites);
@@ -143,7 +149,11 @@ export const LiveTVScreen = () => {
     let cancelled = false;
     setLoading(true);
     setError(null);
-    void loadCountryChannels(row)
+    const load =
+      row === 'all'
+        ? loadGlobalChannels()
+        : loadCountryChannels(row);
+    void load
       .then((rows) => {
         if (cancelled || seq !== loadSeqRef.current) return;
         setChannels(rows);
@@ -165,7 +175,9 @@ export const LiveTVScreen = () => {
 
   const refresh = useCallback(() => {
     if (row === 'fav') return;
-    void clearCountryCache(row).then(() => setAttempt((n) => n + 1));
+    const clear =
+      row === 'all' ? clearGlobalCache() : clearCountryCache(row);
+    void clear.then(() => setAttempt((n) => n + 1));
   }, [row]);
 
   const toggleFavorite = useCallback(
@@ -180,6 +192,7 @@ export const LiveTVScreen = () => {
   );
 
   const countryLabel = (code: string): string => {
+    if (!code) return tt('tv.international');
     const entry = findLiveCountry(code);
     return entry ? liveCountryName(entry, language) : code.toUpperCase();
   };
@@ -272,7 +285,11 @@ export const LiveTVScreen = () => {
   );
 
   const rowTitle =
-    row === 'fav' ? tt('tv.favorites') : countryLabel(row);
+    row === 'fav'
+      ? tt('tv.favorites')
+      : row === 'all'
+        ? tt('tv.allCountries')
+        : countryLabel(row);
 
   return (
     <Box
@@ -316,12 +333,18 @@ export const LiveTVScreen = () => {
         ) : null}
       </Input>
 
-      {/* country chips */}
+      {/* country chips — v4.6.1 LAYOUT LAW: a horizontal RN ScrollView's
+       * built-in style carries flexGrow:1, so inside this column it used
+       * to STEAL vertical space from the grid below and every chip
+       * stretched into a giant capsule with its label pinned to the
+       * border (the «التمدد وقطع الكلمة» report). grow-0 shrink-0 pins
+       * the row to its content height; alignItems:center keeps each
+       * chip at its natural size instead of stretching to the row. */}
       <ScrollView
         horizontal
         showsHorizontalScrollIndicator={false}
-        className="mb-3"
-        contentContainerStyle={{ gap: 8, paddingRight: 8 }}
+        className="mb-3 grow-0 shrink-0"
+        contentContainerStyle={{ gap: 8, paddingRight: 8, alignItems: 'center' }}
       >
         <Focusable
           onPress={() => setRow('fav')}
@@ -344,13 +367,33 @@ export const LiveTVScreen = () => {
             {favorites.length ? ` (${favorites.length})` : ''}
           </Text>
         </Focusable>
+        <Focusable
+          onPress={() => setRow('all')}
+          className={`flex-row items-center gap-1.5 rounded-full px-3.5 py-2 ${
+            row === 'all' ? 'bg-primary' : 'border border-border bg-card'
+          }`}
+          focusedClassName={TV_FOCUS_BORDER_CLASSNAME}
+        >
+          <Icon
+            as={GlobeIcon}
+            size="xs"
+            className={row === 'all' ? 'text-primary-foreground' : 'text-muted-foreground'}
+          />
+          <Text
+            size="xs"
+            bold
+            className={row === 'all' ? 'text-primary-foreground' : 'text-foreground'}
+          >
+            {tt('tv.all')}
+          </Text>
+        </Focusable>
         {LIVE_COUNTRIES.map((country) => {
           const active = row === country.code;
           return (
             <Focusable
               key={country.code}
               onPress={() => setRow(country.code)}
-              className={`rounded-full px-3.5 py-2 ${
+              className={`flex-row items-center rounded-full px-3.5 py-2 ${
                 active ? 'bg-primary' : 'border border-border bg-card'
               }`}
               focusedClassName={TV_FOCUS_BORDER_CLASSNAME}
@@ -406,9 +449,28 @@ export const LiveTVScreen = () => {
           }
           ListHeaderComponent={
             visible.length ? (
-              <Text size="sm" bold className="mb-2 text-muted-foreground">
-                {searching ? tt('tv.resultsIn', { row: rowTitle }) : rowTitle}
-              </Text>
+              <Box className="mb-2">
+                <Text size="sm" bold className="text-muted-foreground">
+                  {searching ? tt('tv.resultsIn', { row: rowTitle }) : rowTitle}
+                </Text>
+                {/* v4.6.1 — the country playlists are FILTERED SUBSETS: a
+                    channel the user swears exists may simply live in a
+                    DIFFERENT country's list (MBC 1 → الإمارات). When a
+                    country search comes back thin, offer the global index
+                    instead of leaving the user «عم ابحث بالتبويب الغلط». */}
+                {searching && row !== 'all' && row !== 'fav' && visible.length <= 3 ? (
+                  <Focusable
+                    onPress={() => setRow('all')}
+                    className="mt-2 self-start flex-row items-center gap-1.5 rounded-full border border-border bg-card px-3 py-1.5"
+                    focusedClassName={TV_FOCUS_BORDER_CLASSNAME}
+                  >
+                    <Icon as={GlobeIcon} size="xs" className="text-primary" />
+                    <Text size="2xs" bold className="text-foreground">
+                      {tt('tv.searchAll')}
+                    </Text>
+                  </Focusable>
+                ) : null}
+              </Box>
             ) : null
           }
           ListEmptyComponent={
@@ -426,6 +488,18 @@ export const LiveTVScreen = () => {
                       ? tt('tv.noResults')
                       : tt('tv.rowEmpty')}
                 </Text>
+                {searching && row !== 'all' && row !== 'fav' ? (
+                  <Focusable
+                    onPress={() => setRow('all')}
+                    className="mt-4 flex-row items-center gap-1.5 rounded-full bg-primary px-4 py-2"
+                    focusedClassName={TV_FOCUS_BORDER_CLASSNAME}
+                  >
+                    <Icon as={GlobeIcon} size="xs" className="text-primary-foreground" />
+                    <Text size="xs" bold className="text-primary-foreground">
+                      {tt('tv.searchAll')}
+                    </Text>
+                  </Focusable>
+                ) : null}
               </Box>
             ) : null
           }

@@ -175,6 +175,36 @@ export const parseIptvPlaylist = (
   return Array.from(byId.values());
 };
 
+/**
+ * v4.6.1 — parse the GLOBAL index (iptv-org's `index.m3u`, ~11.5k channels)
+ * instead of one country playlist. The country playlists are FILTERED
+ * SUBSETS — the famous channels (MBC 1/3/4, Al Jazeera, LBC, MTV Lebanon…)
+ * are NOT listed under every country the user expects, and some rows
+ * (MBC Max) only exist here at all. The global index is the superset, so
+ * the TV tab's «الكل» row and the resolver both read it.
+ *
+ * The channel's country is derived from its tvg-id suffix
+ * (`MBC1.ae@SD` → `ae`, `CNN.us@East` → `us`); rows whose id carries no
+ * valid 2-letter country keep `''` (the identity then resolves through
+ * the global index alone — see LiveTVService.resolveLiveChannel).
+ */
+export const parseGlobalPlaylist = (text: string): LiveChannel[] => {
+  const channels = parseIptvPlaylist(text, '');
+  for (const channel of channels) {
+    channel.country = globalCountryOfId(channel.id);
+  }
+  return channels;
+};
+
+/** `MBC1.ae@SD` → `ae`; `x1a2b3c4` (hash id) → `''`. */
+export const globalCountryOfId = (id: string): string => {
+  const base = id.split('@', 1)[0];
+  const dot = base.lastIndexOf('.');
+  if (dot < 0) return '';
+  const code = base.slice(dot + 1).trim().toLowerCase();
+  return /^[a-z]{2}$/.test(code) ? code : '';
+};
+
 /** Case-insensitive, diacritic-tolerant channel search within a list. */
 export const filterLiveChannels = (
   channels: readonly LiveChannel[],

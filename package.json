@@ -66,7 +66,7 @@
     "android:apk": "expo run:android --variant release",
     "typecheck": "tsc --noEmit",
     "postinstall": "patch-package",
-    "test": "tsx scripts/test-v340.ts && tsx scripts/simulate-syrian.ts && tsx scripts/test-youtube-native-v430.ts && tsx scripts/test-youtube-tab-v450.ts && tsx scripts/test-pip-cw-v452.ts && tsx scripts/test-updater-v453.ts && tsx scripts/test-live-tv-v460.ts",
+    "test": "tsx scripts/test-v340.ts && tsx scripts/simulate-syrian.ts && tsx scripts/test-youtube-native-v430.ts && tsx scripts/test-youtube-tab-v450.ts && tsx scripts/test-pip-cw-v452.ts && tsx scripts/test-updater-v453.ts && tsx scripts/test-live-tv-v460.ts && tsx scripts/test-live-tv-v461.ts",
     "verify": "npm run typecheck && npm test",
     "simulate:syrian": "tsx scripts/simulate-syrian.ts"
   },

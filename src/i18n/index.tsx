@@ -89,12 +89,12 @@ const STRINGS = {
   },
   'tv.favorites': { ar: 'المفضلة', en: 'Favorites' },
   'tv.loadingChannels': {
-    ar: 'جاري جلب قنوات الدولة…',
+    ar: 'جاري جلب القنوات…',
     en: 'Loading channels…',
   },
   'tv.error': {
-    ar: 'تعذّر جلب قنوات هذه الدولة، تأكد من الاتصال وأعد المحاولة.',
-    en: 'Couldn\u2019t load this country\u2019s channels.',
+    ar: 'تعذّر جلب القنوات، تأكد من الاتصال وأعد المحاولة.',
+    en: 'Couldn\u2019t load the channels. Check your connection and retry.',
   },
   'tv.noResults': { ar: 'لا توجد قنوات مطابقة', en: 'No matching channels' },
   'tv.rowEmpty': {
@@ -102,6 +102,14 @@ const STRINGS = {
     en: 'No channels available for this country right now',
   },
   'tv.resultsIn': { ar: 'النتائج في «{row}»', en: 'Results in “{row}”' },
+  // v4.6.1 — the global-index row + its search affordances.
+  'tv.all': { ar: 'الكل', en: 'All' },
+  'tv.allCountries': { ar: 'كل الدول', en: 'All countries' },
+  'tv.searchAll': {
+    ar: 'ابحث في كل الدول',
+    en: 'Search all countries',
+  },
+  'tv.international': { ar: 'عالمي', en: 'International' },
   'tv.favEmpty': {
     ar: 'اضغط النجمة على أي قناة لتظهر هنا',
     en: 'Star any channel and it lands here',

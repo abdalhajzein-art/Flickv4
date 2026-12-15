@@ -27,6 +27,7 @@ import {
   liveChannelUri,
 } from '@/src/utils/liveChannelId';
 import {
+  parseGlobalPlaylist,
   parseIptvPlaylist,
   type LiveChannel,
   type LiveFeed,
@@ -35,6 +36,11 @@ import {
 const COUNTRY_URL = (code: string) =>
   `https://iptv-org.github.io/iptv/countries/${code.toLowerCase()}.m3u`;
 
+/** v4.6.1 — the GLOBAL index: the superset the filtered country playlists
+ *  are cut from (famous channels like MBC 1 live here even when no country
+ *  playlist lists them). ~2.6 MB of M3U text, ~11.5k channels. */
+const GLOBAL_URL = 'https://iptv-org.github.io/iptv/index.m3u';
+
 /** Playlist requests carry a plain mobile-browser UA (the index's CDN
  *  rejects empty UAs sporadically). */
 const INDEX_UA =
@@ -42,11 +48,82 @@ const INDEX_UA =
 
 const PLAYLIST_TIMEOUT_MS = 12_000;
 const PLAYLIST_ATTEMPTS = 2;
+/** The global index is ~6× a country playlist — a slower phone on a slow
+ *  network deserves a longer budget before the stale disk copy answers. */
+const GLOBAL_PLAYLIST_TIMEOUT_MS = 25_000;
 /** One day — the index refreshes daily; nothing older is worth replaying. */
 const CACHE_TTL_MS = 24 * 60 * 60 * 1000;
 const CACHE_KEY = (code: string) => `flick.live.country.${code}.v1`;
 const FAVORITES_KEY = 'flick.live.favorites.v1';
 const MAX_FAVORITES = 60;
+
+/** v4.6.1 — the global index's raw M3U is ~2.6 MB; AsyncStorage rejects
+ *  entries over ~2 MB on Android, so the TEXT is cached in ~1 MB chunks
+ *  (rejoined + re-parsed on a cold open — cheaper than a multi-MB JSON of
+ *  11k channel objects). Meta row: `{ at, chunks }`. */
+const GLOBAL_CACHE_META_KEY = 'flick.live.global.meta.v1';
+const GLOBAL_CACHE_CHUNK_KEY = (i: number) => `flick.live.global.chunk.${i}.v1`;
+const GLOBAL_CACHE_CHUNK_SIZE = 1_000_000;
+
+/** v4.6.1 — dead-feed memory. When a feed URL fails to PLAY on this
+ *  device (funnel exhaustion, start-timeout, terminal stall) it is
+ *  remembered for two days and ordered LAST on every resolve — the
+ *  player stops walking corpses first (the «بيعمل بحث بلا جدوى» report). */
+const DEAD_FEEDS_KEY = 'flick.live.deadfeeds.v1';
+const DEAD_FEED_TTL_MS = 48 * 60 * 60 * 1000;
+const MAX_DEAD_FEEDS = 400;
+const deadFeeds = new Map<string, number>();
+let deadFeedsLoaded = false;
+
+const loadDeadFeeds = async (): Promise<void> => {
+  if (deadFeedsLoaded) return;
+  deadFeedsLoaded = true;
+  try {
+    const raw = await AsyncStorage.getItem(DEAD_FEEDS_KEY);
+    if (!raw) return;
+    const parsed = JSON.parse(raw) as Record<string, number>;
+    const now = Date.now();
+    for (const [url, at] of Object.entries(parsed)) {
+      if (typeof at === 'number' && now - at < DEAD_FEED_TTL_MS) {
+        deadFeeds.set(url, at);
+      }
+    }
+  } catch {
+    // Corrupt cache — start fresh.
+  }
+};
+
+/** Remember that THIS device could not play a feed URL (bounded, TTL'd). */
+export const reportLiveFeedFailure = (url: string): void => {
+  if (!url) return;
+  deadFeeds.set(url, Date.now());
+  // FIFO trim: oldest entries go first.
+  while (deadFeeds.size > MAX_DEAD_FEEDS) {
+    const oldest = deadFeeds.keys().next().value;
+    if (oldest == null) break;
+    deadFeeds.delete(oldest);
+  }
+  const flush = () => {
+    try {
+      return AsyncStorage.setItem(DEAD_FEEDS_KEY, JSON.stringify(deadFeeds));
+    } catch {
+      return Promise.resolve();
+    }
+  };
+  flush().catch(() => {});
+};
+
+export const isDeadLiveFeed = (url: string): boolean => {
+  const at = deadFeeds.get(url);
+  return at != null && Date.now() - at < DEAD_FEED_TTL_MS;
+};
+
+/** Failover order with this device's known-dead feeds LAST (stable). */
+export const orderLiveFeeds = <T extends { url: string }>(feeds: readonly T[]): T[] => {
+  return [...feeds].sort(
+    (a, b) => Number(isDeadLiveFeed(a.url)) - Number(isDeadLiveFeed(b.url)),
+  );
+};
 
 // ------------------------------------------------------------- mem caches
 
@@ -57,13 +134,17 @@ const inflight = new Map<string, Promise<LiveChannel[]>>();
 
 const isFresh = (at: number): boolean => Date.now() - at < CACHE_TTL_MS;
 
-const fetchPlaylist = async (code: string): Promise<string> => {
+const fetchText = async (
+  url: string,
+  timeoutMs: number,
+  attempts: number,
+): Promise<string> => {
   let lastError: unknown = null;
-  for (let attempt = 0; attempt < PLAYLIST_ATTEMPTS; attempt++) {
+  for (let attempt = 0; attempt < attempts; attempt++) {
     const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), PLAYLIST_TIMEOUT_MS);
+    const timer = setTimeout(() => controller.abort(), timeoutMs);
     try {
-      const res = await fetch(COUNTRY_URL(code), {
+      const res = await fetch(url, {
         signal: controller.signal,
         headers: { 'User-Agent': INDEX_UA, Accept: '*/*' },
       });
@@ -79,6 +160,9 @@ const fetchPlaylist = async (code: string): Promise<string> => {
   }
   throw lastError instanceof Error ? lastError : new Error('playlist fetch failed');
 };
+
+const fetchPlaylist = (code: string): Promise<string> =>
+  fetchText(COUNTRY_URL(code), PLAYLIST_TIMEOUT_MS, PLAYLIST_ATTEMPTS);
 
 /** Every channel of a country — memory cache, then AsyncStorage, then the
  *  network (which refills both). Never rejects: network failure with an
@@ -138,6 +222,152 @@ export const loadCountryChannels = async (code: string): Promise<LiveChannel[]> 
   }
 };
 
+const globalInflight: { current: Promise<LiveChannel[]> | null } = { current: null };
+
+const readGlobalDiskCache = async (): Promise<{
+  at: number;
+  text: string;
+} | null> => {
+  try {
+    const metaRaw = await AsyncStorage.getItem(GLOBAL_CACHE_META_KEY);
+    if (!metaRaw) return null;
+    const meta = JSON.parse(metaRaw) as { at: number; chunks: number };
+    if (!meta || typeof meta.at !== 'number' || typeof meta.chunks !== 'number') {
+      return null;
+    }
+    const parts: string[] = [];
+    for (let i = 0; i < meta.chunks; i++) {
+      const chunk = await AsyncStorage.getItem(GLOBAL_CACHE_CHUNK_KEY(i));
+      if (chunk == null) return null; // a missing piece spoils the text
+      parts.push(chunk);
+    }
+    const text = parts.join('');
+    return text.includes('#EXTINF') ? { at: meta.at, text } : null;
+  } catch {
+    return null;
+  }
+};
+
+const writeGlobalDiskCache = (at: number, text: string): Promise<void> => {
+  const chunks: string[] = [];
+  for (let i = 0; i < text.length; i += GLOBAL_CACHE_CHUNK_SIZE) {
+    chunks.push(text.slice(i, i + GLOBAL_CACHE_CHUNK_SIZE));
+  }
+  const writes: Promise<void>[] = [
+    AsyncStorage.setItem(
+      GLOBAL_CACHE_META_KEY,
+      JSON.stringify({ at, chunks: chunks.length }),
+    ).then(
+      () => undefined,
+      () => undefined,
+    ),
+  ];
+  chunks.forEach((chunk, i) => {
+    writes.push(
+      AsyncStorage.setItem(GLOBAL_CACHE_CHUNK_KEY(i), chunk).then(
+        () => undefined,
+        () => undefined,
+      ),
+    );
+  });
+  return Promise.all(writes).then(() => undefined);
+};
+
+const clearGlobalDiskCache = async (): Promise<void> => {
+  try {
+    const metaRaw = await AsyncStorage.getItem(GLOBAL_CACHE_META_KEY);
+    const removes: Promise<void>[] = [
+      AsyncStorage.removeItem(GLOBAL_CACHE_META_KEY).then(
+        () => undefined,
+        () => undefined,
+      ),
+    ];
+    let count = 0;
+    if (metaRaw) {
+      try {
+        count = (JSON.parse(metaRaw) as { chunks: number }).chunks ?? 0;
+      } catch {
+        count = 0;
+      }
+    }
+    for (let i = 0; i < Math.max(count, 6); i++) {
+      removes.push(
+        AsyncStorage.removeItem(GLOBAL_CACHE_CHUNK_KEY(i)).then(
+          () => undefined,
+          () => undefined,
+        ),
+      );
+    }
+    await Promise.all(removes);
+  } catch {
+    // Best-effort.
+  }
+};
+
+/**
+ * v4.6.1 — EVERY channel (the global index): the «الكل» row and the
+ * resolver's fallback. Same caching laws as a country load — memory,
+ * then chunked disk text, then the network — plus the inflight share so
+ * the tab and a room opening simultaneously pay one download. A network
+ * failure with an expired disk copy falls back to the stale text.
+ */
+export const loadGlobalChannels = async (): Promise<LiveChannel[]> => {
+  const memo = memoryCache.get('global');
+  if (memo && isFresh(memo.at)) return memo.channels;
+  if (globalInflight.current) return globalInflight.current;
+
+  const load = (async () => {
+    await loadDeadFeeds();
+    let staleText: string | null = null;
+    try {
+      const disk = await readGlobalDiskCache();
+      if (disk) {
+        if (isFresh(disk.at)) {
+          const channels = parseGlobalPlaylist(disk.text);
+          memoryCache.set('global', { at: disk.at, channels });
+          return channels;
+        }
+        staleText = disk.text;
+      }
+    } catch {
+      // Corrupt cache — refetch.
+    }
+
+    try {
+      const text = await fetchText(
+        GLOBAL_URL,
+        GLOBAL_PLAYLIST_TIMEOUT_MS,
+        PLAYLIST_ATTEMPTS,
+      );
+      const channels = parseGlobalPlaylist(text);
+      const at = Date.now();
+      memoryCache.set('global', { at, channels });
+      void writeGlobalDiskCache(at, text);
+      return channels;
+    } catch (e) {
+      if (staleText) {
+        // The index is unreachable but yesterday's text still parses —
+        // the feeds live on CDNs unrelated to the index host.
+        return parseGlobalPlaylist(staleText);
+      }
+      throw e;
+    }
+  })();
+
+  globalInflight.current = load;
+  try {
+    return await load;
+  } finally {
+    globalInflight.current = null;
+  }
+};
+
+/** Drop the global index's caches (pull-to-refresh / the live retry). */
+export const clearGlobalCache = async (): Promise<void> => {
+  memoryCache.delete('global');
+  await clearGlobalDiskCache();
+};
+
 /**
  * Drop a country's caches (pull-to-refresh on the TV tab). Returns once
  * BOTH the memory entry and the disk entry are gone — an immediate
@@ -145,23 +375,38 @@ export const loadCountryChannels = async (code: string): Promise<LiveChannel[]> 
  */
 export const clearCountryCache = async (code: string): Promise<void> => {
   const country = code.trim().toLowerCase();
+  if (country === 'global' || country === 'all') return;
   memoryCache.delete(country);
   await AsyncStorage.removeItem(CACHE_KEY(country)).catch(() => {});
 };
 
 /**
  * The feeds behind a channel identity — what PlayerCore's live lane
- * mounts. Ensures the country index is loaded (identity carries the
- * playlist code) and returns the channel's feeds in failover order.
- * Returns null when the channel no longer exists in the index (dead
- * row, rotated playlist).
+ * mounts. The country playlist answers first (small, usually cached),
+ * then — v4.6.1 — the GLOBAL index: the famous channels are not listed
+ * under every country (MBC 1 lives in the AE playlist, MBC Max only in
+ * the global index), and channels with no valid country code live here
+ * alone. Feeds come back in failover order with this device's known-dead
+ * feeds last. Returns null when the channel exists in neither list.
  */
 export const resolveLiveChannel = async (
   channelId: string,
-  country: string,
+  country: string | null | undefined,
 ): Promise<LiveChannel | null> => {
-  const channels = await loadCountryChannels(country);
-  return channels.find((ch) => ch.id === channelId) ?? null;
+  await loadDeadFeeds();
+  const code = (country ?? '').trim().toLowerCase();
+  if (/^[a-z]{2}$/.test(code)) {
+    try {
+      const local = await loadCountryChannels(code);
+      const byId = local.find((ch) => ch.id === channelId);
+      if (byId) return { ...byId, feeds: orderLiveFeeds(byId.feeds) };
+    } catch {
+      // Country playlist unreachable — the global index may still answer.
+    }
+  }
+  const global = await loadGlobalChannels().catch(() => [] as LiveChannel[]);
+  const found = global.find((ch) => ch.id === channelId);
+  return found ? { ...found, feeds: orderLiveFeeds(found.feeds) } : null;
 };
 
 // -------------------------------------------------------------- favorites

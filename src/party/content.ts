@@ -96,8 +96,12 @@ export const partyContentFromChannel = (
     logo?: string | null;
   },
 ): PartyContent => {
+  // v4.6.1 — a channel from the GLOBAL index may carry no country code
+  // (hash-id rows, or a playlist that lists it nowhere else): '' is a
+  // valid "resolve via the global index" marker, not an error. A
+  // non-empty country must still be a 2-letter playlist code.
   const country = channel.country.trim().toLowerCase();
-  if (!/^[a-z]{2}$/.test(country)) {
+  if (country && !/^[a-z]{2}$/.test(country)) {
     throw new Error(`invalid live channel country: ${channel.country}`);
   }
   if (!channel.id.trim()) {

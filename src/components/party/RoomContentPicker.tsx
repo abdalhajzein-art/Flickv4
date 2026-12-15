@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { ActivityIndicator, FlatList, Modal, ScrollView, StyleSheet } from 'react-native';
-import { Clapperboard, Search, SquarePlay, Tv as TvIcon, X } from 'lucide-react-native';
+import { Clapperboard, Globe as GlobeIcon, Search, SquarePlay, Tv as TvIcon, X } from 'lucide-react-native';
 import { Box } from '@/components/ui/box';
 import { HStack } from '@/components/ui/hstack';
 import { Heading } from '@/components/ui/heading';
@@ -28,7 +28,7 @@ import {
 } from '@/src/providers/arabic/youtubeDiscover';
 import { YouTubeVideoCard } from '@/src/components/youtube/YouTubeVideoCard';
 import { LiveChannelCard } from '@/src/components/tv/LiveChannelCard';
-import { loadCountryChannels } from '@/src/services/LiveTVService';
+import { loadCountryChannels, loadGlobalChannels } from '@/src/services/LiveTVService';
 import { filterLiveChannels } from '@/src/services/livePlaylist';
 import type { LiveChannel } from '@/src/services/livePlaylist';
 import {
@@ -75,7 +75,9 @@ export const RoomContentPicker = ({
   const [trendingLoaded, setTrendingLoaded] = useState(false);
 
   // v4.6.0 — the live TV mode: one country at a time, its channels grid.
-  const [liveCountry, setLiveCountry] = useState(LIVE_DEFAULT_COUNTRY);
+  // v4.6.1 — 'all' reads the GLOBAL index instead (the famous channels
+  // are not in the filtered country playlists — MBC 1 lives in UAE's).
+  const [liveCountry, setLiveCountry] = useState<string>(LIVE_DEFAULT_COUNTRY);
   const [liveChannels, setLiveChannels] = useState<LiveChannel[]>([]);
   const [liveLoading, setLiveLoading] = useState(false);
   const [liveLoaded, setLiveLoaded] = useState(false);
@@ -176,7 +178,7 @@ export const RoomContentPicker = ({
 
   // ------------------------------------------------------------------ live
 
-  // The country's channels load once per (picker open, country): the TV
+  // The selected row's channels load once per (picker open, row): the TV
   // tab's shared cache makes repeat switches instant.
   useEffect(() => {
     if (!visible || mode !== 'live') return;
@@ -184,7 +186,11 @@ export const RoomContentPicker = ({
     let cancelled = false;
     setLiveLoading(true);
     setLiveError(null);
-    void loadCountryChannels(liveCountry)
+    const load =
+      liveCountry === 'all'
+        ? loadGlobalChannels()
+        : loadCountryChannels(liveCountry);
+    void load
       .then((rows) => {
         if (cancelled || seq !== requestSeqRef.current) return;
         setLiveChannels(rows);
@@ -423,21 +429,53 @@ export const RoomContentPicker = ({
             />
           </Input>
 
-          {/* live TV mode: country chips above the grid */}
+          {/* live TV mode: the row chips above the grid — 'all' first
+              (the global index), then the countries. Same v4.6.1 layout
+              law as the TV tab: grow-0 so the row never stretches. */}
           {mode === 'live' ? (
             <ScrollView
               horizontal
               showsHorizontalScrollIndicator={false}
-              className="mb-2"
-              contentContainerStyle={{ gap: 8, paddingRight: 8 }}
+              className="mb-2 grow-0 shrink-0"
+              contentContainerStyle={{ gap: 8, paddingRight: 8, alignItems: 'center' }}
             >
+              <Focusable
+                onPress={() => setLiveCountry('all')}
+                className={`flex-row items-center gap-1 rounded-full px-3 py-1.5 ${
+                  liveCountry === 'all'
+                    ? 'bg-primary'
+                    : 'border border-border bg-card'
+                }`}
+                focusedClassName={TV_FOCUS_BORDER_CLASSNAME}
+              >
+                <Icon
+                  as={GlobeIcon}
+                  size="xs"
+                  className={
+                    liveCountry === 'all'
+                      ? 'text-primary-foreground'
+                      : 'text-muted-foreground'
+                  }
+                />
+                <Text
+                  size="2xs"
+                  bold
+                  className={
+                    liveCountry === 'all'
+                      ? 'text-primary-foreground'
+                      : 'text-foreground'
+                  }
+                >
+                  {tt('tv.all')}
+                </Text>
+              </Focusable>
               {LIVE_COUNTRIES.map((country) => {
                 const active = liveCountry === country.code;
                 return (
                   <Focusable
                     key={country.code}
                     onPress={() => setLiveCountry(country.code)}
-                    className={`rounded-full px-3 py-1.5 ${
+                    className={`flex-row items-center rounded-full px-3 py-1.5 ${
                       active ? 'bg-primary' : 'border border-border bg-card'
                     }`}
                     focusedClassName={TV_FOCUS_BORDER_CLASSNAME}
@@ -495,6 +533,18 @@ export const RoomContentPicker = ({
                             : tt('picker.liveEmpty')
                           : tt('picker.liveHint')}
                     </Text>
+                    {liveLoaded && liveQuery.length >= 2 && liveCountry !== 'all' ? (
+                      <Focusable
+                        onPress={() => setLiveCountry('all')}
+                        className="mt-4 flex-row items-center gap-1.5 rounded-full bg-primary px-4 py-2"
+                        focusedClassName={TV_FOCUS_BORDER_CLASSNAME}
+                      >
+                        <Icon as={GlobeIcon} size="xs" className="text-primary-foreground" />
+                        <Text size="xs" bold className="text-primary-foreground">
+                          {tt('tv.searchAll')}
+                        </Text>
+                      </Focusable>
+                    ) : null}
                   </Box>
                 ) : null
               }

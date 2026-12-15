@@ -268,13 +268,31 @@ export const PlayerControls = ({
           </Focusable>
         )}
         <VStack className="min-w-0 flex-1">
-          <Heading
-            size={compact ? 'xs' : 'md'}
-            className="text-foreground"
-            numberOfLines={compact ? 1 : 2}
-          >
-            {title}
-          </Heading>
+          <HStack space="xs" className="items-center">
+            {/* v4.6.1 — the live broadcast's badge: a small anchored chip
+                NEXT TO THE TITLE (the one place a LIVE indicator belongs in
+                a player — never a floater lost in the letterbox black). */}
+            {isLive ? (
+              <Box
+                className={`flex-row items-center gap-1 rounded bg-destructive ${
+                  compact ? 'px-1 py-0' : 'px-1.5 py-0.5'
+                }`}
+                accessibilityLabel="LIVE"
+              >
+                <Box className="h-1.5 w-1.5 rounded-full bg-white" />
+                <Text size="2xs" bold className="text-white">
+                  LIVE
+                </Text>
+              </Box>
+            ) : null}
+            <Heading
+              size={compact ? 'xs' : 'md'}
+              className="min-w-0 flex-1 shrink text-foreground"
+              numberOfLines={compact ? 1 : 2}
+            >
+              {title}
+            </Heading>
+          </HStack>
           {!compact && !!subtitle && (
             <Text size="xs" className="text-muted-foreground">
               {subtitle}

@@ -98,7 +98,9 @@ import {
 } from '@/src/utils/liveChannelId';
 import {
   clearCountryCache,
+  clearGlobalCache,
   resolveLiveChannel,
+  reportLiveFeedFailure,
 } from '@/src/services/LiveTVService';
 import type { LiveFeed } from '@/src/services/livePlaylist';
 import {
@@ -476,8 +478,17 @@ export const PlayerCore = ({
   const liveChannelId = isLiveIdentity
     ? liveChannelIdOf(masterUri ?? '')
     : null;
+  // v4.6.1 — the identity's country field is a HINT, not a requirement:
+  // global-index channels (and rotated playlists) carry none, and the
+  // resolver falls back to the global index anyway. Only a valid 2-letter
+  // code keeps the fast country-playlist lane.
   const liveCountryCode = isLiveIdentity
-    ? (liveChannelField(masterUri ?? '', 'country') ?? 'sa')
+    ? (() => {
+        const code = (liveChannelField(masterUri ?? '', 'country') ?? '')
+          .trim()
+          .toLowerCase();
+        return /^[a-z]{2}$/.test(code) ? code : null;
+      })()
     : null;
   const [liveFeeds, setLiveFeeds] = useState<LiveFeed[]>([]);
   const [liveFeedIndex, setLiveFeedIndex] = useState(0);
@@ -743,12 +754,12 @@ export const PlayerCore = ({
       // synthetic item's tmdbId-0 movie key would collide and evict the
       // room's correct instant-re-entry entry).
       let cacheContent = partyContentOverride;
-      if (!cacheContent && isLiveIdentity && liveChannelId && liveCountryCode) {
+      if (!cacheContent && isLiveIdentity && liveChannelId) {
         try {
           cacheContent = partyContentFromChannel({
             id: liveChannelId,
             name: liveChannelField(uri, 'title') ?? title,
-            country: liveCountryCode,
+            country: liveCountryCode ?? '',
             logo: liveChannelField(uri, 'logo'),
           });
         } catch {
@@ -977,7 +988,7 @@ export const PlayerCore = ({
     liveRetriedRef.current = false;
   }, [liveChannelId]);
   useEffect(() => {
-    if (!isLiveIdentity || !liveChannelId || !liveCountryCode) {
+    if (!isLiveIdentity || !liveChannelId) {
       setLiveResolveFailed(false);
       return;
     }
@@ -1714,20 +1725,27 @@ export const PlayerCore = ({
   // resolver list falls through to the screen's upload/provider walk.
   playbackFailureHandlerRef.current = (seconds, reason) => {
     void reason;
-    // v4.6.0 — the LIVE funnel: walk the channel's remaining feeds first
-    // (a dead feed says nothing about the channel), then re-resolve the
-    // channel ONCE with a cleared index cache (the feed list may be
-    // fresher than ours), and only then surface the honest error.
-    if (isLiveIdentity && liveFeed) {
-      const remaining = liveFeeds.slice(liveFeedIndex + 1);
-      if (remaining.length) {
-        disarmStallWatchdog();
-        loadReadyRef.current = false;
-        didResumeRef.current = true; // live: nothing to resume
-        setErrorMessage(null);
-        setStatus('loading');
-        setLiveFeedIndex(liveFeedIndex + 1);
-        return;
+    // v4.6.1 — the LIVE funnel is SELF-CONTAINED and TERMINAL: walk the
+    // channel's remaining feeds (remembering each corpse so the next
+    // resolve orders it last), re-resolve ONCE with cleared caches, then
+    // settle into the honest error state. It NEVER falls through to
+    // onPlaybackFailed — the screen-level provider walk is meaningless
+    // for a channel identity (there are no other providers), and the
+    // room's re-resolution loop is exactly the reported «بيعمل بحث بلا
+    // جدوى» (resolve → same feeds → fail → resolve…).
+    if (isLiveIdentity) {
+      if (liveFeed) {
+        reportLiveFeedFailure(liveFeed.url);
+        const remaining = liveFeeds.slice(liveFeedIndex + 1);
+        if (remaining.length) {
+          disarmStallWatchdog();
+          loadReadyRef.current = false;
+          didResumeRef.current = true; // live: nothing to resume
+          setErrorMessage(null);
+          setStatus('loading');
+          setLiveFeedIndex(liveFeedIndex + 1);
+          return;
+        }
       }
       if (!liveRetriedRef.current) {
         liveRetriedRef.current = true;
@@ -1736,15 +1754,20 @@ export const PlayerCore = ({
         setErrorMessage(null);
         setStatus('loading');
         const bump = () => setLiveRetryNonce((n) => n + 1);
-        if (liveCountryCode) {
-          void clearCountryCache(liveCountryCode)
-            .catch(() => {})
-            .then(bump);
-        } else {
-          bump();
-        }
+        // Both indexes — the channel may live only in the global one.
+        void clearCountryCache(liveCountryCode ?? 'zz')
+          .catch(() => {})
+          .then(() => clearGlobalCache())
+          .catch(() => {})
+          .then(bump);
         return;
       }
+      // Exhausted: every feed failed on this device and a fresh index
+      // changed nothing. The honest answer is the error card — not
+      // another silent round of the same search.
+      setErrorMessage(t('pc.errLiveNetwork'));
+      setStatus('error');
+      return;
     }
     const current = nativeYoutubeStream;
     if (youtubeVideoId && current) {
