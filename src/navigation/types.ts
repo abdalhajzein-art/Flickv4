@@ -56,6 +56,14 @@ export type RootStackParamList = {
       channel?: string | null;
       durationSec?: number;
     };
+    /** v4.6.0 — the live channel behind `directSource`, so a room created
+     *  FROM this player carries the channel's identity as its content. */
+    live?: {
+      channelId: string;
+      title: string;
+      country: string;
+      logo?: string | null;
+    };
   };
 };
 

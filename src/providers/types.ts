@@ -12,6 +12,7 @@
  */
 
 import { YOUTUBE_IDENTITY_PREFIX, isYoutubeIdentityUri } from '../utils/youtubeVideoId';
+import { isLiveIdentityUri } from '../utils/liveChannelId';
 
 /** A subtitle track attached to a link (VTT/SRT URL). */
 export interface ProviderSubtitleFile {
@@ -27,7 +28,7 @@ export interface ProviderSubtitleFile {
  * buffering, end/error and room-clock contracts stay untouched.
  * Every OTHER link is already a direct HLS/MP4 file.
  */
-export type ProviderLinkType = 'hls' | 'mp4' | 'dash' | 'youtube';
+export type ProviderLinkType = 'hls' | 'mp4' | 'dash' | 'youtube' | 'live';
 
 /**
  * One playable link — the TypeScript twin of CloudStream's `ExtractorLink`.
@@ -251,6 +252,7 @@ export const qualityFromLabel = (label: string | null | undefined): number => {
 /** Infer the link type from a URL (mirrors CloudStream's inferTypeFromUrl). */
 export const inferLinkType = (url: string): ProviderLinkType => {
   if (url.startsWith(YOUTUBE_IDENTITY_PREFIX)) return 'youtube';
+  if (isLiveIdentityUri(url)) return 'live';
   const clean = url.split('?')[0].toLowerCase();
   if (clean.endsWith('.m3u8') || /[?&](type|ext)=m3u8\b/i.test(url)) {
     return 'hls';
@@ -275,8 +277,16 @@ export const inferLinkType = (url: string): ProviderLinkType => {
  */
 export const linkHeaders = (link: ExtractorLink): Record<string, string> => {
   // A video identity is not an HTTP file: the native resolver supplies
-  // the real media URL and its own playback headers at mount time.
-  if (link.type === 'youtube' || isYoutubeIdentityUri(link.url)) return {};
+  // the real media URL and its own playback headers at mount time. The
+  // v4.6.0 live-channel identity follows the same law (its feeds may
+  // each pin their OWN referer/UA — stamped at resolve time, not here).
+  if (
+    link.type === 'youtube' ||
+    link.type === 'live' ||
+    isYoutubeIdentityUri(link.url) ||
+    isLiveIdentityUri(link.url)
+  )
+    return {};
   const headers: Record<string, string> = { ...(link.headers ?? {}) };
   if (
     link.referer &&

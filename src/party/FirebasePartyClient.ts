@@ -355,9 +355,10 @@ export class FirebasePartyClient {
     if (!c) return '';
     // v4.5.0 — YouTube uploads all carry tmdbId 0; the videoId
     // distinguishes them (same rationale as `roomContentKey`).
+    // v4.6.0 — live channels follow the same law (their channelId).
     return `${c.tmdbId}:${c.mediaType}:${c.title}${
       c.youtube?.videoId ? `:yt:${c.youtube.videoId}` : ''
-    }`;
+    }${c.channel?.channelId ? `:ch:${c.channel.channelId}` : ''}`;
   }
 
   // ------------------------------------------------------ create / join

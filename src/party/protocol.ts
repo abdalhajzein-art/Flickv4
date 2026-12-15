@@ -8,6 +8,7 @@
 import { t } from '@/src/i18n';
 import { sha256 } from '@noble/hashes/sha2.js';
 import { isYoutubeIdentityUri } from '@/src/utils/youtubeVideoId';
+import { isLiveIdentityUri } from '@/src/utils/liveChannelId';
 
 /** Stream URLs (signed m3u8s) are often far longer than a typical page link. */
 export const PARTY_URI_MAX = 8192;
@@ -25,10 +26,16 @@ export const isPartyStreamUri = (uri: string): boolean =>
   // v4.3.0 — a YouTube video identity is a legitimate room source: it is
   // tiny, IP-independent and guarantees every member plays the SAME upload
   // while resolving their own direct URL. `kind` stays 'file' on the wire.
+  // v4.6.0 — a live-channel identity joins the same family: every member
+  // resolves the channel's OWN feeds from the shared index, so a rotating
+  // CDN URL never strands the room.
   isYoutubeIdentityUri(uri) ||
+  isLiveIdentityUri(uri) ||
   (/^https?:\/\//i.test(uri) && STREAM_URI_RE.test(uri));
 
 export const partySourceKind = (uri: string): 'hls' | 'file' =>
+  // v4.6.0 — a live channel plays as HLS (its feeds are m3u8 manifests).
+  isLiveIdentityUri(uri) ||
   /(\.m3u8(\?|#|$)|mpegurl|\/playlist|\/manifest|\/hls)(\/|\?|#|$)/i.test(uri)
     ? 'hls'
     : 'file';
@@ -126,9 +133,23 @@ export interface PartyYoutubeMeta {
   durationSec?: number;
 }
 
+/**
+ * v4.6.0 — a live TV channel as room CONTENT. Same wire-compatibility
+ * law as the YouTube payload: unknown fields are ignored by Firebase
+ * JSON and older clients.
+ */
+export interface PartyChannelMeta {
+  /** Stable index id (iptv-org tvg-id or the name-hash fallback). */
+  channelId: string;
+  /** Playlist country code the channel was picked from (resolution lane). */
+  country: string;
+  /** Channel logo URL (absolute) — renders verbatim as the room poster. */
+  logo?: string | null;
+}
+
 export interface PartyContent {
   tmdbId: number;
-  mediaType: 'movie' | 'tv' | 'youtube';
+  mediaType: 'movie' | 'tv' | 'youtube' | 'channel';
   title: string;
   posterPath?: string | null;
   season?: number;
@@ -137,6 +158,8 @@ export interface PartyContent {
   year?: string;
   /** Present only when mediaType === 'youtube'. */
   youtube?: PartyYoutubeMeta;
+  /** Present only when mediaType === 'channel'. */
+  channel?: PartyChannelMeta;
 }
 
 /**
@@ -152,7 +175,10 @@ export const PARTY_LOBBY_CONTENT: PartyContent = {
 };
 
 export const isLobbyContent = (content?: PartyContent | null): boolean =>
-  !content || (content.tmdbId === 0 && !content.youtube?.videoId);
+  !content ||
+  (content.tmdbId === 0 &&
+    !content.youtube?.videoId &&
+    !content.channel?.channelId);
 
 export interface PartyChatLine {
   from: string;

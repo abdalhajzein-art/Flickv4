@@ -9,6 +9,7 @@ import {
   Search as SearchIcon,
   Settings as SettingsIcon,
   SquarePlay as YoutubeIcon,
+  Tv as TvIcon,
   Users as RoomsIcon,
 } from 'lucide-react-native';
 import { HomeScreen } from '@/src/screens/HomeScreen';
@@ -17,12 +18,14 @@ import { SettingsScreen } from '@/src/screens/SettingsScreen';
 import { DownloadsScreen } from '@/src/screens/DownloadsScreen';
 import { RoomsScreen } from '@/src/screens/RoomsScreen';
 import { YouTubeScreen } from '@/src/screens/YouTubeScreen';
+import { LiveTVScreen } from '@/src/screens/LiveTVScreen';
 import { useLanguage } from '@/src/i18n';
 
 export type MainTabParamList = {
   Home: undefined;
   Search: undefined;
   YouTube: undefined;
+  LiveTV: undefined;
   Rooms: undefined;
   Downloads: undefined;
   Settings: undefined;
@@ -78,6 +81,19 @@ export const TabNavigator = () => {
           tabBarLabel: tt('tabs.youtube'),
           tabBarIcon: ({ color, size }) => (
             <YoutubeIcon color={color} size={size} />
+          ),
+        }}
+      />
+      {/* v4.6.0 — the Live TV tab: free-to-air channels by country on the
+          public iptv-org index, solo live play or a synced room whose
+          host switches channels from inside the room. */}
+      <Tab.Screen
+        name="LiveTV"
+        component={LiveTVScreen}
+        options={{
+          tabBarLabel: tt('tabs.tv'),
+          tabBarIcon: ({ color, size }) => (
+            <TvIcon color={color} size={size} />
           ),
         }}
       />

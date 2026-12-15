@@ -72,7 +72,9 @@ import {
 } from '@/src/party/protocol';
 import { mediaItemFromPartyContent } from '@/src/party/content';
 import {
+  isChannelPartyContent,
   isYoutubePartyContent,
+  liveSourceUriFromContent,
   youtubeSourceUriFromContent,
 } from '@/src/party/content';
 import {
@@ -80,6 +82,8 @@ import {
   youtubeProvider,
 } from '@/src/providers/arabic/youtube';
 import { isYoutubeIdentityUri } from '@/src/utils/youtubeVideoId';
+import { isLiveIdentityUri } from '@/src/utils/liveChannelId';
+import { liveNativeLinkFromUri } from '@/src/services/LiveTVService';
 import {
   cachedSourceToVideoSource,
   loadResolvedSource,
@@ -382,13 +386,51 @@ export const RoomScreen = ({
     [resetPlayback, playEngineLink],
   );
 
+  /** v4.6.0 — a live TV channel as room content: same law as the
+   *  YouTube lane — NO TMDB item, NO provider engine run. The content
+   * carries the channel identity; every member (host and guests)
+   * derives the same `flick-live://channel/<id>` link and plays it
+   * through the one native player, which resolves its own feed. */
+  const applyChannelContent = useCallback(
+    (next: PartyContent) => {
+      resetPlayback();
+      const uri = liveSourceUriFromContent(next);
+      const link = uri ? liveNativeLinkFromUri(uri) : null;
+      if (!link) {
+        setNoSource(true);
+        return;
+      }
+      // A minimal synthetic MediaItem so PlayerCore mounts (the same
+      // id-0 shape the YouTube lane uses; the channel's logo rides as
+      // the poster).
+      const synthetic: MediaItem = {
+        id: 0,
+        title: next.title,
+        overview: '',
+        poster_path: next.posterPath ?? null,
+        backdrop_path: null,
+        release_date: undefined,
+        media_type: 'movie',
+      };
+      setItem(synthetic);
+      setEngineLinks([link]);
+      playEngineLink(link);
+    },
+    [resetPlayback, playEngineLink],
+  );
+
   /** Content application dispatcher — the content effect below runs it on
-   *  every identity change (movie/tv episodes AND v4.5.0 YouTube picks). */
+   *  every identity change (movie/tv episodes, v4.5.0 YouTube picks AND
+   *  v4.6.0 live channel picks). */
   const applyContent = useCallback(
     async (next: PartyContent) => {
       if (isLobbyContent(next)) {
         setItem(null);
         resetPlayback();
+        return;
+      }
+      if (isChannelPartyContent(next)) {
+        applyChannelContent(next);
         return;
       }
       if (isYoutubePartyContent(next)) {
@@ -412,7 +454,7 @@ export const RoomScreen = ({
         setNoSource(true);
       }
     },
-    [resetPlayback, applyYoutubeContent],
+    [resetPlayback, applyChannelContent, applyYoutubeContent],
   );
 
   /**
@@ -469,6 +511,45 @@ export const RoomScreen = ({
     playEngineLink,
   ]);
 
+  /**
+   * v4.6.0 — THE SAME CHANNEL ON EVERY SCREEN. The live twin of the
+   * adoption law above: the host's channel switch publishes a fresh
+   * `flick-live://channel/<id>` identity; every guest adopts it ONCE
+   * per (content, channel) and resolves their own feed. No clock
+   * position is carried — a live broadcast rejoins at the live edge.
+   */
+  const hostLiveUri =
+    role === 'guest' && isLiveIdentityUri(room?.source?.uri)
+      ? room?.source?.uri ?? null
+      : null;
+  const adoptedHostLiveKeyRef = useRef<string | null>(null);
+  useEffect(() => {
+    if (!hostLiveUri) return;
+    const key = `${contentKey}:${hostLiveUri}`;
+    if (adoptedHostLiveKeyRef.current === key) return;
+    const guestUri =
+      typeof sourceRef.current?.uri === 'string'
+        ? sourceRef.current.uri
+        : null;
+    // A native direct file is device-bound and already playing — keep it.
+    // Only an absent source or a DIFFERENT live identity is replaced with
+    // the host's exact channel.
+    if (guestUri && !isLiveIdentityUri(guestUri)) return;
+    const link = liveNativeLinkFromUri(hostLiveUri);
+    if (!link) return;
+    const id = engineLinkIdOf(link);
+    adoptedHostLiveKeyRef.current = key;
+    if (activeLinkId === id) return;
+    triedLinkIdsRef.current.delete(id);
+    resumeRef.current = 0; // live: rejoin at the edge, never a stale clock
+    setEngineLinks((prev) =>
+      prev.some((candidate) => engineLinkIdOf(candidate) === id)
+        ? prev
+        : [...prev, link],
+    );
+    playEngineLink(link);
+  }, [hostLiveUri, contentKey, activeLinkId, playEngineLink]);
+
   // v4.3.0 — YouTube rescue (parity with the solo player): when the walk
   // exhausts every engine link, one search/match pass emits native-stream
   // identities before the room despairs. Rescued links join the walk as
@@ -489,7 +570,9 @@ export const RoomScreen = ({
       // identity link means the native resolver exhausted its streams, and
       // re-searching the video's own title as a «فيلم كامل» query would
       // only surface wrong-content noise. Honest empty state instead.
-      if (isYoutubePartyContent(content)) {
+      // v4.6.0 — channel content follows the same honesty: a dead channel
+      // (every feed down, fresh index fetched) has no rescue lane.
+      if (isYoutubePartyContent(content) || isChannelPartyContent(content)) {
         setNoSource(true);
         return;
       }
@@ -662,6 +745,12 @@ export const RoomScreen = ({
     : '';
   useEffect(() => {
     if (!item || lobby || source || noSource) return;
+    // v4.5.0/v4.6.0 — identity lanes (YouTube uploads, live channels)
+    // never touch the provider engine: their content already IS the
+    // source link (applyYoutubeContent/applyChannelContent set it).
+    if (isYoutubePartyContent(content) || isChannelPartyContent(content)) {
+      return;
+    }
     // A YouTube rescue pass owns this resolution cycle — the provider
     // engine already ran and its links died; re-running it would race
     // the rescue.
@@ -1587,13 +1676,15 @@ export const RoomScreen = ({
             </Text>
             {!lobby && (
               <Text size="xs" className="text-muted-foreground">
-                {isYoutubePartyContent(content)
-                  ? tt('yt.videoLabel')
-                  : type === 'tv' && season != null && episode != null
-                    ? tt('room.seasonEpisode', { s: season, e: episode })
-                    : type === 'tv'
-                      ? tt('media.tv')
-                      : tt('media.movie')}
+                {isChannelPartyContent(content)
+                  ? tt('tv.channel')
+                  : isYoutubePartyContent(content)
+                    ? tt('yt.videoLabel')
+                    : type === 'tv' && season != null && episode != null
+                      ? tt('room.seasonEpisode', { s: season, e: episode })
+                      : type === 'tv'
+                        ? tt('media.tv')
+                        : tt('media.movie')}
                 {' · ' +
                   (engineQualities.find((q) => q.id === activeLinkId)
                     ?.label ?? '')}

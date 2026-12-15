@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { ActivityIndicator, FlatList, Modal, StyleSheet } from 'react-native';
-import { Clapperboard, Search, SquarePlay, X } from 'lucide-react-native';
+import { ActivityIndicator, FlatList, Modal, ScrollView, StyleSheet } from 'react-native';
+import { Clapperboard, Search, SquarePlay, Tv as TvIcon, X } from 'lucide-react-native';
 import { Box } from '@/components/ui/box';
 import { HStack } from '@/components/ui/hstack';
 import { Heading } from '@/components/ui/heading';
@@ -14,6 +14,7 @@ import { useDebounce } from '@/src/hooks/useDebounce';
 import { TMDBService } from '@/src/services/TMDBService';
 import { t, useLanguage } from '@/src/i18n';
 import {
+  partyContentFromChannel,
   partyContentFromItem,
   partyContentFromYoutube,
 } from '@/src/party/content';
@@ -26,9 +27,18 @@ import {
   type YoutubeVideoSummary,
 } from '@/src/providers/arabic/youtubeDiscover';
 import { YouTubeVideoCard } from '@/src/components/youtube/YouTubeVideoCard';
+import { LiveChannelCard } from '@/src/components/tv/LiveChannelCard';
+import { loadCountryChannels } from '@/src/services/LiveTVService';
+import { filterLiveChannels } from '@/src/services/livePlaylist';
+import type { LiveChannel } from '@/src/services/livePlaylist';
+import {
+  LIVE_COUNTRIES,
+  LIVE_DEFAULT_COUNTRY,
+  liveCountryName,
+} from '@/src/constants/liveCountries';
 import { TV_FOCUS_BORDER_CLASSNAME } from '@/src/utils/tv';
 
-type PickerMode = 'tmdb' | 'youtube';
+type PickerMode = 'tmdb' | 'youtube' | 'live';
 
 interface RoomContentPickerProps {
   visible: boolean;
@@ -54,7 +64,7 @@ export const RoomContentPicker = ({
   onClose,
   onPick,
 }: RoomContentPickerProps) => {
-  const { tt } = useLanguage();
+  const { tt, language } = useLanguage();
   const [mode, setMode] = useState<PickerMode>('tmdb');
   const [query, setQuery] = useState('');
   const [results, setResults] = useState<MediaItem[]>([]);
@@ -63,6 +73,14 @@ export const RoomContentPicker = ({
   const [resolving, setResolving] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [trendingLoaded, setTrendingLoaded] = useState(false);
+
+  // v4.6.0 — the live TV mode: one country at a time, its channels grid.
+  const [liveCountry, setLiveCountry] = useState(LIVE_DEFAULT_COUNTRY);
+  const [liveChannels, setLiveChannels] = useState<LiveChannel[]>([]);
+  const [liveLoading, setLiveLoading] = useState(false);
+  const [liveLoaded, setLiveLoaded] = useState(false);
+  const [liveError, setLiveError] = useState<string | null>(null);
+
   const requestSeqRef = useRef(0);
   const debounced = useDebounce(query, 400);
 
@@ -75,6 +93,9 @@ export const RoomContentPicker = ({
       setResolving(false);
       setLoading(false);
       setTrendingLoaded(false);
+      setLiveChannels([]);
+      setLiveLoaded(false);
+      setLiveError(null);
     }
   }, [visible]);
 
@@ -144,6 +165,52 @@ export const RoomContentPicker = ({
       setResolving(true);
       try {
         onPick(partyContentFromYoutube(video));
+      } catch {
+        setError(t('picker.err.prepare'));
+      } finally {
+        setResolving(false);
+      }
+    },
+    [onPick, resolving],
+  );
+
+  // ------------------------------------------------------------------ live
+
+  // The country's channels load once per (picker open, country): the TV
+  // tab's shared cache makes repeat switches instant.
+  useEffect(() => {
+    if (!visible || mode !== 'live') return;
+    const seq = ++requestSeqRef.current;
+    let cancelled = false;
+    setLiveLoading(true);
+    setLiveError(null);
+    void loadCountryChannels(liveCountry)
+      .then((rows) => {
+        if (cancelled || seq !== requestSeqRef.current) return;
+        setLiveChannels(rows);
+        setLiveLoaded(true);
+      })
+      .catch(() => {
+        if (!cancelled && seq === requestSeqRef.current) {
+          setLiveChannels([]);
+          setLiveLoaded(true);
+          setLiveError(t('tv.error'));
+        }
+      })
+      .finally(() => {
+        if (!cancelled && seq === requestSeqRef.current) setLiveLoading(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [visible, mode, liveCountry]);
+
+  const pickLive = useCallback(
+    (channel: LiveChannel) => {
+      if (resolving) return;
+      setResolving(true);
+      try {
+        onPick(partyContentFromChannel(channel));
       } catch {
         setError(t('picker.err.prepare'));
       } finally {
@@ -268,8 +335,17 @@ export const RoomContentPicker = ({
     [pickYoutube],
   );
 
+  const renderLiveChannel = useCallback(
+    ({ item }: { item: LiveChannel }) => (
+      <LiveChannelCard channel={item} onPress={pickLive} />
+    ),
+    [pickLive],
+  );
+
   const ytQuery = mode === 'youtube' ? debounced.trim() : '';
   const ytHasQuery = ytQuery.length >= 2;
+  const liveQuery = mode === 'live' ? debounced.trim() : '';
+  const liveVisible = filterLiveChannels(liveChannels, liveQuery);
 
   if (!visible) return null;
 
@@ -290,12 +366,13 @@ export const RoomContentPicker = ({
             </Focusable>
           </HStack>
 
-          {/* mode toggle: movies/shows ⟷ youtube */}
+          {/* mode toggle: movies/shows ⟷ youtube ⟷ live tv */}
           <HStack className="mb-3 rounded-full border border-border bg-card p-1">
             {(
               [
                 { key: 'tmdb', label: tt('picker.tabMovies'), icon: Clapperboard },
                 { key: 'youtube', label: tt('picker.tabYoutube'), icon: SquarePlay },
+                { key: 'live', label: tt('picker.tabLive'), icon: TvIcon },
               ] as const
             ).map((tab) => {
               const active = mode === tab.key;
@@ -307,7 +384,7 @@ export const RoomContentPicker = ({
                     setError(null);
                     setLoading(false);
                   }}
-                  className={`flex-1 flex-row items-center justify-center gap-1.5 rounded-full px-3 py-2 ${
+                  className={`flex-1 flex-row items-center justify-center gap-1.5 rounded-full px-2 py-2 ${
                     active ? 'bg-primary' : ''
                   }`}
                   focusedClassName={TV_FOCUS_BORDER_CLASSNAME}
@@ -334,15 +411,51 @@ export const RoomContentPicker = ({
               value={query}
               onChangeText={setQuery}
               placeholder={
-                mode === 'youtube'
-                  ? tt('picker.youtubePlaceholder')
-                  : tt('picker.placeholder')
+                mode === 'live'
+                  ? tt('picker.livePlaceholder')
+                  : mode === 'youtube'
+                    ? tt('picker.youtubePlaceholder')
+                    : tt('picker.placeholder')
               }
               placeholderTextColor="#8c8c8c"
               autoCorrect={false}
               returnKeyType="search"
             />
           </Input>
+
+          {/* live TV mode: country chips above the grid */}
+          {mode === 'live' ? (
+            <ScrollView
+              horizontal
+              showsHorizontalScrollIndicator={false}
+              className="mb-2"
+              contentContainerStyle={{ gap: 8, paddingRight: 8 }}
+            >
+              {LIVE_COUNTRIES.map((country) => {
+                const active = liveCountry === country.code;
+                return (
+                  <Focusable
+                    key={country.code}
+                    onPress={() => setLiveCountry(country.code)}
+                    className={`rounded-full px-3 py-1.5 ${
+                      active ? 'bg-primary' : 'border border-border bg-card'
+                    }`}
+                    focusedClassName={TV_FOCUS_BORDER_CLASSNAME}
+                  >
+                    <Text
+                      size="2xs"
+                      bold
+                      className={
+                        active ? 'text-primary-foreground' : 'text-foreground'
+                      }
+                    >
+                      {liveCountryName(country, language)}
+                    </Text>
+                  </Focusable>
+                );
+              })}
+            </ScrollView>
+          ) : null}
 
           {resolving ? (
             <Box className="flex-1 items-center justify-center">
@@ -351,6 +464,42 @@ export const RoomContentPicker = ({
                 {tt('picker.preparing')}
               </Text>
             </Box>
+          ) : mode === 'live' ? (
+            <FlatList
+              /* The live grid is 3-wide; the distinct key keeps it a
+               * SEPARATE FlatList instance from the TMDB list (same RN
+               * numColumns invariant as the two lists below). */
+              key="live"
+              data={liveVisible}
+              keyExtractor={(ch) => ch.id}
+              numColumns={3}
+              contentContainerStyle={{ paddingBottom: 40 }}
+              renderItem={renderLiveChannel}
+              ListHeaderComponent={
+                liveLoading ? (
+                  <Box className="w-full py-4">
+                    <ActivityIndicator color="#E50914" />
+                  </Box>
+                ) : null
+              }
+              ListEmptyComponent={
+                !liveLoading ? (
+                  <Box style={styles.empty} className="w-full items-center pt-10">
+                    <Icon as={TvIcon} size="xl" className="text-muted-foreground" />
+                    <Text className="mt-3 text-center text-muted-foreground">
+                      {liveError
+                        ? liveError
+                        : liveLoaded
+                          ? liveQuery
+                            ? tt('picker.noResults')
+                            : tt('picker.liveEmpty')
+                          : tt('picker.liveHint')}
+                    </Text>
+                  </Box>
+                ) : null
+              }
+              style={{ flex: 1 }}
+            />
           ) : mode === 'youtube' ? (
             <FlatList
               /* RN invariant: changing numColumns on a LIVE list instance

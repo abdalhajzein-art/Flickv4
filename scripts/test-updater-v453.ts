@@ -314,9 +314,14 @@ void (async () => {
       i18n.includes('تعذّر التحقّق من التحديث'),
   );
 
+  // v4.6.0: the pin was 4.5.3 (a one-release hardcode that broke with
+  // every bump). The general same-push rule: version.txt must match the
+  // NEWEST CHANGELOG heading — the release workflow builds exactly that
+  // number, so a drift means a release gated on the wrong version.
+  const newestChangelog = /^##\s+(\d+\.\d+\.\d+)\s*$/m.exec(read('CHANGELOG.md'))?.[1];
   ok(
-    'version.txt is bumped to 4.5.3 (release gating: same-push rule)',
-    parseVersionTxt(read('version.txt')) === '4.5.3',
+    'version.txt matches the newest CHANGELOG version (release gating: same-push rule)',
+    !!newestChangelog && parseVersionTxt(read('version.txt')) === newestChangelog,
   );
   ok(
     'this suite is in the npm test chain',

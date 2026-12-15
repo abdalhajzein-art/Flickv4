@@ -53,6 +53,7 @@ const STRINGS = {
   'tabs.home': { ar: 'الرئيسية', en: 'Home' },
   'tabs.search': { ar: 'بحث', en: 'Search' },
   'tabs.youtube': { ar: 'يوتيوب', en: 'YouTube' },
+  'tabs.tv': { ar: 'تلفزيون', en: 'TV' },
   'tabs.rooms': { ar: 'الغرف', en: 'Rooms' },
   'tabs.downloads': { ar: 'التنزيلات', en: 'Downloads' },
   'tabs.settings': { ar: 'الإعدادات', en: 'Settings' },
@@ -79,6 +80,37 @@ const STRINGS = {
     ar: 'شاهد الفيديو مع أصدقائك على ساعة واحدة متزامنة',
     en: 'Watch this video with friends on one synced clock',
   },
+
+  // ------------------------------------------------------------- live TV tab
+  'tv.heading': { ar: 'تلفزيون مباشر', en: 'Live TV' },
+  'tv.searchPlaceholder': {
+    ar: 'ابحث عن قناة…',
+    en: 'Search a channel…',
+  },
+  'tv.favorites': { ar: 'المفضلة', en: 'Favorites' },
+  'tv.loadingChannels': {
+    ar: 'جاري جلب قنوات الدولة…',
+    en: 'Loading channels…',
+  },
+  'tv.error': {
+    ar: 'تعذّر جلب قنوات هذه الدولة، تأكد من الاتصال وأعد المحاولة.',
+    en: 'Couldn\u2019t load this country\u2019s channels.',
+  },
+  'tv.noResults': { ar: 'لا توجد قنوات مطابقة', en: 'No matching channels' },
+  'tv.rowEmpty': {
+    ar: 'لا توجد قنوات متاحة لهذه الدولة حالياً',
+    en: 'No channels available for this country right now',
+  },
+  'tv.resultsIn': { ar: 'النتائج في «{row}»', en: 'Results in “{row}”' },
+  'tv.favEmpty': {
+    ar: 'اضغط النجمة على أي قناة لتظهر هنا',
+    en: 'Star any channel and it lands here',
+  },
+  'tv.roomIntro': {
+    ar: 'شاهدوها سوا بنفس اللحظة، وغيّرو القناة من داخل الغرفة',
+    en: 'Watch together in sync and switch channels right from the room',
+  },
+  'tv.channel': { ar: 'قناة مباشرة', en: 'Live channel' },
 
   // ------------------------------------------------------------- settings
   'settings.heading': { ar: 'الإعدادات', en: 'Settings' },
@@ -717,6 +749,16 @@ const STRINGS = {
   'picker.title': { ar: 'اختيار فيلم أو مسلسل', en: 'Pick a movie or show' },
   'picker.tabMovies': { ar: 'أفلام ومسلسلات', en: 'Movies & shows' },
   'picker.tabYoutube': { ar: 'يوتيوب', en: 'YouTube' },
+  'picker.tabLive': { ar: 'تلفزيون', en: 'TV' },
+  'picker.livePlaceholder': { ar: 'ابحث عن قناة…', en: 'Search a channel…' },
+  'picker.liveHint': {
+    ar: 'اختر دولة ثم قناة، وسيشاهدها الجميع مباشرة',
+    en: 'Pick a country, then a channel — everyone watches it live',
+  },
+  'picker.liveEmpty': {
+    ar: 'لا توجد قنوات لهذه الدولة',
+    en: 'No channels for this country',
+  },
   'picker.youtubePlaceholder': { ar: 'ابحث في يوتيوب…', en: 'Search YouTube…' },
   'picker.youtubeHint': {
     ar: 'ابحث عن أي فيديو أو أغنية لتشاهدها مع الغرفة',
@@ -792,6 +834,10 @@ const STRINGS = {
   'pc.errYoutubeNetwork': {
     ar: 'تعذّر جلب رابط البث الأصلي من يوتيوب — تحقّق من الشبكة ثم أعد المحاولة.',
     en: 'Could not resolve a native YouTube stream — check your connection and retry.',
+  },
+  'pc.errLiveNetwork': {
+    ar: 'تعذّر تشغيل هذه القناة — قد يكون البث متوقفاً مؤقتاً، جرّب قناة أخرى.',
+    en: 'This channel won\u2019t play — the stream may be down. Try another channel.',
   },
   'pc.errYoutubeGeneric': {
     ar: 'فشل تشغيل البث الأصلي ({reason}) — جارٍ تجربة مصدر آخر…',
@@ -880,6 +926,10 @@ const STRINGS = {
   'src.youtubeEmbed': {
     ar: 'يوتيوب — بث في المشغّل الأصلي',
     en: 'YouTube — native player stream',
+  },
+  'src.liveTv': {
+    ar: 'تلفزيون — بث مباشر',
+    en: 'TV — live broadcast',
   },
   'src.via': { ar: 'عبر {name}', en: 'via {name}' },
   'src.searchingCount': {

@@ -46,7 +46,7 @@ import {
   type FloatingReaction,
 } from '@/src/components/party/partyReactions';
 import { WatchPartyIntroModal } from '@/src/components/party/WatchPartyIntroModal';
-import { partyContentFromItem } from '@/src/party/content';
+import { partyContentFromChannel, partyContentFromItem } from '@/src/party/content';
 import type { PartyContent } from '@/src/party/protocol';
 import { saveResolvedSource } from '@/src/party/roomSourceCache';
 import { PlayerSettingsDrawer, type PlaybackSpeed } from '@/src/components/player/PlayerSettingsDrawer';
@@ -91,6 +91,16 @@ import {
   youtubeContinueItem,
   youtubeVideoIdOf,
 } from '@/src/utils/youtubeVideoId';
+import {
+  isLiveIdentityUri,
+  liveChannelField,
+  liveChannelIdOf,
+} from '@/src/utils/liveChannelId';
+import {
+  clearCountryCache,
+  resolveLiveChannel,
+} from '@/src/services/LiveTVService';
+import type { LiveFeed } from '@/src/services/livePlaylist';
 import {
   reportYoutubeNativeStreamFailure,
   resolveYoutubeNativeStreamsWithMint,
@@ -459,6 +469,21 @@ export const PlayerCore = ({
   const youtubeVideoId = isYoutubeIdentity
     ? youtubeVideoIdOf(masterUri ?? '')
     : null;
+  // v4.6.0 — a live-channel identity: same law, its own resolve lane.
+  // The room keeps publishing the identity; the per-device feed (with
+  // its optional Referer/UA) is what ExoPlayer receives.
+  const isLiveIdentity = isLiveIdentityUri(masterUri);
+  const liveChannelId = isLiveIdentity
+    ? liveChannelIdOf(masterUri ?? '')
+    : null;
+  const liveCountryCode = isLiveIdentity
+    ? (liveChannelField(masterUri ?? '', 'country') ?? 'sa')
+    : null;
+  const [liveFeeds, setLiveFeeds] = useState<LiveFeed[]>([]);
+  const [liveFeedIndex, setLiveFeedIndex] = useState(0);
+  const [liveResolveFailed, setLiveResolveFailed] = useState(false);
+  const [liveRetryNonce, setLiveRetryNonce] = useState(0);
+  const liveFeed = isLiveIdentity ? (liveFeeds[liveFeedIndex] ?? null) : null;
   const [nativeYoutubeStreams, setNativeYoutubeStreams] = useState<
     NativeYoutubeStream[]
   >([]);
@@ -467,13 +492,16 @@ export const PlayerCore = ({
   const nativeYoutubeStream = isYoutubeIdentity
     ? nativeYoutubeStreams[nativeYoutubeIndex] ?? null
     : null;
-  const playbackUri = isYoutubeIdentity
-    ? nativeYoutubeStream?.url ?? null
-    : masterUri;
+  const playbackUri = isLiveIdentity
+    ? liveFeed?.url ?? null
+    : isYoutubeIdentity
+      ? nativeYoutubeStream?.url ?? null
+      : masterUri;
   const isHls =
     !!playbackUri &&
     (nativeYoutubeStream?.type === 'hls' ||
       sourceObj?.type === 'm3u8' ||
+      (isLiveIdentity && (liveFeed?.hls ?? false)) ||
       playbackUri.includes('.m3u8'));
 
   const videoRef = useRef<VideoRef>(null);
@@ -501,9 +529,12 @@ export const PlayerCore = ({
   }, []);
   // Android PiP belongs to the same native ExoPlayer surface — a direct
   // YouTube stream can be mirrored into that window normally. Hide the
-  // button while an identity is still resolving into that stream.
+  // button while an identity is still resolving into that stream. The
+  // v4.6.0 live channel follows the same rule.
   const pipSupported =
-    (!isYoutubeIdentity || !!nativeYoutubeStream) && isPipSupported();
+    (!isYoutubeIdentity || !!nativeYoutubeStream) &&
+    (!isLiveIdentity || !!liveFeed) &&
+    isPipSupported();
   const enterPip = useCallback(() => {
     videoRef.current?.enterPictureInPicture();
   }, []);
@@ -708,14 +739,32 @@ export const PlayerCore = ({
       !uri.startsWith('file:') &&
       !/^https?:\/\/(127\.0\.0\.1|localhost)(?::\d+)?\//i.test(uri)
     ) {
-      void saveResolvedSource(
-        // v4.5.0 — the direct-source (YouTube tab) player caches under the
-        // video's own identity, not the synthetic item's.
-        partyContentOverride ??
-          partyContentFromItem(item, season, episode, imdbId),
-        activeEngineLinkId ?? 'engine',
-        { uri, kind: partySourceKind(uri) },
-      );
+      // v4.6.0 — a live channel caches under its OWN identity (the
+      // synthetic item's tmdbId-0 movie key would collide and evict the
+      // room's correct instant-re-entry entry).
+      let cacheContent = partyContentOverride;
+      if (!cacheContent && isLiveIdentity && liveChannelId && liveCountryCode) {
+        try {
+          cacheContent = partyContentFromChannel({
+            id: liveChannelId,
+            name: liveChannelField(uri, 'title') ?? title,
+            country: liveCountryCode,
+            logo: liveChannelField(uri, 'logo'),
+          });
+        } catch {
+          cacheContent = undefined; // malformed identity — skip this save
+        }
+      }
+      // A live identity with a malformed payload skips the save entirely
+      // (a null content is NOT a fallback case — the room's own finish()
+      // already cached the correct entry).
+      if (cacheContent || (!isLiveIdentity && item)) {
+        void saveResolvedSource(
+          cacheContent ?? partyContentFromItem(item, season, episode, imdbId),
+          activeEngineLinkId ?? 'engine',
+          { uri, kind: partySourceKind(uri) },
+        );
+      }
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [partyRole, masterUri]);
@@ -917,6 +966,43 @@ export const PlayerCore = ({
       cancelled = true;
     };
   }, [isYoutubeIdentity, youtubeVideoId, t]);
+
+  // v4.6.0 — LIVE LANE: a channel identity is not media either. Resolve
+  // the channel's feeds from the (cached) country index, then mount feed
+  // [0]; the failure funnel walks the remaining feeds. A retry nonce lets
+  // an exhausted feed list clear the country cache and re-resolve once
+  // before the honest error state.
+  const liveRetriedRef = useRef(false);
+  useEffect(() => {
+    liveRetriedRef.current = false;
+  }, [liveChannelId]);
+  useEffect(() => {
+    if (!isLiveIdentity || !liveChannelId || !liveCountryCode) {
+      setLiveResolveFailed(false);
+      return;
+    }
+    let cancelled = false;
+    setStatus('loading');
+    setErrorMessage(null);
+    setLiveResolveFailed(false);
+    setLiveFeeds([]);
+    setLiveFeedIndex(0);
+    void resolveLiveChannel(liveChannelId, liveCountryCode)
+      .catch(() => null)
+      .then((channel) => {
+        if (cancelled) return;
+        if (!channel || !channel.feeds.length) {
+          setLiveResolveFailed(true);
+          setStatus('error');
+          setErrorMessage(t('pc.errLiveNetwork'));
+          return;
+        }
+        setLiveFeeds(channel.feeds);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [isLiveIdentity, liveChannelId, liveCountryCode, liveRetryNonce, t]);
 
   /** True once onLoad fired for the current source (watchdog below). */
   const loadReadyRef = useRef(false);
@@ -1146,8 +1232,12 @@ export const PlayerCore = ({
     () => ({
       ...((sourceObj?.headers as Record<string, string> | undefined) ?? {}),
       ...(nativeYoutubeStream?.headers ?? {}),
+      ...(liveFeed?.referer ? { Referer: liveFeed.referer } : {}),
+      ...(liveFeed?.userAgent
+        ? { 'User-Agent': liveFeed.userAgent }
+        : {}),
     }),
-    [sourceObj?.headers, nativeYoutubeStream?.headers],
+    [sourceObj?.headers, nativeYoutubeStream?.headers, liveFeed],
   );
   // A new stream means the guest's join-sync runs again: re-arm the gate.
   // v4.3.0 — this keys on the RESOLVED URL, not the room identity, so the
@@ -1196,21 +1286,30 @@ export const PlayerCore = ({
     ): ReactVideoSource => ({
       ...(sourceObj ?? {}),
       uri,
-      type: stream
-        ? stream.type === 'hls'
+      // v4.6.0 — the live feed's own HLS typing wins over the room's
+      // source object (the identity link carried no type).
+      type: isLiveIdentity
+        ? liveFeed?.hls
           ? 'm3u8'
           : undefined
-        : sourceObj?.type,
-      headers: stream
-        ? {
-            ...((sourceObj?.headers as Record<string, string> | undefined) ?? {}),
-            ...(stream.headers ?? {}),
-          }
-        : sourceObj?.headers,
+        : stream
+          ? stream.type === 'hls'
+            ? 'm3u8'
+            : undefined
+          : sourceObj?.type,
+      headers: {
+        ...((sourceObj?.headers as Record<string, string> | undefined) ?? {}),
+        ...(stream ? (stream.headers ?? {}) : {}),
+        // v4.6.0 — the feed's pinned Referer/UA (from #EXTVLCOPT).
+        ...(liveFeed?.referer ? { Referer: liveFeed.referer } : {}),
+        ...(liveFeed?.userAgent
+          ? { 'User-Agent': liveFeed.userAgent }
+          : {}),
+      },
       bufferConfig: androidBufferConfigRef.current,
       textTracks,
     }),
-    [sourceObj, nativeYoutubeStream],
+    [sourceObj, nativeYoutubeStream, liveFeed, isLiveIdentity],
   );
 
   // DERIVED, not a frozen state: the YouTube resolver is asynchronous, so
@@ -1411,12 +1510,20 @@ export const PlayerCore = ({
         pendingSeekRef.current != null
       ) {
         finishSidecarResume();
-      } else if (!didResumeRef.current && resumeFrom != null && resumeFrom > 0) {
+      } else if (
+        // v4.6.0 — a live broadcast has no meaningful resume point:
+        // everyone (re)joins at the live edge, never at a stale clock
+        // position from the DVR window.
+        !isLiveIdentity &&
+        !didResumeRef.current &&
+        resumeFrom != null &&
+        resumeFrom > 0
+      ) {
         didResumeRef.current = true;
         seekTo(resumeFrom);
       }
     },
-    [resumeFrom, finishSidecarResume, isHls, seekTo],
+    [resumeFrom, finishSidecarResume, isHls, seekTo, isLiveIdentity],
   );
 
   const onError = useCallback(
@@ -1607,6 +1714,38 @@ export const PlayerCore = ({
   // resolver list falls through to the screen's upload/provider walk.
   playbackFailureHandlerRef.current = (seconds, reason) => {
     void reason;
+    // v4.6.0 — the LIVE funnel: walk the channel's remaining feeds first
+    // (a dead feed says nothing about the channel), then re-resolve the
+    // channel ONCE with a cleared index cache (the feed list may be
+    // fresher than ours), and only then surface the honest error.
+    if (isLiveIdentity && liveFeed) {
+      const remaining = liveFeeds.slice(liveFeedIndex + 1);
+      if (remaining.length) {
+        disarmStallWatchdog();
+        loadReadyRef.current = false;
+        didResumeRef.current = true; // live: nothing to resume
+        setErrorMessage(null);
+        setStatus('loading');
+        setLiveFeedIndex(liveFeedIndex + 1);
+        return;
+      }
+      if (!liveRetriedRef.current) {
+        liveRetriedRef.current = true;
+        disarmStallWatchdog();
+        loadReadyRef.current = false;
+        setErrorMessage(null);
+        setStatus('loading');
+        const bump = () => setLiveRetryNonce((n) => n + 1);
+        if (liveCountryCode) {
+          void clearCountryCache(liveCountryCode)
+            .catch(() => {})
+            .then(bump);
+        } else {
+          bump();
+        }
+        return;
+      }
+    }
     const current = nativeYoutubeStream;
     if (youtubeVideoId && current) {
       const remaining = nativeYoutubeStreams.filter(
@@ -1870,6 +2009,10 @@ export const PlayerCore = ({
 
   // Persist continue-watching progress. Reads ONLY from refs.
   const saveProgress = useCallback(() => {
+    // v4.6.0 — a live broadcast has no progress to save: every (re)join
+    // starts at the live edge, and an id-0 "movie" row would only junk
+    // up the Continue-Watching shelf.
+    if (isLiveIdentity) return;
     const pos = currentTimeRef.current;
     const dur = durationRef.current;
     if (pos < 5) return;
@@ -1891,7 +2034,7 @@ export const PlayerCore = ({
       season,
       episode,
     });
-  }, [upsert, item, season, episode, isYoutubeIdentity, masterUri, title]);
+  }, [upsert, item, season, episode, isYoutubeIdentity, isLiveIdentity, masterUri, title]);
 
   useEffect(() => {
     const timer = setInterval(() => {
@@ -2094,6 +2237,11 @@ export const PlayerCore = ({
         // extrapolates a running clock, so both the "host pressed play" and
         // "host pressed pause" states land here with a fresh target.
         setPaused(msg.clock.paused);
+        // v4.6.0 — a LIVE broadcast syncs play/pause only: every device
+        // sits at its own live edge (feeds differ by seconds of latency
+        // and some carry no DVR window at all), so position seeks would
+        // yank guests around for no shared benefit.
+        if (isLiveIdentity) return;
         const target = predictedHostTime(msg.clock);
         // Not ready yet — keep the target fresh; onProgress applies it once.
         if (!guestSyncReadyRef.current) {
@@ -2124,7 +2272,7 @@ export const PlayerCore = ({
         }
       }
     });
-  }, [subscribeParty, partyRole, sendParty, seekTo]);
+  }, [subscribeParty, partyRole, sendParty, seekTo, isLiveIdentity]);
 
   useEffect(() => {
     if (partyRole !== 'host' || !partyRoom) return;
@@ -2275,7 +2423,8 @@ export const PlayerCore = ({
       <StatusBar hidden={!compact} />
       {isFocused &&
         boxSize.width > 0 &&
-        (!isYoutubeIdentity || (!!nativeYoutubeStream && !youtubeResolveFailed)) && (
+        (!isYoutubeIdentity || (!!nativeYoutubeStream && !youtubeResolveFailed)) &&
+        (!isLiveIdentity || (!!liveFeed && !liveResolveFailed)) && (
         <Video
           // v4.3.0 — the key changes when the resolver swaps to another
           // real media URL, so ExoPlayer is genuinely remounted with a
@@ -2455,6 +2604,9 @@ export const PlayerCore = ({
             currentTime={displayTime}
             duration={duration}
             buffered={bufferedRefValue}
+            // v4.6.0 — live TV: no seek bar, no ±10s, no duration readout
+            // (the broadcast is a live edge, not a timeline).
+            isLive={isLiveIdentity}
             // ISOLATED PROGRESS (the "laggy controls while playing" fix):
             // ProgressTicker polls this ref at 1 Hz and re-renders only
             // itself — this whole component no longer re-renders on every

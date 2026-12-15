@@ -13,7 +13,7 @@ export interface RoomHistoryEntry {
   name: string;
   title: string;
   posterPath: string | null;
-  mediaType: 'movie' | 'tv' | 'youtube';
+  mediaType: 'movie' | 'tv' | 'youtube' | 'channel';
   season?: number;
   episode?: number;
   /** Whether THIS device hosted the room (drives the crown + the REAL

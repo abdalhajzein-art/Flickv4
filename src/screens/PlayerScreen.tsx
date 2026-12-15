@@ -79,6 +79,7 @@ import {
 import { saveResolvedSource } from '@/src/party/roomSourceCache';
 import {
   mediaItemFromPartyContent,
+  partyContentFromChannel,
   partyContentFromItem,
   partyContentFromYoutube,
 } from '@/src/party/content';
@@ -109,8 +110,27 @@ export const PlayerScreen = ({
     // identity behind it. See `directSource` on the route type.
     directSource,
     youtube: youtubeVideo,
+    // v4.6.0 (the Live TV tab) — the channel identity behind `directSource`.
+    live: liveChannel,
   } = route.params;
   const [item, setItem] = useState<MediaItem>(routeItem);
+
+  // The route's channel descriptor → the room's channel content (one
+  // adapter so every room-creation path shares the same mapping).
+  const livePartyContent = liveChannel
+    ? (() => {
+        try {
+          return partyContentFromChannel({
+            id: liveChannel.channelId,
+            name: liveChannel.title,
+            country: liveChannel.country,
+            logo: liveChannel.logo,
+          });
+        } catch {
+          return null;
+        }
+      })()
+    : null;
 
   // Hold a wake lock while the Player screen is mounted so the device won't
   // sleep during playback (or while paused/buffering). Released on unmount.
@@ -1063,13 +1083,23 @@ export const PlayerScreen = ({
       });
       return;
     }
+    // v4.6.0 — a Live TV tab player turned room: the room's content is the
+    // CHANNEL itself, never a tmdbId-0 movie — RoomScreen derives the same
+    // `flick-live://` source from it.
+    if (livePartyContent) {
+      send({
+        type: 'content',
+        content: livePartyContent,
+      });
+      return;
+    }
     send({
       type: 'content',
       content: partyContentFromItem(item, season, episode, imdbId),
     });
     // Title identity only — episode switches use the episode message.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [role, item.id, item.media_type, youtubeVideo?.videoId]);
+  }, [role, item.id, item.media_type, youtubeVideo?.videoId, liveChannel?.channelId]);
 
   useEffect(() => {
     return subscribe((msg) => {
@@ -1209,10 +1239,12 @@ export const PlayerScreen = ({
         // lobby's content is the video itself so a room created FROM this
         // player keeps its identity.
         onPlayRecommendation={
-          youtubeVideo ? undefined : handlePlayRecommendation
+          youtubeVideo || liveChannel ? undefined : handlePlayRecommendation
         }
         partyContentOverride={
-          youtubeVideo ? partyContentFromYoutube(youtubeVideo) : undefined
+          youtubeVideo
+            ? partyContentFromYoutube(youtubeVideo)
+            : livePartyContent ?? undefined
         }
         startPortrait
         fullscreen={fullscreen}
@@ -1260,9 +1292,12 @@ export const PlayerScreen = ({
               void saveResolvedSource(
                 // v4.5.0 — the YouTube tab's player carries the video's own
                 // identity; cache under IT, not under the synthetic item.
+                // v4.6.0 — the TV tab's player carries the channel's own
+                // identity the same way.
                 youtubeVideo
                   ? partyContentFromYoutube(youtubeVideo)
-                  : partyContentFromItem(item, season, episode, imdbId),
+                  : livePartyContent ??
+                    partyContentFromItem(item, season, episode, imdbId),
                 activeLinkId ?? 'engine',
                 { uri, kind: partySourceKind(uri) },
               );

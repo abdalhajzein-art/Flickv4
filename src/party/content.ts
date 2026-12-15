@@ -6,6 +6,7 @@ import {
   youtubeThumbnailUrl,
   youtubeVideoIdOf,
 } from '@/src/utils/youtubeVideoId';
+import { liveChannelUri } from '@/src/utils/liveChannelId';
 
 // v4.5.2 — the builder moved to utils/youtubeVideoId.ts (no deps); this
 // re-export keeps every existing `party/content` importer unchanged.
@@ -14,6 +15,19 @@ export { youtubeThumbnailUrl };
 export const mediaItemFromPartyContent = async (
   content: PartyContent,
 ): Promise<MediaItem> => {
+  if (content.mediaType === 'channel') {
+    // v4.6.0 — a live channel has NO TMDB identity; the synthetic item
+    // (built in RoomScreen) carries only the channel's own fields.
+    return {
+      id: 0,
+      title: content.title,
+      overview: '',
+      poster_path: content.posterPath ?? null,
+      backdrop_path: null,
+      release_date: undefined,
+      media_type: 'movie',
+    };
+  }
   if (content.mediaType === 'tv') {
     const details = await TMDBService.getTVShowDetails(content.tmdbId);
     return { ...details, media_type: 'tv' };
@@ -65,6 +79,85 @@ export const partyYoutubeVideo = (
 
 /** The upload's stable thumbnail (absolute — NOT a TMDB path).
  *  v4.5.2 — moved to utils/youtubeVideoId.ts; re-exported above. */
+
+/**
+ * v4.6.0 — a live TV channel as room content. `tmdbId` is 0 and
+ * `posterPath` is the channel's own logo URL (absolute — RoomsScreen and
+ * RoomScreen render absolute poster URLs verbatim). Every device derives
+ * the same `flick-live://channel/<id>` source identity from
+ * `channel.channelId`, so the whole room watches the same broadcast while
+ * each member resolves their own feed URL from the shared index.
+ */
+export const partyContentFromChannel = (
+  channel: {
+    id: string;
+    name: string;
+    country: string;
+    logo?: string | null;
+  },
+): PartyContent => {
+  const country = channel.country.trim().toLowerCase();
+  if (!/^[a-z]{2}$/.test(country)) {
+    throw new Error(`invalid live channel country: ${channel.country}`);
+  }
+  if (!channel.id.trim()) {
+    throw new Error('invalid live channel id');
+  }
+  return {
+    tmdbId: 0,
+    mediaType: 'channel',
+    title: channel.name.trim().slice(0, 180) || `Live ${channel.id}`,
+    posterPath: channel.logo?.slice(0, 600) ?? null,
+    channel: {
+      channelId: channel.id.trim(),
+      country,
+      ...(channel.logo ? { logo: channel.logo.slice(0, 600) } : {}),
+    },
+  };
+};
+
+/** True when the room's content is a live TV channel (v4.6.0). */
+export const isChannelPartyContent = (
+  content?: PartyContent | null,
+): boolean =>
+  !!content &&
+  content.mediaType === 'channel' &&
+  !!content.channel?.channelId;
+
+/** The channel payload behind a room content (or null when not live TV). */
+export const partyLiveChannel = (
+  content?: PartyContent | null,
+): { channelId: string; country: string; title: string; logo?: string | null } | null => {
+  if (!isChannelPartyContent(content) || !content?.channel) return null;
+  return {
+    channelId: content.channel.channelId,
+    country: content.channel.country,
+    title: content.title,
+    logo: content.channel.logo ?? content.posterPath ?? null,
+  };
+};
+
+/**
+ * The `flick-live://channel/<id>` room-source identity for a live channel
+ * content — what the host publishes and every member resolves natively
+ * (the same v4.3.0 law as YouTube: tiny, IP-independent, one broadcast).
+ */
+export const liveSourceUriFromContent = (
+  content?: PartyContent | null,
+): string | null => {
+  const channel = partyLiveChannel(content);
+  if (!channel) return null;
+  try {
+    return liveChannelUri({
+      channelId: channel.channelId,
+      title: channel.title,
+      country: channel.country,
+      logo: channel.logo ?? null,
+    });
+  } catch {
+    return null;
+  }
+};
 
 /**
  * v4.5.0 — room content for a YouTube upload. `tmdbId` is 0 and `posterPath`

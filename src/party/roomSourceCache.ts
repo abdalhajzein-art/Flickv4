@@ -2,6 +2,7 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 import type { ReactVideoSource } from 'react-native-video';
 import type { PartyContent } from '@/src/party/protocol';
 import { isYoutubeIdentityUri } from '@/src/utils/youtubeVideoId';
+import { isLiveIdentityUri } from '@/src/utils/liveChannelId';
 
 /**
  * Resolved-source cache for the watch-party room.
@@ -76,7 +77,9 @@ const ttlForUri = (uri: string): number =>
   // v4.3.0 — a video identity carries NO signed CDN token. Even if an
   // encoded title happens to contain `&exp=`, it is not IP-bound and
   // must keep the long room cache lifetime.
-  isYoutubeIdentityUri(uri)
+  // v4.6.0 — the live-channel identity joins the same family: it is a
+  // stable index key, never a signed CDN URL.
+  isYoutubeIdentityUri(uri) || isLiveIdentityUri(uri)
     ? RESOLVED_SOURCE_TTL_MS
     : TOKENIZED_URI_RE.test(uri)
       ? TOKENIZED_SOURCE_TTL_MS
@@ -99,10 +102,12 @@ export const roomContentKey = (content: PartyContent): string =>
   // v4.5.0 — YouTube content carries tmdbId 0 for EVERY upload, so the
   // videoId must be part of the identity or every YouTube video would
   // collide onto one cache entry (instant re-entry would adopt the
-  // PREVIOUS video's stream).
+  // PREVIOUS video's stream). v4.6.0 — channel ids follow the same law.
   `${content.mediaType}:${content.tmdbId}:${content.season ?? ''}:${
     content.episode ?? ''
-  }${content.youtube?.videoId ? `:yt:${content.youtube.videoId}` : ''}`;
+  }${content.youtube?.videoId ? `:yt:${content.youtube.videoId}` : ''}${
+    content.channel?.channelId ? `:ch:${content.channel.channelId}` : ''
+  }`;
 
 /** Persist a resolved source for the given content + server. */
 export const saveResolvedSource = async (
