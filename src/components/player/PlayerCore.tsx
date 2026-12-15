@@ -83,6 +83,7 @@ import { forceLandscape, restoreOrientation } from '@/src/utils/orientation';
 import { toAndroidBufferConfig } from '@/src/utils/playerBufferConfig';
 import { File } from 'expo-file-system';
 import { fetchHlsVariants, type Variant } from '@/src/utils/hlsVariants';
+import { rankLiveFeeds } from '@/src/utils/liveFeedRanking';
 import type { StreamflixSubtitle } from '@/src/services/StreamflixService';
 import type { ExtractorLink } from '@/src/providers/types';
 import type { WyzieSubtitle } from '@/src/services/WyzieService';
@@ -606,6 +607,14 @@ export const PlayerCore = ({
   // fallback entry needs. Android only: iOS caps by BANDWIDTH, which the
   // native list can't provide.
   const [nativeVariants, setNativeVariants] = useState<Variant[]>([]);
+  // v4.6.4 — the honest single quality: when the feed offers NO ladder
+  // (a media playlist — the common case for community FTA restreams),
+  // `variants` parses empty and the quality row used to vanish entirely
+  // («ليش بعض القنوات بتوفر جودات و بعضها لا؟»). The rendition height the
+  // NATIVE player is actually decoding (ExoPlayer's videoTracks, else the
+  // frame size) becomes a synthetic single `native:` entry so the drawer
+  // can say «720p — هذا المصدر يبث بجودة واحدة» instead of saying nothing.
+  const [nativeSingleHeight, setNativeSingleHeight] = useState(0);
   const [selectedVariantUri, setSelectedVariantUri] = useState<string | null>(
     null,
   );
@@ -1020,7 +1029,7 @@ export const PlayerCore = ({
     setLiveFeedIndex(0);
     void resolveLiveChannel(liveChannelId, liveCountryCode)
       .catch(() => null)
-      .then((channel) => {
+      .then(async (channel) => {
         if (cancelled) return;
         if (!channel || !channel.feeds.length) {
           setLiveResolveFailed(true);
@@ -1028,7 +1037,20 @@ export const PlayerCore = ({
           setErrorMessage(t('pc.errLiveNetwork'));
           return;
         }
-        setLiveFeeds(channel.feeds);
+        // v4.6.4 — best-ladder feed start: 54 of the index's 11,467
+        // stations list multiple feeds, and 6 of those put their richest
+        // ladder on a LATER feed (Bloomberg TV: feed 1 = single 1080p,
+        // feed 2 = a 4-rung ladder topping at 2160p). A capped parallel
+        // probe reorders ONLY proven multi-rendition ladders to the front;
+        // every other station (and any probe failure) keeps playlist
+        // order — playback never waits longer than the 2.5s cap, and only
+        // for stations that actually carry more than one feed.
+        let feeds = channel.feeds;
+        if (feeds.length > 1) {
+          feeds = await rankLiveFeeds(feeds).catch(() => channel!.feeds);
+        }
+        if (cancelled) return;
+        setLiveFeeds(feeds);
       });
     return () => {
       cancelled = true;
@@ -1280,9 +1302,16 @@ export const PlayerCore = ({
   useEffect(() => {
     if (!isHls || !playbackUri || isOfflineSource) {
       setVariants([]);
+      setNativeVariants([]);
+      setNativeSingleHeight(0);
       return;
     }
     let cancelled = false;
+    // A new source is a new truth: drop the previous feed's native track
+    // data before its own onLoad lands (stale multi-heights from feed A
+    // used to linger over a single-rendition feed B after a failover).
+    setNativeVariants([]);
+    setNativeSingleHeight(0);
     fetchHlsVariants(playbackUri, playbackHeaders).then((v) => {
       if (!cancelled) setVariants(v);
     });
@@ -1366,12 +1395,31 @@ export const PlayerCore = ({
     activeUriRef.current = playbackUri;
   }, [playbackUri]);
 
-  // The quality list the UI shows/uses: the JS-parsed master when it has
-  // real choices, else the native tracks (see `nativeVariants`).
-  const effectiveVariants = useMemo(
-    () => (variants.length > 1 ? variants : nativeVariants),
-    [variants, nativeVariants],
-  );
+  // v4.6.4 — the honest quality list, in truth order: the JS-parsed ladder
+  // when it has real choices → the native multi-height fallback → a
+  // single-rendition master (still the truth — one quality is one quality)
+  // → the synthetic native single entry. A live channel ALWAYS has
+  // something honest to show in the quality row; only a genuinely unknown
+  // state reaches `[]` (and the drawer then explains that the source
+  // decides — see `liveSourceQuality`).
+  const effectiveVariants = useMemo(() => {
+    if (variants.length > 1) return variants;
+    if (nativeVariants.length > 0) return nativeVariants;
+    if (variants.length === 1) return variants;
+    if (nativeSingleHeight > 0) {
+      const h = nativeSingleHeight;
+      return [
+        {
+          uri: `native:${h}`,
+          width: Math.round((h * 16) / 9),
+          height: h,
+          bandwidth: 0,
+          label: `${h}p`,
+        },
+      ];
+    }
+    return [];
+  }, [variants, nativeVariants, nativeSingleHeight]);
   const variantsRef = useRef<Variant[]>([]);
   variantsRef.current = variants;
 
@@ -1563,6 +1611,32 @@ export const PlayerCore = ({
             }),
           );
         }
+      }
+      // v4.6.4 — the honest single quality (see `nativeSingleHeight`):
+      // when no ladder parsed, the rendition the NATIVE player is decoding
+      // is the feed's one and only quality. ExoPlayer's videoTracks are the
+      // exact truth on Android; the frame size (`naturalSize`) covers iOS,
+      // where the tracks list is not reported. Only meaningful while the
+      // JS ladder is unknown — once `variants` lands with real choices the
+      // priority chain in `effectiveVariants` ignores this.
+      if (isHls && variantsRef.current.length <= 1) {
+        let single = 0;
+        if (
+          Platform.OS === 'android' &&
+          Array.isArray(e.videoTracks)
+        ) {
+          const heights = (e.videoTracks as { height?: number }[])
+            .map((track) => track.height)
+            .filter(
+              (h): h is number => typeof h === 'number' && h > 0,
+            );
+          single = heights.length ? Math.max(...heights) : 0;
+        }
+        if (!single) {
+          const frame = (e as { naturalSize?: { height?: number } }).naturalSize;
+          single = frame?.height && frame.height > 0 ? frame.height : 0;
+        }
+        if (single > 0) setNativeSingleHeight(single);
       }
       if (
         sidecarReloadInFlightRef.current ||
@@ -2796,6 +2870,7 @@ export const PlayerCore = ({
         selectedAudioIndex={selectedAudioIndex}
         onSelectAudio={setSelectedAudioIndex}
         variants={effectiveVariants}
+        liveSourceQuality={isLiveIdentity && effectiveVariants.length <= 1}
         selectedVariantUri={selectedVariantUri}
         onSelectQuality={onSelectQuality}
         partyMode={!!partyRoom}

@@ -172,13 +172,19 @@ const fetchWithTimeout = async (
  * Fetch the given master playlist URI and return the parsed variant list.
  * Returns an empty array on network errors, non-2xx responses, or if the
  * payload is not a master playlist.
+ *
+ * `timeoutMs` — v4.6.4: the feed-ladder prober ranks a multi-feed channel's
+ * sources in parallel at open time and needs a SHORT cap (the 30s VOD
+ * default would stall channel start); call sites that are not on the
+ * critical path keep the default.
  */
 export const fetchHlsVariants = async (
   masterUri: string,
   headers?: Record<string, string>,
+  timeoutMs: number = PLAYLIST_FETCH_TIMEOUT_MS,
 ): Promise<Variant[]> => {
   try {
-    const res = await fetchWithTimeout(masterUri, { headers });
+    const res = await fetchWithTimeout(masterUri, { headers }, timeoutMs);
     if (!res.ok) return [];
     const text = await res.text();
     return parseMasterPlaylist(text, masterUri);

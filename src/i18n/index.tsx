@@ -981,6 +981,11 @@ const STRINGS = {
     ar: 'هذه هي الجودة الوحيدة المتاحة لهذا البث — افتح الجودات للحصول على خيارات أخرى.',
     en: 'This is the only quality this stream offers — open Qualities for more options.',
   },
+  // v4.6.4 — the live ladder-less source: the broadcaster decides.
+  'pv.sourceDecides': {
+    ar: 'جودة البث يحددها مزوّد القناة لا التطبيق — هذا المصدر لا يوفّر سلّم جودات، والمشغّل يعرض ما يبثّه تلقائيًا.',
+    en: 'The broadcaster, not the app, decides the quality — this source offers no quality ladder; the player adapts to whatever it streams.',
+  },
   'dl.noSources': { ar: 'لا توجد مصادر', en: 'No sources found' },
   'dl.unableToList': { ar: 'تعذر عرض المصادر', en: 'Unable to list sources' },
   'dl.unableToFindStream': { ar: 'تعذر إيجاد البث', en: 'Unable to find stream' },

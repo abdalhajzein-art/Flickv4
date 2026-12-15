@@ -123,6 +123,12 @@ interface PlayerSettingsDrawerProps {
   selectedAudioIndex?: number | null;
   onSelectAudio?: (index: number) => void;
   variants: Variant[];
+  /** v4.6.4 — a LIVE channel whose source offers no ladder (a single-
+   *  rendition feed — the common case for community FTA restreams). The
+   *  quality row STAYS visible with an honest value, and the submenu
+   *  explains that the broadcaster, not the app, decides the quality.
+   *  Never hide the control a user is looking for. */
+  liveSourceQuality?: boolean;
   /** `null` means "Auto" (master ABR). */
   selectedVariantUri: string | null;
   onSelectQuality: (variant: Variant | null) => void;
@@ -172,6 +178,7 @@ export const PlayerSettingsDrawer = ({
   engineServers = [],
   activeEngineLinkId,
   onSelectEngineQuality,
+  liveSourceQuality = false,
   activeEngineLabel = null,
   audioTracks = [],
   selectedAudioIndex,
@@ -221,7 +228,9 @@ export const PlayerSettingsDrawer = ({
 
   // The quality row's value: the pinned variant, the engine quality being
   // watched, or Auto (ABR) when there is a real ladder to be adaptive over.
-  // Unknown stays unknown — never a lying label.
+  // Unknown stays unknown — never a lying label. v4.6.4 — a ladder-less
+  // LIVE source shows "Auto": that IS the truth (the player adapts to the
+  // one rendition the broadcaster streams).
   const qualityValue =
     selectedVariantUri != null
       ? variants.find((v) => v.uri === selectedVariantUri)?.label ?? tt('pv.auto')
@@ -229,12 +238,17 @@ export const PlayerSettingsDrawer = ({
         ? variants[0].label
         : variants.length > 1
           ? tt('pv.auto')
-          : activeEngineLabel ?? tt('pv.unknown');
+          : activeEngineLabel ??
+            (liveSourceQuality ? tt('pv.auto') : tt('pv.unknown'));
   // The row shows whenever there is anything to say: a real choice in this
-  // stream's ladder, qualities from other sources, or the single quality
-  // being watched (honesty beats hiding).
+  // stream's ladder, qualities from other sources, the single quality
+  // being watched, or a live channel whose source decides the quality
+  // (honesty beats hiding).
   const showQualityRow =
-    variants.length > 0 || engineQualities.length > 0 || !!activeEngineLabel;
+    variants.length > 0 ||
+    engineQualities.length > 0 ||
+    !!activeEngineLabel ||
+    liveSourceQuality;
   const singleQuality = variants.length === 1 ? variants[0] : null;
   const subtitleValue =
     selectedSubtitleId == null
@@ -421,11 +435,28 @@ export const PlayerSettingsDrawer = ({
                   />
                   {engineQualities.length === 0 && (
                     <Text size="xs" className="px-3 pb-1 text-muted-foreground">
-                      {tt('pv.singleQualityHint')}
+                      {liveSourceQuality
+                        ? tt('pv.sourceDecides')
+                        : tt('pv.singleQualityHint')}
                     </Text>
                   )}
                 </>
               )}
+              {/* v4.6.4 — a live ladder-less source with nothing selectable:
+                  the honest answer to «ليش هي القناة ما بتوفر جودات؟» — the
+                  broadcaster streams one rendition; the player adapts. */}
+              {variants.length === 0 &&
+                liveSourceQuality &&
+                !singleQuality &&
+                engineQualities.length === 0 &&
+                !activeEngineLabel && (
+                  <Text
+                    size="xs"
+                    className="px-3 pb-2 pt-2 text-muted-foreground"
+                  >
+                    {tt('pv.sourceDecides')}
+                  </Text>
+                )}
               {variants.length === 0 && activeEngineLabel && !singleQuality && (
                 <OptionRow
                   label={activeEngineLabel}
