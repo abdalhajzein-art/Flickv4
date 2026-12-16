@@ -73,6 +73,13 @@ export const RoomContentPicker = ({
   const [resolving, setResolving] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [trendingLoaded, setTrendingLoaded] = useState(false);
+  // v4.7.2 — the loaded suggestion rows, kept so the feed RESTORES when
+  // the search box empties. The old law cleared `videos` on an empty
+  // query and never re-fetched (the trending effect's `trendingLoaded`
+  // guard stayed true), so after any typed-then-deleted search the tab
+  // showed the failure state («تعذر جلب المقترحات») forever — the
+  // reported «بتشتغل بس أول مرة بعدها بتعذر».
+  const trendingRowsRef = useRef<YoutubeVideoSummary[]>([]);
 
   // v4.6.0 — the live TV mode: one country at a time, its channels grid.
   // v4.6.1 — 'all' reads the GLOBAL index instead (the famous channels
@@ -95,6 +102,7 @@ export const RoomContentPicker = ({
       setResolving(false);
       setLoading(false);
       setTrendingLoaded(false);
+      trendingRowsRef.current = [];
       setLiveChannels([]);
       setLiveLoaded(false);
       setLiveError(null);
@@ -114,6 +122,7 @@ export const RoomContentPicker = ({
     void youtubeTrending(9_000)
       .then((rows) => {
         if (cancelled || seq !== requestSeqRef.current) return;
+        trendingRowsRef.current = rows;
         setVideos(rows);
         setTrendingLoaded(true);
       })
@@ -134,8 +143,12 @@ export const RoomContentPicker = ({
     const q = debounced.trim();
     if (!visible || mode !== 'youtube') return;
     if (q.length < 2) {
-      // Back to the trending suggestions when the query empties.
-      setVideos([]);
+      // Back to the trending suggestions when the query empties —
+      // v4.7.2: RESTORE the loaded rows instead of clearing to a dead
+      // list (the trending effect never re-runs while trendingLoaded
+      // is true, so an empty set here stranded the tab on the failure
+      // message after the first search).
+      setVideos(trendingRowsRef.current);
       return;
     }
     let cancelled = false;
@@ -583,6 +596,24 @@ export const RoomContentPicker = ({
                           ? tt('yt.trendingEmpty')
                           : tt('picker.youtubeHint')}
                     </Text>
+                    {/* v4.7.2 — a failed/empty suggestion feed is
+                        RETRYABLE, not a dead end: one tap re-arms the
+                        trending effect (the module cache only holds
+                        non-empty results, so the retry genuinely
+                        re-fetches). */}
+                    {!ytHasQuery && trendingLoaded && !videos.length ? (
+                      <Focusable
+                        onPress={() => {
+                          setTrendingLoaded(false);
+                        }}
+                        className="mt-4 rounded-full bg-primary px-4 py-2"
+                        focusedClassName={TV_FOCUS_BORDER_CLASSNAME}
+                      >
+                        <Text size="xs" bold className="text-primary-foreground">
+                          {tt('yt.retry')}
+                        </Text>
+                      </Focusable>
+                    ) : null}
                   </Box>
                 ) : null
               }

@@ -183,6 +183,11 @@ export class FirebasePartyClient {
   private lastChatAt = 0;
   private lastControlAt = 0;
   private lastClockWrite: PartyClock | null = null;
+  /** v4.7.2 — device time of the last 'episode'/'content' clock park.
+   * Host heartbeats within the 2.5 s window after a park belong to the
+   * OUTGOING player (its beats keep firing until the content echo
+   * unmounts it) and are dropped — see case 'heartbeat'. */
+  private clockParkedAt = 0;
   /** Last time the host's MOUNTED player reported its state (heartbeat,
    *  play/pause/seek). When it goes quiet — the host left the room screen
    *  or the app went to the background — the client extrapolates the clock
@@ -765,6 +770,19 @@ export class FirebasePartyClient {
       }
       case 'heartbeat': {
         if (!this.isHost) return;
+        // v4.7.2 — THE ZOMBIE-BEAT MUZZLE (the «حلقة جديدة تبدأ من حيث
+        // توقفت السابقة» + «بيوصل الفيديو لكن ما بيبدأ» reports). An
+        // 'episode'/'content' switch parks the clock at 0, but the
+        // OUTGOING player stays mounted until the content echo comes back
+        // (poll latency + network) — and its 2 s heartbeats keep writing
+        // the OLD episode's position OVER the parked clock. The next
+        // PlayerCore mount then inherits the stale number: the new
+        // episode starts where the old one was, or past its end entirely
+        // (the video loads but never starts). For a short window after a
+        // park, host heartbeats are the outgoing player's zombie beats —
+        // drop them. The new player's own first beat lands after the
+        // muzzle expires.
+        if (Date.now() - this.clockParkedAt < 2_500) return;
         this.lastPlayerSignalAt = Date.now();
         const next: PartyClock = {
           positionSeconds: msg.positionSeconds,
@@ -800,6 +818,17 @@ export class FirebasePartyClient {
             updatedAt: Date.now(),
           }),
         });
+        // v4.7.2 — park the LOCAL mirror too: `lastClockWrite` still held
+        // the old episode's playing clock, so the away-host extrapolation
+        // (which reads it and requires !paused) would resurrect the old
+        // position over this park during the resolution window. A parked
+        // clock is paused by definition — nothing extrapolates from it.
+        this.lastClockWrite = {
+          positionSeconds: 0,
+          paused: true,
+          updatedAt: Date.now(),
+        };
+        this.clockParkedAt = Date.now();
         return;
       }
       case 'browse': {
@@ -825,6 +854,14 @@ export class FirebasePartyClient {
             updatedAt: Date.now(),
           }),
         });
+        // v4.7.2 — same local-mirror park + zombie-beat muzzle as the
+        // episode switch (see case 'heartbeat').
+        this.lastClockWrite = {
+          positionSeconds: 0,
+          paused: true,
+          updatedAt: Date.now(),
+        };
+        this.clockParkedAt = Date.now();
         return;
       }
       case 'source': {

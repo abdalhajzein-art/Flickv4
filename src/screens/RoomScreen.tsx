@@ -1295,9 +1295,19 @@ export const RoomScreen = ({
   // Host picks episodes via PlayerCore's drawer → party episode switch.
   const handleSelectEpisode = useCallback(
     (_season: number, ep: Episode) => {
+      // v4.7.2 — reset the local player NOW, not when the content echo
+      // arrives. Until the echo lands (poll latency + network RTT), the
+      // OUTGOING player stays mounted and its 2 s heartbeats keep writing
+      // the OLD episode's position over the clock the 'episode' message
+      // just parked at 0 — the next mount then inherited the stale number:
+      // the new episode started where the old one was, or past its end
+      // entirely (the video loaded but never started). Unmounting the old
+      // player in the same commit stops the beats at their source; the
+      // echo's applyContent re-runs resetPlayback harmlessly.
+      resetPlayback();
       sendParty({ type: 'episode', season: _season, episode: ep.episode_number });
     },
-    [sendParty],
+    [resetPlayback, sendParty],
   );
 
   // --------------------------------------------------------------- joining

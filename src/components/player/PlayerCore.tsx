@@ -1667,7 +1667,20 @@ export const PlayerCore = ({
         resumeFrom > 0
       ) {
         didResumeRef.current = true;
-        seekTo(resumeFrom);
+        // v4.7.2 — THE STALE-TARGET CLAMP (the «بيوصل الفيديو لكن ما
+        // يبدأ» report). A resume target at/past the loaded tail is a
+        // foreign clock — another episode's position that survived a
+        // content switch (the room's parked-at-0 clock used to be
+        // clobbered by the outgoing player's heartbeats) or a finished
+        // Continue-Watching row. Seeking there lands past EOF: the media
+        // loads, the first frame shows, and the playhead never moves.
+        // Within 5 s of the tail: clamp to the tail (an honest near-end
+        // resume). Entirely past it (> 5 s over): a foreign target —
+        // start over from the beginning.
+        const tail = Math.max(0, (e.duration ?? 0) - 5);
+        const target =
+          resumeFrom > (e.duration ?? 0) + 5 ? 0 : Math.min(resumeFrom, tail);
+        if (target > 0) seekTo(target);
       }
     },
     [resumeFrom, finishSidecarResume, isHls, seekTo, isLiveIdentity],
@@ -2031,8 +2044,14 @@ export const PlayerCore = ({
         const pending = pendingGuestSeekRef.current;
         pendingGuestSeekRef.current = null;
         if (pending != null && Math.abs(e.currentTime - pending) > 1.5) {
-          seekTo(pending);
-          currentTimeRef.current = pending;
+          // v4.7.2 — the join-sync target obeys the same stale-target
+          // clamp as the mount-time resume: a room clock left over from
+          // ANOTHER video must never seek this one past its end.
+          const dur = durationRef.current;
+          const target =
+            dur > 0 ? Math.min(pending, Math.max(0, dur - 2)) : pending;
+          seekTo(target);
+          currentTimeRef.current = target;
           return;
         }
       }
@@ -2553,8 +2572,15 @@ export const PlayerCore = ({
           return;
         }
         if (Math.abs(currentTimeRef.current - target) > 1.5) {
-          seekTo(target);
-          currentTimeRef.current = target;
+          // v4.7.2 — clamp the follow target to the loaded media: a
+          // stale room clock (left over from longer content) must never
+          // yank this player past its own end — the seek would land past
+          // EOF and the video would never actually start.
+          const dur = durationRef.current;
+          const seekTarget =
+            dur > 0 ? Math.min(target, Math.max(0, dur - 2)) : target;
+          seekTo(seekTarget);
+          currentTimeRef.current = seekTarget;
         }
       }
       if (msg.type === 'control' && partyRole === 'host') {
@@ -2630,6 +2656,18 @@ export const PlayerCore = ({
     (e: { isBuffering?: boolean }) => {
       bufferingRef.current = !!e.isBuffering;
       if (!partyRole) return;
+      // v4.7.2 — a PAUSED player never starves the room. The host's
+      // waiting-for-guests auto-pause parks the whole room whenever any
+      // guest flags `buffering`, but a guest whose player was paused
+      // mid-preparation never emits the buffer-end event that would
+      // clear the flag (the native pipeline goes idle with the flag
+      // still set) — the room then DEADLOCKS: the host waits for the
+      // guest, the guest waits for the room. A pause-time buffer event
+      // reports itself cleared.
+      if (pausedRef.current && e.isBuffering) {
+        sendParty({ type: 'buffering', buffering: false });
+        return;
+      }
       sendParty({ type: 'buffering', buffering: !!e.isBuffering });
     },
     [partyRole, sendParty],
