@@ -910,6 +910,21 @@ const STRINGS = {
   'party.err.passWrong': { ar: 'كلمة السر غير صحيحة.', en: 'Wrong password.' },
   'party.err.full': { ar: 'الغرفة ممتلئة.', en: 'The room is full.' },
   'party.err.joinFailed': { ar: 'تعذر الانضمام.', en: 'Could not join.' },
+  // v4.7.1 — Arabic-first connection failures (airplane mode / dead Wi-Fi
+  // used to surface the raw English "Network request failed" in the
+  // create/join modals).
+  'party.err.network': {
+    ar: 'تعذّر الوصول إلى خدمة الغرف — تحقّق من اتصالك بالإنترنت وحاول مجدداً.',
+    en: 'Could not reach the room service — check your internet connection and try again.',
+  },
+  'party.err.database': {
+    ar: 'خطأ في قاعدة بيانات الغرف (HTTP {status}).',
+    en: 'Room database error (HTTP {status}).',
+  },
+  'party.err.hiccup': {
+    ar: 'تعثّر مؤقت في اتصال الغرفة — سيعود تلقائياً.',
+    en: 'Watch party connection hiccup — it will recover on its own.',
+  },
 
   // ---------------------------------------------- download quality sheet
   'dl.title': { ar: 'تنزيل', en: 'Download' },

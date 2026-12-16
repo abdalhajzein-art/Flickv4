@@ -899,6 +899,30 @@ export const RoomScreen = ({
 
   const chatData = useMemo(() => [...chat].reverse(), [chat]);
 
+  // v4.7.1 — THE «حدث خطأ غير متوقع» ROOT-CAUSE FIX. This useCallback
+  // used to live below the early returns (`!enabled` / `needsEntry` /
+  // `!room`), so the hook count changed whenever the branch changed —
+  // React throws "Rendered more/fewer hooks than during the previous
+  // render" and the error boundary swallowed the WHOLE room screen:
+  //   • a guest joining from the entry sheet (room null → set),
+  //   • a room dying while the screen was open (room set → null),
+  //   • create/join commits landing after the first render (slow
+  //     networks — the field's exact report).
+  // Hooks must run in the SAME order on EVERY render; the chat row is
+  // declared here, above every conditional return, keeping the count
+  // stable across all branches (it has no deps, so nothing else moves).
+  const renderChatLine = useCallback(
+    ({ item: line }: { item: (typeof chat)[number] }) => (
+      <Text size="sm" className="mb-1.5 text-foreground" style={styles.chatLine}>
+        <Text size="sm" bold className="text-primary">
+          {line.from}
+        </Text>{' '}
+        {line.text}
+      </Text>
+    ),
+    [],
+  );
+
   // KEYBOARD-AWARE CHAT ZONE (Android 15 edge-to-edge). Under edge-to-edge
   // the window does NOT resize for the keyboard, so the chat zone is
   // RESHAPED via `paddingBottom = keyboardHeight` — the composer row rides
@@ -1417,23 +1441,6 @@ export const RoomScreen = ({
         ? content.posterPath
         : TMDBService.getImageUrl(content.posterPath, 'w500'))
     : null;
-
-  // Memoized OUTSIDE the screen: `renderChatLine` was re-created (and every
-  // line re-rendered) on each of the screen's state updates — and the room
-  // screen re-renders at ~1Hz while the player ticks its progress clock.
-  // A module-level row keeps the chat list untouched by unrelated renders
-  // (one of the reported "heavy touch" symptoms).
-  const renderChatLine = useCallback(
-    ({ item: line }: { item: (typeof chat)[number] }) => (
-      <Text size="sm" className="mb-1.5 text-foreground" style={styles.chatLine}>
-        <Text size="sm" bold className="text-primary">
-          {line.from}
-        </Text>{' '}
-        {line.text}
-      </Text>
-    ),
-    [],
-  );
 
   return (
     <Box className="flex-1 bg-background">

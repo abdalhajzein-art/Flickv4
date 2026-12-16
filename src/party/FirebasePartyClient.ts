@@ -141,6 +141,11 @@ const withTimeout = async <T>(
 const sameJson = (a: unknown, b: unknown): boolean =>
   JSON.stringify(a ?? null) === JSON.stringify(b ?? null);
 
+/** An HTTP-level failure from the database — already localized for the
+ * UI; the catch paths below rethrow it verbatim instead of re-wrapping
+ * it as a generic connection error (v4.7.1). */
+class PartyHttpError extends Error {}
+
 export class FirebasePartyClient {
   private listeners = new Set<PartyListener>();
   private pollTimer: ReturnType<typeof setInterval> | null = null;
@@ -213,14 +218,25 @@ export class FirebasePartyClient {
    * Also schedules the orphan sweeper — dead rooms left behind by crashed
    * hosts get deleted so the database doesn't accumulate abandoned nodes. */
   async connect(): Promise<void> {
-    await withTimeout(async (signal) => {
-      const res = await fetch(`${this.dbUrl}/.json?shallow=true`, {
-        signal,
+    try {
+      await withTimeout(async (signal) => {
+        const res = await fetch(`${this.dbUrl}/.json?shallow=true`, {
+          signal,
+        });
+        if (!res.ok) {
+          throw new PartyHttpError(
+            t('party.err.database', { status: String(res.status) }),
+          );
+        }
       });
-      if (!res.ok) {
-        throw new Error('Could not reach the watch party database.');
-      }
-    });
+    } catch (e) {
+      // v4.7.1 — airplane mode / dead Wi-Fi used to surface the raw
+      // English "Network request failed" TypeError straight into the
+      // create/join modals. Everything this client throws at the UI is
+      // Arabic-first; connection failures are no exception.
+      if (e instanceof PartyHttpError) throw e;
+      throw new Error(t('party.err.network'));
+    }
     this.scheduleSweep();
   }
 
@@ -314,27 +330,38 @@ export class FirebasePartyClient {
     path: string,
     body?: unknown,
   ): Promise<T> {
-    return withTimeout(async (signal) => {
-      // v4.7.0 — paths with a query string keep their .json BEFORE the ?
-      // (Firebase's REST query syntax: /parties.json?shallow=true).
-      const url = path.includes('?')
-        ? `${this.dbUrl}/${path.replace('?', '.json?')}`
-        : `${this.dbUrl}/${path}.json`;
-      const res = await fetch(url, {
-        method,
-        signal,
-        headers: body !== undefined
-          ? { 'Content-Type': 'application/json' }
-          : undefined,
-        body: body !== undefined ? JSON.stringify(body) : undefined,
+    try {
+      return await withTimeout(async (signal) => {
+        // v4.7.0 — paths with a query string keep their .json BEFORE the ?
+        // (Firebase's REST query syntax: /parties.json?shallow=true).
+        const url = path.includes('?')
+          ? `${this.dbUrl}/${path.replace('?', '.json?')}`
+          : `${this.dbUrl}/${path}.json`;
+        const res = await fetch(url, {
+          method,
+          signal,
+          headers: body !== undefined
+            ? { 'Content-Type': 'application/json' }
+            : undefined,
+          body: body !== undefined ? JSON.stringify(body) : undefined,
+        });
+        if (!res.ok) {
+          throw new PartyHttpError(
+            t('party.err.database', { status: String(res.status) }),
+          );
+        }
+        const text = await res.text();
+        if (!text || text === 'null') return null as T;
+        return JSON.parse(text) as T;
       });
-      if (!res.ok) {
-        throw new Error(`Watch party database error (HTTP ${res.status}).`);
-      }
-      const text = await res.text();
-      if (!text || text === 'null') return null as T;
-      return JSON.parse(text) as T;
-    });
+    } catch (e) {
+      // v4.7.1 — Arabic-first connection errors (see connect()): a
+      // network-level failure (TypeError) or an aborted timeout surfaces
+      // as the honest «تحقّق من اتصالك» message instead of raw engine
+      // English. HTTP errors keep their status code.
+      if (e instanceof PartyHttpError) throw e;
+      throw new Error(t('party.err.network'));
+    }
   }
 
   private roomPath(child = ''): string {
@@ -704,7 +731,7 @@ export class FirebasePartyClient {
   send(msg: ClientMessage): void {
     void this.handleSend(msg).catch(() => {
       // Transient REST failure — surface it so the UI can react.
-      this.emit({ type: 'error', message: 'Watch party connection hiccup.' });
+      this.emit({ type: 'error', message: t('party.err.hiccup') });
     });
   }
 
@@ -1119,7 +1146,9 @@ export class FirebasePartyClient {
       return this.lastSnapshot;
     }
     if (!res.ok) {
-      throw new Error(`Watch party database error (HTTP ${res.status}).`);
+      throw new PartyHttpError(
+        t('party.err.database', { status: String(res.status) }),
+      );
     }
     const text = await res.text();
     if (etag) this.roomEtag = etag;
@@ -1179,9 +1208,16 @@ export class FirebasePartyClient {
     const hostEntry = snap.hostId
       ? snap.members?.[snap.hostId]
       : undefined;
+    // v4.7.1 — asTime, like every other lastSeen read: a missing or
+    // non-numeric stamp (an unresolved {'.sv'} echo, a legacy node) must
+    // read as "just now", NOT 0 — 0 declared a LIVE host dead on the very
+    // next poll, which deleted the room out from under the members who
+    // were still inside it (the room→null flip that crashed the room
+    // screen pre-v4.7.1 and still tears sessions down today).
     const hostAlive =
       !!hostEntry &&
-      (hostEntry.lastSeen ?? 0) >= now - HOST_GRACE_MS;
+      FirebasePartyClient.asTime(hostEntry.lastSeen ?? 0, now) >=
+        now - HOST_GRACE_MS;
     if (!hostAlive) {
       this.stopTimers();
       this.stopped = true;
