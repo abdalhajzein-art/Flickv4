@@ -23,3 +23,34 @@ index 5e36ef2..5b41a2e 100644
              }
          }
  
+diff --git a/node_modules/react-native-video/android/src/main/java/com/brentvatne/exoplayer/ReactExoplayerView.java b/node_modules/react-native-video/android/src/main/java/com/brentvatne/exoplayer/ReactExoplayerView.java
+index e16ac96..80ee5c0 100644
+--- a/node_modules/react-native-video/android/src/main/java/com/brentvatne/exoplayer/ReactExoplayerView.java
++++ b/node_modules/react-native-video/android/src/main/java/com/brentvatne/exoplayer/ReactExoplayerView.java
+@@ -1330,9 +1330,23 @@ public class ReactExoplayerView extends FrameLayout implements
+ 
+         if (playWhenReady) {
+             this.hasAudioFocus = requestAudioFocus();
+-            if (this.hasAudioFocus) {
+-                player.setPlayWhenReady(true);
+-            }
++            // FLICK PATCH (v4.7.3): A DENIED FOCUS REQUEST MUST NOT
++            // SILENTLY SWALLOW THE PLAY COMMAND. The stock gate —
++            // `if (this.hasAudioFocus) player.setPlayWhenReady(true);` —
++            // left ExoPlayer parked forever: the media parsed, the first
++            // frame showed, the buffer bar grew, and the playhead never
++            // moved, while the JS side believed it was playing (its
++            // transport showed the PAUSE icon over a frozen video —
++            // «بيوصل الفيديو لكن ما بيبدأ», every content type, every
++            // entry point; every play toggle re-entered the same
++            // swallowed path). On API 31+ a backgrounded request (and on
++            // many OEM ROMs an aggressive audio manager) can DENY the
++            // request outright. The honest law: start playback anyway —
++            // the OS dispatches AUDIOFOCUS_LOSS if we truly must not
++            // play, the listener pauses then, and the app mirrors it
++            // in JS. hasAudioFocus keeps the granted value, so a later
++            // play/resume path re-requests honestly.
++            player.setPlayWhenReady(true);
+         } else {
+             player.setPlayWhenReady(false);
+         }

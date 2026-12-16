@@ -1,6 +1,6 @@
 {
   "name": "flickv4",
-  "version": "4.7.2",
+  "version": "4.7.3",
   "main": "index.ts",
   "dependencies": {
     "@expo/html-elements": "^0.12.5",
@@ -67,7 +67,7 @@
     "android:apk": "expo run:android --variant release",
     "typecheck": "tsc --noEmit",
     "postinstall": "patch-package",
-    "test": "tsx scripts/test-v340.ts && tsx scripts/simulate-syrian.ts && tsx scripts/test-youtube-native-v430.ts && tsx scripts/test-youtube-tab-v450.ts && tsx scripts/test-pip-cw-v452.ts && tsx scripts/test-updater-v453.ts && tsx scripts/test-live-tv-v460.ts && tsx scripts/test-live-tv-v461.ts && tsx scripts/test-live-tv-v463.ts && tsx scripts/test-live-tv-v464.ts && tsx scripts/test-polish-v470.ts && tsx scripts/test-room-hooks-v471.ts && tsx scripts/test-clock-v472.ts",
+    "test": "tsx scripts/test-v340.ts && tsx scripts/simulate-syrian.ts && tsx scripts/test-youtube-native-v430.ts && tsx scripts/test-youtube-tab-v450.ts && tsx scripts/test-pip-cw-v452.ts && tsx scripts/test-updater-v453.ts && tsx scripts/test-live-tv-v460.ts && tsx scripts/test-live-tv-v461.ts && tsx scripts/test-live-tv-v463.ts && tsx scripts/test-live-tv-v464.ts && tsx scripts/test-polish-v470.ts && tsx scripts/test-room-hooks-v471.ts && tsx scripts/test-clock-v472.ts && tsx scripts/test-start-honesty-v473.ts",
     "verify": "npm run typecheck && npm test",
     "simulate:syrian": "tsx scripts/simulate-syrian.ts"
   },

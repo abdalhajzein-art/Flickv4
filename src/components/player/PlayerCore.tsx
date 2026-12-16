@@ -18,6 +18,7 @@ import Video, {
   type AudioTrack,
   type BufferConfig,
   type ISO639_1,
+  type OnAudioFocusChangedData,
   type OnAudioTracksData,
   type OnLoadData,
   type OnPlaybackStateChangedData,
@@ -2098,6 +2099,54 @@ export const PlayerCore = ({
     }
   }, []);
 
+  // v4.7.3 — THE HONEST FOCUS-LOSS MIRROR (the frozen-at-0:00 class,
+  // «بيوصل الفيديو بس ما بيبدأ» / «السيك بار بيضل صفر بكل شي»). A native
+  // pause under a playing JS state desyncs the two truths: react-native-
+  // video parks ExoPlayer on AUDIOFOCUS_LOSS (another app steals the
+  // audio) while the JS `paused` stays false — the transport renders
+  // the PAUSE icon over a frozen first frame, the buffer bar grows
+  // (ExoPlayer buffers while parked), no spinner, no error, forever.
+  // The focus event arms a ~3 s confirm; AUDIOFOCUS_LOSS_TRANSIENT
+  // arrives as the same `false` but does NOT pause natively, so the
+  // confirm expires ONLY if the native player is genuinely parked
+  // (not playing, not rebuffering). A focus gain or a resumed isPlaying
+  // cancels it. Expiry mirrors the native truth into JS — setPaused
+  // (true) — so the transport honestly shows PLAY and the user's tap
+  // re-requests focus; with the v4.7.3 native patch a denied request
+  // can never silently swallow the play again.
+  const nativePlayingRef = useRef(false);
+  const focusPauseConfirmRef = useRef<ReturnType<typeof setTimeout> | null>(
+    null,
+  );
+  const clearFocusConfirm = useCallback(() => {
+    if (focusPauseConfirmRef.current) {
+      clearTimeout(focusPauseConfirmRef.current);
+      focusPauseConfirmRef.current = null;
+    }
+  }, []);
+  const onAudioFocusChanged = useCallback(
+    (e: OnAudioFocusChangedData) => {
+      if (e.hasAudioFocus) {
+        clearFocusConfirm();
+        return;
+      }
+      // Only OUR OWN "playing" player can be stolen out from under
+      // us — a user-paused player and a PiP session (its own mirror)
+      // are left to their own paths.
+      if (pausedRef.current || pipActiveRef.current) return;
+      if (focusPauseConfirmRef.current != null) return;
+      focusPauseConfirmRef.current = setTimeout(() => {
+        focusPauseConfirmRef.current = null;
+        if (pausedRef.current || pipActiveRef.current) return;
+        // A transient dip that kept playing is not a loss; a rebuffer
+        // belongs to the stall watchdog, not the focus.
+        if (nativePlayingRef.current || bufferingRef.current) return;
+        setPaused(true);
+      }, 3_000);
+    },
+    [clearFocusConfirm],
+  );
+
   /** Mirror a native PiP pause into JS.
    *
    *  DISMISSAL (the window's X) in a ROOM is the BACK BUTTON's TEMPORARY
@@ -2186,6 +2235,7 @@ export const PlayerCore = ({
 
   const onPlaybackStateChanged = useCallback(
     (e: OnPlaybackStateChangedData) => {
+      nativePlayingRef.current = !!e.isPlaying;
       if (!e.isPlaying) {
         // While the PiP window is UP, a pause needs a ~2.5 s confirm: a
         // buffering dip also emits isPlaying=false but recovers on its
@@ -2224,15 +2274,21 @@ export const PlayerCore = ({
         clearTimeout(pipPauseConfirmRef.current);
         pipPauseConfirmRef.current = null;
       }
+      // v4.7.3 — playback really advancing also disarms the focus-loss
+      // confirm (the dip was transient and never parked the player).
+      clearFocusConfirm();
       if (pipExitedAtRef.current != null) pipExitedAtRef.current = null;
       if (pipActiveRef.current) syncPipNativePlay();
     },
-    [syncPipNativePause, syncPipNativePlay, clearPipTimers],
+    [syncPipNativePause, syncPipNativePlay, clearPipTimers, clearFocusConfirm],
   );
 
   // The PiP sync timers must never fire into an unmounted player (the
   // user can leave the screen while a confirm/close check is pending).
   useEffect(() => clearPipTimers, [clearPipTimers]);
+
+  // v4.7.3 — the focus-loss confirm is under the same law.
+  useEffect(() => clearFocusConfirm, [clearFocusConfirm]);
 
   // Returning to the app lifts the PiP-dismissal hold: the next room
   // clock write rejoins a dismissed GUEST to the live position (or parks
@@ -2887,6 +2943,7 @@ export const PlayerCore = ({
           onEnd={onEnd}
           onProgress={onProgress}
           onBuffer={onBuffer}
+          onAudioFocusChanged={onAudioFocusChanged}
           onPictureInPictureStatusChanged={onPipStatusChanged}
           onPlaybackStateChanged={onPlaybackStateChanged}
         />
